@@ -75,6 +75,11 @@ final class TestShards
      * had moved to started crashing 10 of 20 instead. One pair was what had
      * been measured; one file is what the measurements have in common.
      *
+     * **The instrument no longer lets that happen quietly**:
+     * {@see self::filesFor()} turns a place into names before a run starts,
+     * and `bin/measure-crash-rate.php` prints them, so every log says which
+     * files it measured.
+     *
      * **Nothing explains it, and that is said rather than dressed up.** Six
      * explanations were measured and fell: the three in ATTEMPTS, a shared
      * `TimeRange`, the recurrence engine that the pair drove in common, and
@@ -408,6 +413,103 @@ final class TestShards
         }
 
         return $shards;
+    }
+
+    /**
+     * The test files a target names: a whole shard, a slice of one, or paths.
+     *
+     * **This is where a place becomes a name, and it is here because it once
+     * was not.** On 24.11.2026 a crash was narrowed to `4:2-3` and then
+     * written down by reading those two places off a working tree whose own
+     * test files had grown in the meantime. Packing is by file size, so any
+     * such change reshuffles every shard: the names that went on record were
+     * two files that had never crashed together, and the mitigation built from
+     * them moved a file that was never in the way.
+     *
+     * **A number is a name only together with the tree it was counted in**, so
+     * the resolution belongs beside the split rather than inside whatever is
+     * measuring — and beside the split it can have cases.
+     *
+     * `4` is a whole shard, `4:2-3` its second and third files in the order
+     * the shard runs them, and `A.php,B.php` those two files and nothing else.
+     * **A measurement is worth writing down by path**: paths survive a
+     * reshuffle and places do not.
+     *
+     * **It is this suite that decides what there is**, not the file system: a
+     * file that exists but is no `*Test.php` is in no shard either, so
+     * measuring it would measure something no shard ever runs.
+     *
+     * @param array<string, int> $sizes
+     *
+     * @throws InvalidArgumentException If the target names nothing this suite
+     *                                  holds
+     *
+     * @return list<string>
+     */
+    public static function filesFor(string $target, array $sizes): array
+    {
+        if (trim($target) === '') {
+            throw new InvalidArgumentException(
+                'A target is a shard, a slice of one, or paths under tests/unit.',
+            );
+        }
+
+        // **Half a range is no range**, and falls through to be read as a
+        // path: `4:2` names no slice this could take, and refusing it by name
+        // says so more plainly than guessing which half was meant.
+        if (preg_match('/^(\d+)(?::(\d+)-(\d+))?$/', $target, $asked) !== 1) {
+            return self::pathsIn($target, $sizes);
+        }
+
+        $count = self::countFor($sizes);
+        $number = (int) $asked[1];
+        $shard = self::split($sizes, $count)[$number - 1]
+            ?? throw new InvalidArgumentException(sprintf('There are %d shards.', $count));
+
+        $from = (int) ($asked[2] ?? 1);
+        $until = (int) ($asked[3] ?? count($shard));
+
+        // One guard for all three ways a range can be wrong, because all three
+        // need the same thing said: how many files there are to slice.
+        if ($from < 1 || $until > count($shard) || $from > $until) {
+            throw new InvalidArgumentException(
+                sprintf('Shard %d holds %d test files.', $number, count($shard)),
+            );
+        }
+
+        return array_slice($shard, $from - 1, $until - $from + 1);
+    }
+
+    /**
+     * The files a comma-separated list of paths names, in the order given.
+     *
+     * That order is the order one process will run them in, which is part of
+     * what is being measured: two files crash in one process, and a report
+     * that reordered them would not be the measurement that was made.
+     *
+     * @param array<string, int> $sizes
+     *
+     * @throws InvalidArgumentException If one of them is in no shard
+     *
+     * @return list<string>
+     */
+    private static function pathsIn(string $target, array $sizes): array
+    {
+        $files = [];
+
+        foreach (explode(',', $target) as $path) {
+            // Trimmed and unrooted, because one path is copied out of a log and
+            // the next out of a URL, and neither is a different file.
+            $file = ltrim(trim($path), '/');
+
+            if (!array_key_exists($file, $sizes)) {
+                throw new InvalidArgumentException(sprintf('There is no %s under tests/unit.', $file));
+            }
+
+            $files[] = $file;
+        }
+
+        return $files;
     }
 
     /**

@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'A shard number, or a path under tests/unit'
+        description: 'Paths under tests/unit, comma-separated — or a shard number, or a slice like 4:2-3. Paths outlive a reshuffle; the log names whichever files were run'
         required: true
         default: '4'
       runs:
