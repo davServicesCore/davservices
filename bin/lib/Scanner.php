@@ -39,9 +39,6 @@ final class Scanner
         'Error', 'TypeError', 'ValueError', 'JsonException',
     ];
 
-    /** @var list<string>|null */
-    private static ?array $coreClassNames = null;
-
     /**
      * @return list<string> Absolute paths of every .php file below $dir.
      */
@@ -58,9 +55,14 @@ final class Scanner
             new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS),
         );
 
-        foreach ($it as $entry) {
-            if ($entry instanceof SplFileInfo && $entry->getExtension() === 'php') {
-                $files[] = $entry->getPathname();
+        // **The key is the path**, and asking whether that is a string is a
+        // question with an answer. Taking the value instead meant proving to
+        // the analyser that it is an `SplFileInfo` — a line of code no test
+        // could ever tell apart from `true`, because the walk hands over
+        // nothing else.
+        foreach ($it as $path => $entry) {
+            if (is_string($path) && str_ends_with($path, '.php')) {
+                $files[] = $path;
             }
         }
 
@@ -152,8 +154,13 @@ final class Scanner
             // An attribute is stepped over whole. Its brackets are counted,
             // because an argument may bring its own: `#[Of([1, 2])]` would
             // otherwise look as though it ended at the inner one.
+            //
+            // **Only plain brackets**: an attribute cannot stand inside
+            // another one's arguments, which are constant expressions, so a
+            // second `#[` while this one is open is not something PHP will
+            // tokenise.
             if ($attribute > 0) {
-                if ($token === '[' || (is_array($token) && $token[0] === T_ATTRIBUTE)) {
+                if ($token === '[') {
                     $attribute++;
                 } elseif ($token === ']') {
                     $attribute--;
@@ -202,7 +209,8 @@ final class Scanner
      *   cannot, so the depth tells them apart;
      * - a closure's `use ($var)` brings a variable, and at the top of a script
      *   it stands exactly where an import would — so what is in front of it
-     *   decides, a `)` being the end of the signature it belongs to.
+     *   answers with an empty name for the same reason it does for a function:
+ *   what follows the word is a `(` and not a name.
      *
      * **A grouped import reads as its prefix alone**, because the name stops
      * at the `{`. Nothing here uses one: `@PSR12` splits them into a statement
@@ -215,7 +223,6 @@ final class Scanner
         $imports = [];
         $tokens = token_get_all((string) file_get_contents($file));
         $depth = 0;
-        $before = null;
 
         foreach ($tokens as $i => $token) {
             // `T_CURLY_OPEN` and `T_DOLLAR_OPEN_CURLY_BRACES` are the braces
@@ -226,20 +233,12 @@ final class Scanner
                 ++$depth;
             } elseif ($token === '}') {
                 --$depth;
-            } elseif (is_array($token) && $token[0] === T_USE && $depth === 0 && $before !== ')') {
+            } elseif (is_array($token) && $token[0] === T_USE && $depth === 0) {
                 $name = self::readQualifiedName(array_slice($tokens, $i + 1));
 
                 if ($name !== '') {
                     $imports[$token[2]] = $name;
                 }
-            }
-
-            // **What stood in front of it, whitespace apart.** That is what
-            // tells a closure's `use` from an import, and a closure can stand
-            // at the top of a script where the depth says nothing:
-            // `$f = function () use ($kept) {}`.
-            if (!is_array($token) || $token[0] !== T_WHITESPACE) {
-                $before = $token;
             }
         }
 
@@ -315,26 +314,15 @@ final class Scanner
             return str_starts_with($fqcn, 'JetBrains\\PhpStorm\\');
         }
 
+        // **The list is only for what is not declared yet.** Whether a name
+        // is declared is what the three questions above answer, so holding a
+        // copy of `get_declared_classes()` beside them said the same thing a
+        // second time — and said it as it was at the moment somebody first
+        // asked, which is worse than not saying it at all.
         return class_exists($fqcn, false)
             || interface_exists($fqcn, false)
             || enum_exists($fqcn, false)
-            || in_array($fqcn, self::coreClassNames(), true);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function coreClassNames(): array
-    {
-        if (self::$coreClassNames === null) {
-            self::$coreClassNames = array_values(array_unique(array_merge(
-                get_declared_classes(),
-                get_declared_interfaces(),
-                self::ALWAYS_CORE,
-            )));
-        }
-
-        return self::$coreClassNames;
+            || in_array($fqcn, self::ALWAYS_CORE, true);
     }
 
     /**
