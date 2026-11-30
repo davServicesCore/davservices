@@ -50,7 +50,10 @@
             "DavServices\\Tests\\Integration\\": "tests/integration/",
             "DavServices\\Tests\\Fuzz\\": "tests/fuzz/",
             "DavServices\\Tests\\": "tests/"
-        }
+        },
+        "classmap": [
+            "bin/lib/"
+        ]
     },
     "config": {
         "process-timeout": 0,
