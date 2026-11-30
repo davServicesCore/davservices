@@ -137,4 +137,4 @@ foreach (Scanner::productionFiles() as $file) {
     }
 }
 
-Scanner::report('forbidden application-layer terms', array_values(array_unique($violations)));
+exit(Scanner::report('forbidden application-layer terms', array_values(array_unique($violations))));

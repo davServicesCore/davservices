@@ -191,27 +191,55 @@ final class Scanner
     /**
      * Extracts `use` imports without executing or including the file.
      *
+     * **Three things spell themselves `use` and are not imports**, and each
+     * would arrive at {@see self::isCoreSymbol()} as a class nobody can find,
+     * so the gate for runtime dependencies would report a file for depending
+     * on something it does not:
+     *
+     * - `use function` and `use const` bring a symbol rather than a class,
+     *   which {@see self::readQualifiedName()} answers with an empty name;
+     * - a trait's `use Thing;` stands **inside** a body, where an import
+     *   cannot, so the depth tells them apart;
+     * - a closure's `use ($var)` brings a variable, and at the top of a script
+     *   it stands exactly where an import would — so what is in front of it
+     *   decides, a `)` being the end of the signature it belongs to.
+     *
+     * **A grouped import reads as its prefix alone**, because the name stops
+     * at the `{`. Nothing here uses one: `@PSR12` splits them into a statement
+     * apiece, so the style gate keeps this honest.
+     *
      * @return array<int, string> Line number => fully qualified name.
      */
     public static function useStatements(string $file): array
     {
         $imports = [];
         $tokens = token_get_all((string) file_get_contents($file));
+        $depth = 0;
+        $before = null;
 
         foreach ($tokens as $i => $token) {
-            if (!is_array($token) || $token[0] !== T_USE) {
-                continue;
+            // `T_CURLY_OPEN` and `T_DOLLAR_OPEN_CURLY_BRACES` are the braces
+            // that open inside a string. Both close with an ordinary `}`, so
+            // counting them keeps the balance.
+            if ($token === '{'
+                || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                ++$depth;
+            } elseif ($token === '}') {
+                --$depth;
+            } elseif (is_array($token) && $token[0] === T_USE && $depth === 0 && $before !== ')') {
+                $name = self::readQualifiedName(array_slice($tokens, $i + 1));
+
+                if ($name !== '') {
+                    $imports[$token[2]] = $name;
+                }
             }
 
-            // Skip closure `use ($var)` and trait `use Foo;` inside classes.
-            if (self::isClosureUse($tokens, $i)) {
-                continue;
-            }
-
-            $name = self::readQualifiedName(array_slice($tokens, $i + 1));
-
-            if ($name !== '') {
-                $imports[$token[2]] = $name;
+            // **What stood in front of it, whitespace apart.** That is what
+            // tells a closure's `use` from an import, and a closure can stand
+            // at the top of a script where the depth says nothing:
+            // `$f = function () use ($kept) {}`.
+            if (!is_array($token) || $token[0] !== T_WHITESPACE) {
+                $before = $token;
             }
         }
 
@@ -232,11 +260,22 @@ final class Scanner
         $name = '';
 
         foreach ($tokens as $token) {
-            if ($token === ';' || $token === '{' || $token === ',') {
+            // **Any single character ends the name**: the `;` that closes the
+            // statement, the `{` of a group or of a namespace block, the `,`
+            // of a list. A name is made of word tokens, so whatever is not one
+            // is not part of it — and asking it that way leaves no case that
+            // cannot happen.
+            if (!is_array($token)) {
                 break;
             }
-            if (!is_array($token)) {
-                continue;
+            // **An alias ends the name.** `use App\\Thing as Other` imports
+            // `App\\Thing`; running the alias on would hand the gates
+            // `App\\ThingOther`, which is nobody's class — so the one check
+            // that keeps third-party classes out would report a name that
+            // does not exist, and the layer the real one belongs to would go
+            // unseen.
+            if ($token[0] === T_AS) {
+                break;
             }
             if (in_array($token[0], [T_FUNCTION, T_CONST], true)) {
                 return '';
@@ -247,30 +286,6 @@ final class Scanner
         }
 
         return trim($name, '\\');
-    }
-
-    /**
-     * A `use` preceded by a closing parenthesis belongs to a closure signature,
-     * not to an import. Whitespace between the two is skipped.
-     *
-     * @param list<array{int, string, int}|string> $tokens
-     */
-    private static function isClosureUse(array $tokens, int $index): bool
-    {
-        $preceding = array_slice($tokens, max(0, $index - 5), min(5, $index));
-
-        foreach (array_reverse($preceding) as $token) {
-            if ($token === ')') {
-                return true;
-            }
-            if (is_array($token) && $token[0] === T_WHITESPACE) {
-                continue;
-            }
-
-            return false;
-        }
-
-        return false;
     }
 
     public static function declaredNamespace(string $file): ?string
@@ -352,21 +367,39 @@ final class Scanner
     }
 
     /**
+     * Says how a check went, and answers the code the script is to exit with.
+     *
+     * **The code is answered rather than taken**, which is what makes this
+     * testable at all: a function that calls `exit()` ends whatever is trying
+     * it, so every call site reads `exit(Scanner::report(…))` and the decision
+     * stays here, where it has cases.
+     *
+     * The streams are arguments for the same reason. A test hands it two in
+     * memory and reads back what was written; nothing else passes them.
+     *
      * @param list<string> $violations
+     * @param resource $out Where a pass is said
+     * @param resource $err Where a failure is said, with every violation
+     *
+     * @return int The exit code: 0 where the check passed
      */
-    public static function report(string $check, array $violations): void
+    public static function report(string $check, array $violations, $out = STDOUT, $err = STDERR): int
     {
         if ($violations === []) {
-            fwrite(STDOUT, sprintf("  OK   %s\n", $check));
-            exit(0);
+            fwrite($out, sprintf("  OK   %s\n", $check));
+
+            return 0;
         }
 
-        fwrite(STDERR, sprintf("  FAIL %s — %d violation(s)\n", $check, count($violations)));
+        fwrite($err, sprintf("  FAIL %s — %d violation(s)\n", $check, count($violations)));
 
+        // **Named rather than counted.** A count says that something is wrong
+        // and leaves somebody to find it, and these run where nobody is
+        // watching.
         foreach ($violations as $violation) {
-            fwrite(STDERR, '       ' . $violation . "\n");
+            fwrite($err, '       ' . $violation . "\n");
         }
 
-        exit(1);
+        return 1;
     }
 }

@@ -78,4 +78,4 @@ foreach (Scanner::productionFiles() as $file) {
     }
 }
 
-Scanner::report('layer direction', $violations);
+exit(Scanner::report('layer direction', $violations));

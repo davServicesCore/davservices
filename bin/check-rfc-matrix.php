@@ -154,9 +154,7 @@ function theCases(): array
 $matrix = file_get_contents(MATRIX);
 
 if (!is_string($matrix)) {
-    Scanner::report('the RFC conformance matrix', [sprintf('%s cannot be read.', Scanner::rel(MATRIX))]);
-
-    exit(1);
+    exit(Scanner::report('the RFC conformance matrix', [sprintf('%s cannot be read.', Scanner::rel(MATRIX))]));
 }
 
 $violations = [];
@@ -217,4 +215,4 @@ foreach (COVERED as $number => $title) {
     }
 }
 
-Scanner::report('the RFC conformance matrix', $violations);
+exit(Scanner::report('the RFC conformance matrix', $violations));
