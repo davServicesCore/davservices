@@ -268,11 +268,22 @@ final class ShardedCoverage
                     [$where, $shape] = $home[$file . "\0" . $name] ?? [null, null];
                     $theirs = $where === null ? null : ($kept[$where][$file] ?? null);
 
-                    if (!is_array($theirs) || $where === $at || self::shapeOf($record) !== $shape) {
+                    if (!is_array($theirs) || $where === $at) {
                         continue;
                     }
 
-                    $theirs[$name] = self::withTheHitsByPosition($theirs[$name] ?? null, $record);
+                    // **What is folded into, and what is folded in, are both
+                    // asked here**, so that the fold itself is handed two
+                    // records rather than two maybes. The alternative is a
+                    // guard inside it that no caller can trip, and an
+                    // unreachable guard is a line no case can ever reach.
+                    $into = $theirs[$name] ?? null;
+
+                    if (!is_array($into) || !is_array($record) || self::shapeOf($record) !== $shape) {
+                        continue;
+                    }
+
+                    $theirs[$name] = self::withTheHitsByPosition($into, $record);
                     $kept[$where][$file] = $theirs;
 
                     unset($mine[$name]);
@@ -322,22 +333,19 @@ final class ShardedCoverage
      * the same way: one path per position, the two records being one compiled
      * function.
      *
-     * **The first guard below cannot be reached, and that is written down
-     * rather than covered over.** Both arguments come from a caller that has
-     * already matched {@see self::shapeOf()} against a shape it found, so
-     * neither can be anything but a record of branches. The guard stays
-     * because the parameters are `mixed` and the analyser cannot carry what
-     * the caller knows; removing it means carrying the shaped record itself
-     * out of {@see self::oneNumberingPerFunction()}'s own bookkeeping instead
-     * of looking it up again. Until then a floor of 100 % cannot be asked of
-     * this file.
+     * **Both arguments are records, and the caller says so.**
+     * {@see self::oneNumberingPerFunction()} asks whether each of them is one
+     * before it folds, which is the same question it already asked about the
+     * shape — so there is no guard here that no caller can trip, and no line
+     * that no case can reach.
+     *
+     * @param array<array-key, mixed> $kept The record already in hand
+     * @param array<array-key, mixed> $arrived The one that is the same function
+     *
+     * @return array<array-key, mixed>
      */
-    private static function withTheHitsByPosition(mixed $kept, mixed $arrived): mixed
+    private static function withTheHitsByPosition(array $kept, array $arrived): array
     {
-        if (!is_array($kept) || !is_array($arrived)) {
-            return $kept;
-        }
-
         foreach (['branches', 'paths'] as $part) {
             $kept[$part] = self::foldedByPosition($kept[$part] ?? null, $arrived[$part] ?? null);
         }
@@ -436,29 +444,41 @@ final class ShardedCoverage
     {
         $folded = [];
         $seen = [];
+        $running = [];
+        $skeleton = [];
 
         foreach ($functions as $name => $record) {
-            $signature = self::signatureOf($record);
+            $signed = self::signedBranches($record);
 
-            if ($signature === null) {
+            if ($signed === null || !is_array($record)) {
                 $folded[$name] = $record;
 
                 continue;
             }
 
+            [$signature, $branches] = $signed;
             $already = $seen[$signature] ?? null;
 
             if ($already === null) {
                 $seen[$signature] = $name;
+                $running[$signature] = $branches;
+                $skeleton[$signature] = $record;
                 $folded[$name] = $record;
 
                 continue;
             }
 
+            // **What is carried on is what was read, not what is looked up
+            // again.** The branches folded so far and the record the other
+            // keys come from are both kept beside the signature, so this hands
+            // the fold two lists it has already been through rather than two
+            // maybes it would have to doubt.
             $kept = self::qualified($name) && !self::qualified($already) ? $name : $already;
-            $mine = $folded[$already] ?? null;
-
-            $folded[$kept] = self::withTheHitsOfBoth($mine, $record, $kept === $name);
+            $running[$signature] = self::withTheHitsOfBoth($running[$signature] ?? $branches, $branches);
+            $whole = $kept === $name ? $record : ($skeleton[$signature] ?? $record);
+            $whole['branches'] = $running[$signature];
+            $skeleton[$signature] = $whole;
+            $folded[$kept] = $whole;
 
             if ($kept !== $already) {
                 unset($folded[$already]);
@@ -562,23 +582,31 @@ final class ShardedCoverage
     }
 
     /**
-     * What tells one compiled function from another: the branch ids it has and
-     * the lines each one spans. Null where this is no function record.
+     * What tells one compiled function from another, together with the
+     * branches it was read from. Null where this is no function record.
      *
+     * The signature is the branch ids and the lines each one spans. **The
+     * branches come back with it** because reading them is what proves they
+     * are records at all: handing them on spares the caller a second look and
+     * {@see self::withTheHitsOfBoth()} a guard that no caller could trip.
+     *
+     * @return array{string, array<array-key, array<array-key, mixed>>}|null
      */
-    private static function signatureOf(mixed $record): ?string
+    private static function signedBranches(mixed $record): ?array
     {
         if (!is_array($record) || !is_array($record['branches'] ?? null)) {
             return null;
         }
 
         $spans = [];
+        $branches = [];
 
         foreach ($record['branches'] as $id => $branch) {
             if (!is_array($branch)) {
                 return null;
             }
 
+            $branches[$id] = $branch;
             $spans[] = sprintf(
                 '%s:%s-%s',
                 is_int($id) ? $id : 'x',
@@ -587,7 +615,7 @@ final class ShardedCoverage
             );
         }
 
-        return implode(' ', $spans);
+        return [implode(' ', $spans), $branches];
     }
 
     /**
@@ -609,50 +637,37 @@ final class ShardedCoverage
     }
 
     /**
-     * The two records as one, with every branch hit either of them saw.
+     * The branches of both, each hit by whoever hit it in either.
      *
-     * The paths travel with whichever record is kept, so that the merge hands
-     * on a whole record rather than half of one.
+     * **Branches rather than whole records**, because that is what the two
+     * have in common: which record's other keys survive is the caller's
+     * choice, and asking it here needed a flag that said the same thing twice.
+     * Both lists come from {@see self::signedBranches()}, so every branch in
+     * them is a record and nothing here has to ask again.
      *
-     * **Two of the guards below cannot be reached either**, for the same
-     * reason and with the same remedy: a record only arrives here once
-     * {@see self::signatureOf()} has read every one of its branches, so both
-     * it and its branches are arrays by the time this is called. See
-     * {@see self::withTheHitsByPosition()}.
+     * @param array<array-key, array<array-key, mixed>> $kept
+     * @param array<array-key, array<array-key, mixed>> $arrived
      *
-     * @param mixed $kept The record already in hand
-     * @param mixed $arrived The one that turned out to be the same function
-     * @param bool $second Whether the arriving record's name is the one kept
+     * @return array<array-key, array<array-key, mixed>>
      */
-    private static function withTheHitsOfBoth(mixed $kept, mixed $arrived, bool $second): mixed
+    private static function withTheHitsOfBoth(array $kept, array $arrived): array
     {
-        if (!is_array($kept) || !is_array($arrived)) {
-            return $kept;
-        }
+        foreach ($arrived as $id => $branch) {
+            $hit = $branch['hit'] ?? [];
+            $mine = $kept[$id] ?? null;
 
-        $branches = $kept['branches'] ?? null;
-        $arriving = $arrived['branches'] ?? null;
-
-        if (!is_array($branches) || !is_array($arriving)) {
-            return $kept;
-        }
-
-        foreach ($arriving as $id => $branch) {
-            $hit = is_array($branch) ? ($branch['hit'] ?? []) : [];
-            $mine = $branches[$id] ?? null;
-
-            if (!is_array($mine) || !is_array($hit) || $hit === []) {
+            // A branch the other side has not got, hits that are no list, and
+            // no hits at all: nothing to fold in, and one question for all
+            // three.
+            if ($mine === null || !is_array($hit) || $hit === []) {
                 continue;
             }
 
             $mine['hit'] = [...(is_array($mine['hit'] ?? null) ? $mine['hit'] : []), ...$hit];
-            $branches[$id] = $mine;
+            $kept[$id] = $mine;
         }
 
-        $whole = $second ? $arrived : $kept;
-        $whole['branches'] = $branches;
-
-        return $whole;
+        return $kept;
     }
 
     /**

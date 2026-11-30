@@ -25,6 +25,16 @@
     <source>
         <include>
             <directory>../../src</directory>
+
+            <!--
+                The gates' own machinery is measured like anything else. It is
+                what the architecture checks of R-QS-30 are built on, and until
+                30.11.2026 it was the least examined code here: eight of
+                Scanner's thirteen methods had never run in a test, and three
+                defects were sitting in them. A gate nobody measures is a gate
+                that reports what it happens to look at.
+            -->
+            <directory>../../bin/lib</directory>
         </include>
     </source>
 
