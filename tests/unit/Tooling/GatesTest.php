@@ -311,6 +311,34 @@ final class GatesTest extends TestCase
     }
 
     /**
+     * **A manifest whose `scripts` are no list defines no gates**, and the
+     * refusal names the stage. This reads a file somebody can edit, so what it
+     * cannot read it says so about rather than running the empty list it would
+     * otherwise come to.
+     */
+    public function testAManifestWithoutScriptsDefinesNoGates(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The manifest defines no "gates:commit".');
+
+        Gates::before('commit', ['scripts' => 'not a list of scripts']);
+    }
+
+    /**
+     * **And a step that is no command is refused rather than read as none.**
+     * An entry that is not a string used to come back as the empty name, which
+     * is a gate nobody can run and a hook that would print a blank line where
+     * a check should be.
+     */
+    public function testAStepThatIsNoCommandIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('holds a step that is no command');
+
+        Gates::before('commit', ['scripts' => ['gates:commit' => [['not a command']]]]);
+    }
+
+    /**
      * `composer.json`, decoded. The one source of truth for what a stage
      * runs, which is why these tests read it rather than a list of their own.
      *

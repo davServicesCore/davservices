@@ -321,6 +321,16 @@ final class ShardedCoverage
      * The paths travel with the record that is kept, and their hits are folded
      * the same way: one path per position, the two records being one compiled
      * function.
+     *
+     * **The first guard below cannot be reached, and that is written down
+     * rather than covered over.** Both arguments come from a caller that has
+     * already matched {@see self::shapeOf()} against a shape it found, so
+     * neither can be anything but a record of branches. The guard stays
+     * because the parameters are `mixed` and the analyser cannot carry what
+     * the caller knows; removing it means carrying the shaped record itself
+     * out of {@see self::oneNumberingPerFunction()}'s own bookkeeping instead
+     * of looking it up again. Until then a floor of 100 % cannot be asked of
+     * this file.
      */
     private static function withTheHitsByPosition(mixed $kept, mixed $arrived): mixed
     {
@@ -604,10 +614,15 @@ final class ShardedCoverage
      * The paths travel with whichever record is kept, so that the merge hands
      * on a whole record rather than half of one.
      *
+     * **Two of the guards below cannot be reached either**, for the same
+     * reason and with the same remedy: a record only arrives here once
+     * {@see self::signatureOf()} has read every one of its branches, so both
+     * it and its branches are arrays by the time this is called. See
+     * {@see self::withTheHitsByPosition()}.
+     *
      * @param mixed $kept The record already in hand
      * @param mixed $arrived The one that turned out to be the same function
      * @param bool $second Whether the arriving record's name is the one kept
-     *
      */
     private static function withTheHitsOfBoth(mixed $kept, mixed $arrived, bool $second): mixed
     {

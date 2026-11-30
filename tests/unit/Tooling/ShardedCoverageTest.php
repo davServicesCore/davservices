@@ -800,6 +800,246 @@ final class ShardedCoverageTest extends TestCase
     }
 
     /**
+     * **The qualified name wins whichever of the two arrived first.** The
+     * order the shards are read in is nobody's decision, so a report must not
+     * depend on it: the name that says which class the function belongs to is
+     * the one a person can look up.
+     */
+    public function testTheQualifiedNameWinsEvenWhenItArrivesSecond(): void
+    {
+        $folded = ShardedCoverage::oneRecordPerFunction([
+            'refuseNesting' => self::record([0 => true, 11 => false]),
+            'DavServices\Plugin\CalDav->refuseNesting' => self::record([0 => false, 11 => true]),
+        ]);
+
+        self::assertSame(['DavServices\Plugin\CalDav->refuseNesting'], array_keys($folded));
+        self::assertSame(
+            [true, true],
+            self::hitsIn($folded['DavServices\Plugin\CalDav->refuseNesting'] ?? []),
+        );
+    }
+
+    /**
+     * **A function no shard could shape is left exactly as it came.** Nothing
+     * is known about where it belongs, so there is nothing to fold it into —
+     * and a report that dropped it would lose a record this library never
+     * understood rather than one it decided about.
+     */
+    public function testAFunctionNoShardCouldShapeIsLeftAlone(): void
+    {
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => 'not a record']],
+        ]);
+
+        self::assertSame('not a record', self::recordIn($kept, 0, 'named'));
+    }
+
+    /**
+     * **A branch that is no record leaves the function unshaped**, which is
+     * what keeps the shape a statement about the whole function: half a shape
+     * would match another half and fold two functions that were never one.
+     */
+    public function testABranchThatIsNoRecordLeavesTheFunctionUnshaped(): void
+    {
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => ['branches' => ['not a branch'], 'paths' => []]]],
+            [self::FILE => ['named' => self::shaped([0], [true])]],
+        ]);
+
+        self::assertSame(['named'], self::functionsIn($kept, 0));
+        self::assertSame([true], self::hitsIn(self::recordIn($kept, 1, 'named')));
+    }
+
+    /**
+     * **A line span that is no number is read as unknown**, and `x` is that
+     * answer written down.
+     *
+     * Two records whose spans are unknown in the same places are still the
+     * same shape, so they fold as any other pair would — the shape says what
+     * is known about them, and `x` is part of it. What this must not do is
+     * guess a number nobody wrote, because a guess that happened to match
+     * would fold two functions that were never one.
+     */
+    public function testALineSpanThatIsNoNumberIsReadAsUnknown(): void
+    {
+        $odd = ['branches' => [0 => ['hit' => ['a test'], 'line_start' => 'ninety']], 'paths' => []];
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => $odd]],
+            [self::FILE => ['named' => $odd]],
+        ]);
+
+        self::assertSame(['named'], self::functionsIn($kept, 0));
+        self::assertSame([], self::functionsIn($kept, 1));
+    }
+
+    /**
+     * **Paths that do not line up are left as they are.** The branches say the
+     * two records are one compiled function; the paths are folded by position
+     * on the strength of that, so a different number of them means the
+     * assumption does not hold and the hits are not moved.
+     */
+    public function testPathsThatDoNotLineUpAreLeftAlone(): void
+    {
+        $first = self::shaped([0], [true]);
+        $second = self::shaped([0], [false]);
+        $second['paths'] = [['hit' => ['a test']]];
+
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => $first]],
+            [self::FILE => ['named' => $second]],
+        ]);
+        $record = self::recordIn($kept, 0, 'named');
+
+        self::assertIsArray($record);
+        self::assertSame([], $record['paths'] ?? null);
+    }
+
+    /**
+     * **And a path that is no record is stepped over**, one position at a
+     * time, so the rest of them are still folded.
+     */
+    public function testAPathThatIsNoRecordIsSteppedOver(): void
+    {
+        $first = self::shaped([0], [false]);
+        $second = self::shaped([0], [true]);
+        $first['paths'] = ['not a path'];
+        $second['paths'] = ['not a path either'];
+
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => $first]],
+            [self::FILE => ['named' => $second]],
+        ]);
+
+        self::assertSame([true], self::hitsIn(self::recordIn($kept, 0, 'named')));
+    }
+
+    /**
+     * **Hits that are no list are replaced by the ones that are.** A record
+     * that says it was entered by something unreadable says nothing; the other
+     * record's tests are the whole of what is known, and keeping the
+     * unreadable half would lose them.
+     */
+    public function testHitsThatAreNoListGiveWayToTheOnesThatAre(): void
+    {
+        $first = self::shaped([0], [false]);
+        $second = self::shaped([0], [false]);
+        $first['paths'] = [['hit' => 'not a list of tests']];
+        $second['paths'] = [['hit' => ['a test']]];
+
+        $kept = ShardedCoverage::oneNumberingPerFunction([
+            [self::FILE => ['named' => $first]],
+            [self::FILE => ['named' => $second]],
+        ]);
+        $record = self::recordIn($kept, 0, 'named');
+
+        self::assertIsArray($record);
+
+        $paths = $record['paths'] ?? null;
+
+        self::assertIsArray($paths);
+        self::assertSame(['a test'], self::hitOf($paths, 0));
+    }
+
+    /**
+     * **A branch id that is no number is read as unknown**, and `x` stands in
+     * for it in the signature — the same answer the line spans get, for the
+     * same reason: what php-code-coverage wrote is read, and what cannot be
+     * read is said to be unknown rather than guessed at.
+     */
+    public function testABranchIdThatIsNoNumberIsReadAsUnknown(): void
+    {
+        $branch = ['hit' => ['a test'], 'line_start' => 90, 'line_end' => 90];
+        $folded = ShardedCoverage::oneRecordPerFunction([
+            'named' => ['branches' => ['zero' => $branch], 'paths' => []],
+            'DavServices\Thing->named' => ['branches' => ['zero' => $branch], 'paths' => []],
+        ]);
+
+        self::assertSame(['DavServices\Thing->named'], array_keys($folded));
+    }
+
+    /**
+     * **And the same where the record kept is the one with the unreadable
+     * hits**, which is the other way round from the folding by position: here
+     * the two records are one function under two names, and the hits of the
+     * one that can be read are the ones there are.
+     */
+    public function testTheKeptRecordTakesTheHitsItCouldNotRead(): void
+    {
+        $branch = ['line_start' => 90, 'line_end' => 90];
+        $folded = ShardedCoverage::oneRecordPerFunction([
+            'named' => ['branches' => [0 => $branch + ['hit' => 'not a list']], 'paths' => []],
+            'DavServices\Thing->named' => ['branches' => [0 => $branch + ['hit' => ['a test']]], 'paths' => []],
+        ]);
+        $record = $folded['DavServices\Thing->named'] ?? null;
+
+        self::assertIsArray($record);
+
+        $branches = $record['branches'] ?? null;
+
+        self::assertIsArray($branches);
+        self::assertSame(['a test'], self::hitOf($branches, 0));
+    }
+
+    /**
+     * **A branch whose hits are no list names no test**, and the others still
+     * do: the entry is repaired from whoever entered any branch, so one
+     * unreadable branch must not take the repair down with it.
+     */
+    public function testABranchWhoseHitsAreNoListNamesNoTest(): void
+    {
+        $functions = ShardedCoverage::withTheEntryOfEveryFunctionThatRan([
+            'named' => ['branches' => [
+                0 => ['hit' => [], 'line_start' => 90, 'line_end' => 90],
+                1 => ['hit' => 'not a list of tests'],
+                2 => ['hit' => ['a test'], 'line_start' => 92, 'line_end' => 92],
+            ]],
+        ]);
+        $record = $functions['named'] ?? null;
+
+        self::assertIsArray($record);
+
+        $branches = $record['branches'] ?? null;
+
+        self::assertIsArray($branches);
+        self::assertSame(['a test'], self::hitOf($branches, 0));
+    }
+
+    /**
+     * **A signature needs every branch to be a record**, for the same reason a
+     * shape does: what cannot be read whole is not compared at all, and the
+     * record is passed through rather than folded with something it may not
+     * be.
+     */
+    public function testASignatureNeedsEveryBranchToBeARecord(): void
+    {
+        $odd = ['branches' => ['not a branch'], 'paths' => []];
+        $folded = ShardedCoverage::oneRecordPerFunction([
+            'named' => $odd,
+            'DavServices\Thing->named' => $odd,
+        ]);
+
+        self::assertSame(['named', 'DavServices\Thing->named'], array_keys($folded));
+    }
+
+    /**
+     * What one record of a list says about who entered it.
+     *
+     * Read through here rather than in each case, because the records come
+     * from another library and its types promise nothing: the assertion is
+     * what turns `mixed` into something a case can ask a question of.
+     *
+     * @param array<array-key, mixed> $records
+     */
+    private static function hitOf(array $records, int|string $at): mixed
+    {
+        $record = $records[$at] ?? null;
+
+        self::assertIsArray($record);
+
+        return $record['hit'] ?? null;
+    }
+
+    /**
      * One shard's record of one file, with the branch ids it compiled to.
      *
      * @param bool $measured Whether any of its lines were run here
