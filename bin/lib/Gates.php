@@ -95,7 +95,17 @@ final class Gates
         $gates = [];
 
         foreach ($steps as $step) {
-            $gates[] = ltrim(is_string($step) ? $step : '', '@');
+            // **A step that is no command is refused rather than read as
+            // none.** An empty name is a gate nobody can run, and a hook that
+            // printed a blank line where a check should be would say the run
+            // was complete.
+            if (!is_string($step)) {
+                throw new InvalidArgumentException(
+                    sprintf('"%s" holds a step that is no command.', $script),
+                );
+            }
+
+            $gates[] = ltrim($step, '@');
         }
 
         return $gates;
