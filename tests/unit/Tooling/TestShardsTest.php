@@ -363,6 +363,169 @@ final class TestShardsTest extends TestCase
         TestShards::countFor(['ATest.php' => 1], 0);
     }
 
+    /**
+     * **A shard number names the files of that shard**, which is the whole
+     * point of resolving a target here rather than where it is measured: a
+     * number is a name only together with the tree it was counted in.
+     */
+    public function testAShardNumberNamesTheFilesOfThatShard(): void
+    {
+        $sizes = ['aTest.php' => 200_000, 'bTest.php' => 200_000];
+
+        self::assertSame(['aTest.php'], TestShards::filesFor('1', $sizes));
+        self::assertSame(['bTest.php'], TestShards::filesFor('2', $sizes));
+    }
+
+    /**
+     * **And a range names a slice of one, in the order the shard runs them**,
+     * because narrowing a crash means halving a shard and the halves have to
+     * be the halves that shard had.
+     */
+    public function testARangeNamesASliceOfThatShard(): void
+    {
+        $sizes = self::fourFiles();
+
+        self::assertSame(['aTest.php', 'dTest.php'], TestShards::filesFor('1', $sizes));
+        self::assertSame(['dTest.php'], TestShards::filesFor('1:2-2', $sizes));
+        self::assertSame(['bTest.php', 'cTest.php'], TestShards::filesFor('2:1-2', $sizes));
+    }
+
+    /**
+     * **Paths name themselves, in the order they were given**, which is the
+     * order one process runs them in — and what lets a measurement be repeated
+     * by name after the packing has moved.
+     */
+    public function testPathsNameThemselvesInTheOrderGiven(): void
+    {
+        $sizes = ['a/OneTest.php' => 10, 'b/TwoTest.php' => 10];
+
+        self::assertSame(
+            ['b/TwoTest.php', 'a/OneTest.php'],
+            TestShards::filesFor('b/TwoTest.php,a/OneTest.php', $sizes),
+        );
+    }
+
+    /**
+     * **A path may arrive with spaces round it or a leading slash**, because
+     * one is copied out of a log and the other out of a URL, and neither is a
+     * different file.
+     */
+    public function testAPathIsReadWithoutItsDecoration(): void
+    {
+        $sizes = ['a/OneTest.php' => 10, 'b/TwoTest.php' => 10];
+
+        self::assertSame(
+            ['a/OneTest.php', 'b/TwoTest.php'],
+            TestShards::filesFor(' /a/OneTest.php , b/TwoTest.php ', $sizes),
+        );
+    }
+
+    /**
+     * **A shard beyond the split is refused, and the refusal says how many
+     * there are**, which is the one thing somebody who typed the wrong number
+     * needs to know.
+     */
+    public function testAShardBeyondTheSplitIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('There are 2 shards.');
+
+        TestShards::filesFor('3', ['aTest.php' => 200_000, 'bTest.php' => 200_000]);
+    }
+
+    /**
+     * **And a range outside the shard says how many files the shard holds.**
+     */
+    public function testARangeOutsideTheShardIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Shard 1 holds 2 test files.');
+
+        TestShards::filesFor('1:1-9', self::fourFiles());
+    }
+
+    /**
+     * **A range that runs backwards is no range.** Taken as a slice it would
+     * come back empty, and a measurement of no files would report no crashes —
+     * an answer, and a wrong one.
+     */
+    public function testARangeThatRunsBackwardsIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Shard 1 holds 2 test files.');
+
+        TestShards::filesFor('1:2-1', self::fourFiles());
+    }
+
+    /**
+     * **A range that starts before the first file is refused**, and this one
+     * is worth a case of its own: the files are numbered from one, so a `0`
+     * becomes an offset of `-1`, and `array_slice()` counts that from the
+     * **end**. Unguarded, `1:0-2` would quietly measure the last file of the
+     * shard rather than refusing a range the shard has not got.
+     */
+    public function testARangeStartingBeforeTheFirstFileIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Shard 1 holds 2 test files.');
+
+        TestShards::filesFor('1:0-2', self::fourFiles());
+    }
+
+    /**
+     * **Half a range is no range, and is read as a path**, which is a decision
+     * rather than an accident: `1:2` names no slice this could take, and
+     * refusing it as a file nobody has says so by name.
+     */
+    public function testHalfARangeIsReadAsAPathAndRefusedAsOne(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('There is no 1:2');
+
+        TestShards::filesFor('1:2', ['aTest.php' => 200_000, 'bTest.php' => 200_000]);
+    }
+
+    /**
+     * **A path this suite does not hold is refused by name**, and it is the
+     * suite that decides rather than the file system: a file that is there but
+     * is no `*Test.php` is in no shard either, so measuring it would measure
+     * something no shard ever runs.
+     */
+    public function testAPathThisSuiteDoesNotHoldIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('There is no Sub/GoneTest.php');
+
+        TestShards::filesFor('Sub/GoneTest.php', ['aTest.php' => 10]);
+    }
+
+    /**
+     * **And nothing at all names nothing.**
+     */
+    public function testAnEmptyTargetIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A target is a shard, a slice of one, or paths');
+
+        TestShards::filesFor('', ['aTest.php' => 10]);
+    }
+
+    /**
+     * Four files that pack into two shards of two, so that a range has
+     * something to slice and a refusal something to count.
+     *
+     * @return array<string, int>
+     */
+    private static function fourFiles(): array
+    {
+        return [
+            'aTest.php' => 100_000,
+            'bTest.php' => 90_000,
+            'cTest.php' => 80_000,
+            'dTest.php' => 70_000,
+        ];
+    }
+
     public function testFindsTestFilesOnlyAndNamesThemRelativeToTheDirectory(): void
     {
         $dir = sys_get_temp_dir() . '/davservices-shards-' . bin2hex(random_bytes(4));
@@ -383,5 +546,18 @@ final class TestShardsTest extends TestCase
             rmdir($dir . '/Sub');
             rmdir($dir);
         }
+    }
+
+    /**
+     * **A directory that is not there holds no test files**, and that is an
+     * answer rather than a failure: the count then asks for one shard of
+     * nothing, and a run says so instead of refusing to start.
+     */
+    public function testADirectoryThatIsNotThereHoldsNoTestFiles(): void
+    {
+        $nowhere = sys_get_temp_dir() . '/davservices-nowhere-' . bin2hex(random_bytes(4));
+
+        self::assertSame([], TestShards::testFiles($nowhere));
+        self::assertSame(1, TestShards::countFor(TestShards::testFiles($nowhere)));
     }
 }

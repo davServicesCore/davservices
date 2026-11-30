@@ -47,67 +47,19 @@ if ($what === '' || $runs < 1) {
 }
 
 $sizes = TestShards::testFiles(__DIR__ . '/../tests/unit');
-$count = TestShards::countFor($sizes);
 
-/**
- * The files of one shard, in the order the shard runs them.
- *
- * @return list<string>|null Null where there is no such shard
- */
-$shardOf = static function (int $number) use ($sizes, $count): ?array {
-    // Asked for rather than range-checked first: the split holds exactly as
-    // many shards as `countFor()` counted, so looking the number up is the
-    // same question as whether it is one — and one guard cannot disagree with
-    // itself the way two can.
-    return TestShards::split($sizes, $count)[$number - 1] ?? null;
-};
+// **A place is resolved to names before anything is measured**, and
+// {@see TestShards::filesFor()} is where that happens so that it can have
+// cases. What is printed below is what was actually run.
+try {
+    $files = TestShards::filesFor($what, $sizes);
+} catch (InvalidArgumentException $refused) {
+    fwrite(STDERR, $refused->getMessage() . "\n");
 
-if (preg_match('/^(\d+)(?::(\d+)-(\d+))?$/', $what, $asked) === 1) {
-    $number = (int) $asked[1];
-    $shard = $shardOf($number);
-
-    if ($shard === null) {
-        fwrite(STDERR, sprintf("There are %d shards.\n", $count));
-
-        exit(1);
-    }
-
-    $from = (int) ($asked[2] ?? 1);
-    $until = (int) ($asked[3] ?? count($shard));
-
-    if ($from < 1 || $until > count($shard) || $from > $until) {
-        fwrite(STDERR, sprintf("Shard %d holds %d test files.\n", $number, count($shard)));
-
-        exit(1);
-    }
-
-    $shard = array_slice($shard, $from - 1, $until - $from + 1);
-    $files = array_map(static fn (string $file): string => 'tests/unit/' . $file, $shard);
-    $about = sprintf(
-        'shard %d of %d, files %d to %d of %d',
-        $number,
-        $count,
-        $from,
-        $until,
-        count($shardOf($number) ?? []),
-    );
-} else {
-    $files = [];
-
-    foreach (explode(',', $what) as $path) {
-        $file = 'tests/unit/' . ltrim(trim($path), '/');
-
-        if (!is_file(__DIR__ . '/../' . $file)) {
-            fwrite(STDERR, sprintf("There is no %s.\n", $file));
-
-            exit(1);
-        }
-
-        $files[] = $file;
-    }
-
-    $about = count($files) === 1 ? $files[0] : sprintf('%d test files', count($files));
+    exit(1);
 }
+
+$arguments = array_map(static fn (string $file): string => 'tests/unit/' . $file, $files);
 
 // The same command the shards are measured with, minus the report: what is
 // counted here is whether the process survives, and a report written to be
@@ -118,10 +70,19 @@ $command = implode(' ', array_map('escapeshellarg', [
     '--configuration=tests/.config/phpunit.xml.dist',
     '--order-by=default',
     '--coverage-php=' . sys_get_temp_dir() . '/crash-rate.cov',
-    ...$files,
+    ...$arguments,
 ]));
 
-fwrite(STDOUT, sprintf("== %s, %d runs\n", $about, $runs));
+fwrite(STDOUT, sprintf("== %s, %d runs\n", $what, $runs));
+
+// **The target as it was given, and then the files it came to.** A log that
+// said `4:2-3` and nothing more is how a measurement came to be written down
+// against the wrong two files on 24.11.2026 — see
+// {@see TestShards::filesFor()}. Names cost three lines and outlive a
+// reshuffle.
+foreach ($files as $file) {
+    fwrite(STDOUT, '   ' . $file . "\n");
+}
 
 $crashes = 0;
 $failures = 0;
