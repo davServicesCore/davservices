@@ -63,10 +63,18 @@ final class RfcSections
     {
         $sections = [];
 
-        // **Normalised first, then split on one character**, so that
-        // there is no failure to answer for: a split that can fail is a
-        // branch no case could ever reach.
-        foreach (explode("\n", str_replace(["\r\n", "\r"], "\n", $text)) as $line) {
+        // **Normalised first, then split on one character**, so that there is
+        // no failure to answer for: a split that can fail is a branch no case
+        // could ever reach.
+        //
+        // **One replacement does it**, and that it is the lone carriage return
+        // rather than the pair is the whole of the reason: a heading is read
+        // from the start of its line, so a `\r` left at the end of one changes
+        // nothing — while a text that separates its lines with `\r` alone
+        // would otherwise arrive as a single line with one heading in it. A
+        // `\r\n` turned into two line endings costs an empty line, and an
+        // empty line is not a heading.
+        foreach (explode("\n", str_replace("\r", "\n", $text)) as $line) {
             if (preg_match(self::HEADING, $line, $found) !== 1) {
                 continue;
             }
