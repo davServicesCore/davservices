@@ -260,4 +260,4 @@ foreach (Scanner::repositoryFiles() as $file) {
     }
 }
 
-Scanner::report('DocBlocks on the public API, and none stranded', $violations);
+exit(Scanner::report('DocBlocks on the public API, and none stranded', $violations));

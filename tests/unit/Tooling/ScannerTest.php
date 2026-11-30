@@ -294,6 +294,297 @@ final class ScannerTest extends TestCase
     }
 
     /**
+     * **Every import is read, and nothing that merely spells itself `use`.**
+     *
+     * The three things that are not imports each fail differently if they are
+     * read as one: `use function` and `use const` bring a symbol rather than a
+     * class, a closure's `use ($var)` brings a variable, and a trait's
+     * `use Thing;` names something the file already has. Each would arrive at
+     * {@see Scanner::isCoreSymbol()} as a class nobody can find, and the gate
+     * for runtime dependencies would report a file that imports nothing.
+     *
+     * @param string $code The file's source
+     * @param array<int, string> $imports What it imports, by line
+     */
+    #[DataProvider('filesAndWhatTheyImport')]
+    public function testEveryImportIsReadAndNothingElseIs(string $code, array $imports): void
+    {
+        $file = self::aFileHolding($code);
+
+        try {
+            self::assertSame($imports, Scanner::useStatements($file));
+        } finally {
+            unlink($file);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, array<int, string>}>
+     */
+    public static function filesAndWhatTheyImport(): iterable
+    {
+        yield 'an ordinary import' => ["<?php\n\nuse App\\Thing;\n", [3 => 'App\\Thing']];
+
+        // **An alias is not part of the name.** `use App\Thing as Other`
+        // imports `App\Thing`; running the alias into it would hand the gates
+        // `App\ThingOther`, which is nobody's class — so a file that imports
+        // one third-party class under a short name would be reported as
+        // importing something that does not exist, and a layer it belongs to
+        // would go unseen.
+        yield 'an alias stops the name' => [
+            "<?php\n\nuse App\\Thing as Other;\n",
+            [3 => 'App\\Thing'],
+        ];
+
+        yield 'a fully qualified import' => ["<?php\n\nuse \\Vendor\\Root;\n", [3 => 'Vendor\\Root']];
+
+        // A function and a constant import bring symbols rather than classes,
+        // which is why the name comes back empty and the line is left out.
+        yield 'a function import is no class' => ["<?php\n\nuse function App\\helper;\n", []];
+        yield 'a constant import is no class' => ["<?php\n\nuse const App\\LIMIT;\n", []];
+
+        // **A closure carries its own `use`**, and at the top of a script it
+        // sits exactly where an import would.
+        yield "a closure's use is no import" => [
+            "<?php\n\n\$kept = 1;\n\n\$f = function () use (\$kept): int {\n    return \$kept;\n};\n",
+            [],
+        ];
+
+        // **And a trait's `use` is inside a class**, where an import cannot be:
+        // the file already has the trait, and reading it as an import would
+        // name a class the gate then cannot find.
+        yield "a trait's use is no import" => [
+            "<?php\n\nuse App\\Thing;\n\nfinal class Example\n{\n    use SomeTrait;\n}\n",
+            [3 => 'App\\Thing'],
+        ];
+
+        yield 'a file that imports nothing' => ["<?php\n\necho 1;\n", []];
+    }
+
+    /**
+     * **A directory that is not there holds no PHP files**, which is an answer
+     * rather than a failure: a tree the repository does not have — `examples/`
+     * in a checkout that left it out — leaves the gates with nothing to say
+     * instead of nothing to run.
+     */
+    public function testADirectoryThatIsNotThereHoldsNoPhpFiles(): void
+    {
+        self::assertSame(
+            [],
+            Scanner::phpFiles(sys_get_temp_dir() . '/davservices-nowhere-' . bin2hex(random_bytes(4))),
+        );
+    }
+
+    /**
+     * **The namespace a file declares, and null where it declares none.** The
+     * layer check asks this of every production file first: without a
+     * namespace there is no layer, and a file with no layer is not held to
+     * the direction rule.
+     *
+     * @param string $code The file's source
+     */
+    #[DataProvider('filesAndTheirNamespace')]
+    public function testTheDeclaredNamespaceIsRead(string $code, ?string $namespace): void
+    {
+        $file = self::aFileHolding($code);
+
+        try {
+            self::assertSame($namespace, Scanner::declaredNamespace($file));
+        } finally {
+            unlink($file);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function filesAndTheirNamespace(): iterable
+    {
+        yield 'a namespace' => ["<?php\n\nnamespace DavServices\\Dav;\n", 'DavServices\\Dav'];
+        yield 'one segment' => ["<?php\n\nnamespace DavServices;\n", 'DavServices'];
+        yield 'none at all' => ["<?php\n\necho 1;\n", null];
+
+        // **The global namespace is no namespace**, and `namespace { … }` is
+        // how a file says so. Read as a namespace named nothing, the layer
+        // check would ask which layer the empty string belongs to; read as
+        // none, the file is outside the layers, which is what it is.
+        yield 'the global namespace in a block' => ["<?php\n\nnamespace {\n    echo 1;\n}\n", null];
+
+        // The first one wins, and there is never a second in this repository:
+        // one namespace per file is what the style enforces.
+        yield 'the first of two' => [
+            "<?php\n\nnamespace One;\n\nnamespace Two;\n",
+            'One',
+        ];
+    }
+
+    /**
+     * **What ships with PHP, and what only looks as though it does.**
+     *
+     * The gate for runtime dependencies asks this of every import that is not
+     * `DavServices\`: an answer of false is a violation, so a wrong yes would
+     * let a third-party class through the one check that exists to keep them
+     * out.
+     *
+     * @param string $symbol The name as a file imports it
+     */
+    #[DataProvider('symbolsAndWhetherTheyShipWithPhp')]
+    public function testASymbolIsCoreOrItIsNot(string $symbol, bool $core): void
+    {
+        self::assertSame($core, Scanner::isCoreSymbol($symbol));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function symbolsAndWhetherTheyShipWithPhp(): iterable
+    {
+        yield 'an interface of the language' => ['Countable', true];
+        yield 'a class of the language' => ['ArrayObject', true];
+        yield 'one the engine declares without an extension' => ['SplStack', true];
+        yield 'a name nothing declares' => ['NotAClassAnybodyHas', false];
+
+        // **Namespaced is third party by definition**, and that is the rule
+        // rather than a lookup: the callers have already taken `DavServices\`
+        // out, so whatever is left with a namespace came from somewhere else.
+        yield 'something namespaced' => ['Vendor\\Thing', false];
+
+        // Even this library's own classes, because the callers ask about them
+        // before they ask here — the answer is about what ships with PHP.
+        yield "even this library's own" => ['DavServices\\Dav\\Server', false];
+
+        // The one namespaced exception: PhpStorm's attributes are stubs that
+        // exist only in an IDE, so a file naming one depends on nothing at run
+        // time.
+        yield "the IDE's own attributes" => ['JetBrains\\PhpStorm\\Pure', true];
+    }
+
+    /**
+     * **Which layer a name belongs to, and null for a name outside them all.**
+     *
+     * @param list<string> $layers
+     */
+    #[DataProvider('namesAndTheirLayer')]
+    public function testALayerIsFoundByItsPrefix(?string $name, array $layers, ?string $layer): void
+    {
+        self::assertSame($layer, Scanner::layerOf($name, $layers));
+    }
+
+    /**
+     * @return iterable<string, array{string|null, list<string>, string|null}>
+     */
+    public static function namesAndTheirLayer(): iterable
+    {
+        yield 'a class inside a layer' => ['DavServices\\Dav\\Server', ['Dav', 'CalDav'], 'Dav'];
+
+        // **The layer itself counts as being in it**, which is what a class
+        // directly in `DavServices\Dav` is.
+        yield 'the layer itself' => ['DavServices\\Dav', ['Dav'], 'Dav'];
+
+        // And a prefix that only looks like one: `DavServices\DavSomething`
+        // starts with the same letters and is a different layer.
+        yield 'a longer name that merely starts the same' => ['DavServices\\DavOther\\X', ['Dav'], null];
+
+        yield 'a class outside every layer' => ['DavServices\\Uri\\Path', ['Dav'], null];
+        yield 'no name at all' => [null, ['Dav'], null];
+    }
+
+    /**
+     * **A path this repository does not hold is named as it arrived.** The
+     * gates print `rel()`'s answer beside every violation, so a path that
+     * cannot be resolved has to come back readable rather than empty — an
+     * empty one would name no file at all.
+     */
+    public function testAPathOutsideTheRepositoryIsNamedAsItCame(): void
+    {
+        $nowhere = sys_get_temp_dir() . '/davservices-nowhere-' . bin2hex(random_bytes(4)) . '.php';
+
+        self::assertSame($nowhere, Scanner::rel($nowhere));
+    }
+
+    /**
+     * **A gate that passed says so in one line and answers 0.**
+     *
+     * The code is returned rather than handed to `exit()`, because a function
+     * that exits cannot be tried: every call site is `exit(Scanner::report(…))`
+     * and the decision is here, where it has cases.
+     */
+    public function testAPassingCheckSaysSoAndAnswersNothingWrong(): void
+    {
+        $out = self::aStreamInMemory();
+        $err = self::aStreamInMemory();
+
+        self::assertSame(0, Scanner::report('the thing that was checked', [], $out, $err));
+        self::assertSame("  OK   the thing that was checked\n", self::readBack($out));
+        self::assertSame('', self::readBack($err));
+    }
+
+    /**
+     * **And a gate that failed answers 1, on the error stream, with every
+     * violation named.**
+     *
+     * Named rather than counted: a count tells somebody that something is
+     * wrong and leaves them to find it, and the gates run where nobody is
+     * watching.
+     */
+    public function testAFailingCheckNamesEveryViolationAndAnswersOne(): void
+    {
+        $out = self::aStreamInMemory();
+        $err = self::aStreamInMemory();
+
+        self::assertSame(1, Scanner::report('layer direction', ['a.php:1  up', 'b.php:2  up'], $out, $err));
+        self::assertSame('', self::readBack($out));
+
+        $said = self::readBack($err);
+
+        self::assertStringContainsString('FAIL layer direction', $said);
+        self::assertStringContainsString('2 violation(s)', $said);
+        self::assertStringContainsString('a.php:1  up', $said);
+        self::assertStringContainsString('b.php:2  up', $said);
+    }
+
+    /**
+     * A file holding that source, for the two readers that take a path.
+     */
+    private static function aFileHolding(string $code): string
+    {
+        $file = sys_get_temp_dir() . '/davservices-scanner-' . bin2hex(random_bytes(4)) . '.php';
+
+        file_put_contents($file, $code);
+
+        return $file;
+    }
+
+    /**
+     * A stream in memory, so that what a check says can be read back instead
+     * of landing on the terminal of whoever is running the tests.
+     *
+     * @return resource
+     */
+    private static function aStreamInMemory()
+    {
+        $stream = fopen('php://memory', 'w+');
+
+        if ($stream === false) {
+            self::fail('No stream to write to.');
+        }
+
+        return $stream;
+    }
+
+    /**
+     * What was written to that stream.
+     *
+     * @param resource $stream
+     */
+    private static function readBack($stream): string
+    {
+        rewind($stream);
+
+        return (string) stream_get_contents($stream);
+    }
+
+    /**
      * The repository's own files, named the way the root names them.
      *
      * `Scanner::rel()` answers in the separator of the host, so the paths are

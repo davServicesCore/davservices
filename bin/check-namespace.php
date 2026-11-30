@@ -56,4 +56,4 @@ foreach (Scanner::phpFiles($root) as $file) {
     }
 }
 
-Scanner::report('namespace consistency', $violations);
+exit(Scanner::report('namespace consistency', $violations));

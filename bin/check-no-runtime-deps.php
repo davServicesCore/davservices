@@ -54,4 +54,4 @@ foreach (array_keys($require) as $package) {
     }
 }
 
-Scanner::report('no runtime dependencies', $violations);
+exit(Scanner::report('no runtime dependencies', $violations));
