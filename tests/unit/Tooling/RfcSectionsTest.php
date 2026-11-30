@@ -108,6 +108,20 @@ final class RfcSectionsTest extends TestCase
         ];
 
         yield 'nothing at all' => ['', []];
+
+        // **However the text ends its lines.** A memo arrives with `\r\n`,
+        // and a heading is read from the start of its line, so the `\r` left
+        // at the end of one changes nothing. A text that separates its lines
+        // with `\r` **alone** is the one that would arrive as a single line,
+        // with every heading but the first inside it.
+        yield 'lines ended the way a memo ends them' => [
+            "1.  One\r\n2.  Two\r\n",
+            ['1', '2'],
+        ];
+        yield 'lines ended with a carriage return alone' => [
+            "1.  One\r2.  Two\r",
+            ['1', '2'],
+        ];
     }
 
     /**

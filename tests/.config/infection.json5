@@ -92,6 +92,45 @@
     "testFramework": "phpunit",
     "mutators": {
         "@default": true,
+        // ## `bin/lib` — the eleven that cannot be told apart
+        //
+        // Measured on 30.11.2026, by hand and one at a time. Each of these was
+        // applied to the file and the whole tooling suite run against it;
+        // where the suite passed either way, the reason is below. The other
+        // nine that escaped the same run were killed with cases instead, and
+        // two more went away because the code they were in did not need to be
+        // written that way.
+        //
+        // These entries are inert until `bin/lib` joins `source.directories`
+        // — see the note on that block — and they are written now so that the
+        // day it does, nobody has to work out again what was decided.
+        "ArrayOneItem": {
+            "ignore": [
+                // **A list of one, cut down to its first entry, is the same
+                // list.** `ALONE_IN_A_PROCESS` names one file, so the mutant
+                // that keeps only the first keeps all of it. It would differ
+                // the day a second name is added — and the case over the real
+                // split would catch it then, because it asks that **every**
+                // name in the list be a shard of its own.
+                "TestShards::aloneIn",
+            ]
+        },
+        "CastInt": {
+            "ignore": [
+                // **`filesize()` answers `int|false`, and the false is for a
+                // file that is not there.** This walk only ever asks about
+                // files it has just been handed, so the cast narrows a type
+                // the analyser cannot see through rather than deciding
+                // anything. Dropping it leaves the same number.
+                "TestShards::testFiles",
+                // **A numeric string counts as the number it spells.** The
+                // three casts here turn the pieces of a matched target into
+                // ints; without them the pieces stay strings, and `'3' - 1`,
+                // `'1' < 1` and `%d` all answer exactly as before. The cast is
+                // for the reader and the analyser.
+                "TestShards::filesFor",
+            ]
+        },
         // Protocol constants come from the RFCs. Mutating them produces
         // noise, not insight.
         "ArrayItemRemoval": {
@@ -184,6 +223,25 @@
         // accident of another section.
         "DecrementInteger": {
             "ignore": [
+                // **Where every shard starts from is not a promise.** The
+                // weights begin uniform and are only ever compared with each
+                // other, so starting them all at -1 or at 1 packs exactly as
+                // starting them all at 0 does. And the `?? 0` beside them
+                // cannot be reached at all: every shard's weight is filled
+                // before the walk begins, and the fallback is there because
+                // the analyser cannot see that.
+                "TestShards::split",
+                // **The whole match and its first group begin with the same
+                // digits**, so casting either to int gives the same shard
+                // number: `(int) '12:1-2'` is 12, and so is `(int) '12'`. The
+                // group is named for the reader.
+                "TestShards::filesFor",
+                // **The first shard examined always replaces it.** The index
+                // starts at 0 and is overwritten by the first weight, because
+                // every weight is below `PHP_INT_MAX`; the starting value
+                // could only be read where there are no shards at all, which
+                // `split()` refuses before it gets here.
+                "TestShards::lightest",
                 "DavServices\\CalDav\\Expander::appliedTo",
                 "DavServices\\Backend\\File\\CardBackend::put",
                 "DavServices\\Backend\\File\\CalendarBackend::put",
@@ -256,6 +314,9 @@
         },
         "IncrementInteger": {
             "ignore": [
+                // The other half of the uniform starting weight, and of the
+                // fallback that cannot be reached — see `DecrementInteger`.
+                "TestShards::split",
                 // **A search window that is one too wide finds the same
                 // repeat.** The bound exists so that `count × step` stays
                 // inside an integer, not to pick the answer: the repeats are

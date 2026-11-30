@@ -152,6 +152,35 @@ final class TestShardsTest extends TestCase
     }
 
     /**
+     * **A report written after somebody looked is still seen.** PHP keeps the
+     * result of one `stat` and hands it out again, so a shard asked twice —
+     * once before its report was there and once after — would be told the
+     * second time what was true the first.
+     *
+     * That is not hypothetical here: the retry asks exactly that question
+     * twice about the same path. Without the cache being cleared the second
+     * answer is the first one, and a shard that did write its report would be
+     * run again.
+     */
+    public function testAReportWrittenAfterSomebodyLookedIsStillSeen(): void
+    {
+        $path = sys_get_temp_dir() . '/davservices-shard-' . bin2hex(random_bytes(8)) . '.cov';
+        $startedAt = time();
+
+        file_put_contents($path, '');
+
+        try {
+            self::assertFalse(TestShards::reportSurvived($path, $startedAt));
+
+            file_put_contents($path, '<?php return 1;');
+
+            self::assertTrue(TestShards::reportSurvived($path, $startedAt));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /**
      * **A crash that is a coin toss needs more than one retry**, and the
      * number is measured rather than picked. Over six attempts at one shard on
      * 23. and 24.10.2026 the collector crashed three times and survived three,
@@ -254,13 +283,20 @@ final class TestShardsTest extends TestCase
      */
     public function testTheCountAsksForAShardPerIsolatedFile(): void
     {
-        $sizes = ['ATest.php' => 400, 'BTest.php' => 100];
+        // Four files to divide and one to isolate, because the count is capped
+        // at one shard per file: with fewer, the cap would answer for the
+        // arithmetic and an isolated file counted into the division would come
+        // out at the same number anyway.
+        $sizes = ['ATest.php' => 400, 'BTest.php' => 100, 'CTest.php' => 100, 'DTest.php' => 100];
+        $andOne = $sizes + ['CalDav/Report/FreeBusyQueryTest.php' => 100];
 
-        self::assertSame(2, TestShards::countFor($sizes, 250));
-        self::assertSame(
-            3,
-            TestShards::countFor($sizes + ['CalDav/Report/FreeBusyQueryTest.php' => 100], 250),
-        );
+        self::assertSame(3, TestShards::countFor($sizes, 250));
+
+        // **The isolated file's bytes are not divided by anybody**: 700 shared
+        // bytes are three shards, and it takes a fourth for itself. Counted in,
+        // the 800 would read as four shards to divide plus one — five, and
+        // every other shard heavier than it had to be.
+        self::assertSame(4, TestShards::countFor($andOne, 250));
     }
 
     /**
@@ -364,6 +400,17 @@ final class TestShardsTest extends TestCase
     }
 
     /**
+     * **And one byte apiece is a budget, not a refusal.** The smallest shard
+     * anybody could ask for is the edge of that rule, and it is the edge that
+     * decides whether the rule reads "below one" or "at one".
+     */
+    public function testABudgetOfOneByteIsAllowed(): void
+    {
+        self::assertSame(1, TestShards::countFor(['ATest.php' => 1], 1));
+        self::assertSame(2, TestShards::countFor(['ATest.php' => 1, 'BTest.php' => 1], 1));
+    }
+
+    /**
      * **A shard number names the files of that shard**, which is the whole
      * point of resolving a target here rather than where it is measured: a
      * number is a name only together with the tree it was counted in.
@@ -388,6 +435,12 @@ final class TestShardsTest extends TestCase
         self::assertSame(['aTest.php', 'dTest.php'], TestShards::filesFor('1', $sizes));
         self::assertSame(['dTest.php'], TestShards::filesFor('1:2-2', $sizes));
         self::assertSame(['bTest.php', 'cTest.php'], TestShards::filesFor('2:1-2', $sizes));
+
+        // **One file is one file**, and a slice that began at the first and
+        // took one has to stop there: a length counted a step too long reads
+        // the rest of the shard, which is the whole of what was being narrowed
+        // away.
+        self::assertSame(['aTest.php'], TestShards::filesFor('1:1-1', $sizes));
     }
 
     /**
@@ -511,6 +564,19 @@ final class TestShardsTest extends TestCase
     }
 
     /**
+     * **And a target of nothing but space is nothing too**, which is what a
+     * workflow input arrives as when somebody fills it in and takes it out
+     * again.
+     */
+    public function testATargetOfNothingButSpaceIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('A target is a shard, a slice of one, or paths');
+
+        TestShards::filesFor('   ', ['aTest.php' => 10]);
+    }
+
+    /**
      * Four files that pack into two shards of two, so that a range has
      * something to slice and a refusal something to count.
      *
@@ -544,6 +610,35 @@ final class TestShardsTest extends TestCase
             unlink($dir . '/Sub/ThingContract.php');
             unlink($dir . '/OtherTest.php');
             rmdir($dir . '/Sub');
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * **The names come back sorted, whatever order the walk found them in.**
+     *
+     * Each shard works the split out for itself, so every machine has to
+     * arrive at the same one — and a directory walk answers in the order of
+     * the file system rather than of this project. The fixture below is built
+     * so the two differ: `B/` sorts before `aTest.php` by byte, and after it
+     * in the case-insensitive index NTFS keeps.
+     */
+    public function testTheNamesComeBackSortedWhateverTheWalkFound(): void
+    {
+        $dir = sys_get_temp_dir() . '/davservices-shards-' . bin2hex(random_bytes(4));
+        mkdir($dir . '/B', 0o777, true);
+        file_put_contents($dir . '/aTest.php', '12345');
+        file_put_contents($dir . '/B/cTest.php', '123');
+
+        try {
+            self::assertSame(
+                ['B/cTest.php' => 3, 'aTest.php' => 5],
+                TestShards::testFiles($dir),
+            );
+        } finally {
+            unlink($dir . '/aTest.php');
+            unlink($dir . '/B/cTest.php');
+            rmdir($dir . '/B');
             rmdir($dir);
         }
     }

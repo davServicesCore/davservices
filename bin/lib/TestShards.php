@@ -328,13 +328,19 @@ final class TestShards
             new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
         );
 
-        foreach ($iterator as $file) {
-            if (!$file instanceof SplFileInfo || !str_ends_with($file->getFilename(), 'Test.php')) {
+        // **The key is the path, so nothing here has to ask what the walk
+        // handed over.** `RecursiveDirectoryIterator` keys every entry by its
+        // pathname, and asking whether that is a string is a question with an
+        // answer. Taking the value instead meant proving to the analyser that
+        // it is an `SplFileInfo` — a line of code no test could ever tell
+        // apart from `true`, because the walk hands over nothing else.
+        foreach ($iterator as $path => $entry) {
+            if (!is_string($path) || !str_ends_with($path, 'Test.php')) {
                 continue;
             }
 
-            $relative = str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
-            $files[$relative] = (int) $file->getSize();
+            $relative = str_replace('\\', '/', substr($path, strlen($root) + 1));
+            $files[$relative] = (int) filesize($path);
         }
 
         ksort($files, SORT_STRING);
