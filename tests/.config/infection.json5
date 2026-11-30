@@ -104,6 +104,53 @@
         // These entries are inert until `bin/lib` joins `source.directories`
         // — see the note on that block — and they are written now so that the
         // day it does, nobody has to work out again what was decided.
+        "Assignment": {
+            "ignore": [
+                // **PHP 8 reads a qualified name as one token.** `App\\Thing`
+                // arrives whole, so appending it to an empty name and
+                // assigning it come to the same string. The loop is written to
+                // take several because the shape of the tokeniser is not this
+                // project's promise — PHP 7 handed the same name over in
+                // three pieces.
+                "Scanner::readQualifiedName",
+            ]
+        },
+        "FalseValue": {
+            "ignore": [
+                // **`realpath()` answers `string|false`, and a string is
+                // neither true nor false.** Asking `!== true` instead of
+                // `!== false` therefore answers the same way for every path
+                // that resolved; the other way round it is a file that is not
+                // there, and the files these two ask about — `autoload.php`
+                // and `.php-cs-fixer.dist.php` — are in the repository whose
+                // gates are running.
+                "Scanner::productionFiles",
+                "Scanner::repositoryFiles",
+                // The same for the root: `rel()` is handed paths this walk has
+                // just listed, and a repository that could not resolve its own
+                // root would have failed long before a gate printed a path.
+                "Scanner::rel",
+                // **A different reason, the same verdict**: here the `false` is
+                // the argument that says whether to autoload. Whether a given
+                // name happens to be loaded at the moment a check runs is a
+                // property of the process, not of the rule — a case built on
+                // it would be measuring the test runner.
+                "Scanner::isCoreSymbol",
+            ]
+        },
+        "Plus": {
+            "ignore": [
+                // **The word and the space after it are both stepped over.**
+                // `readQualifiedName()` is handed the tokens after `use` or
+                // `namespace`; neither that word nor the whitespace that
+                // follows it can be part of a name, so beginning a token
+                // earlier or later reads the same one. What it must not do is
+                // begin at the top of the file, and that one is killed by a
+                // case.
+                "Scanner::useStatements",
+                "Scanner::declaredNamespace",
+            ]
+        },
         "ArrayOneItem": {
             "ignore": [
                 // **A list of one, cut down to its first entry, is the same
@@ -181,6 +228,13 @@
         // is the one case a test cannot arrange.
         "CastString": {
             "ignore": [
+                // **`file_get_contents()` answers `string|false`**, and the
+                // false is for a file that cannot be read. These two are
+                // handed files the walk has just listed, so the cast narrows a
+                // type the analyser cannot see through rather than deciding
+                // anything.
+                "Scanner::useStatements",
+                "Scanner::declaredNamespace",
                 "DavServices\\Plugin\\CalDav::bytesIn",
                 "DavServices\\Plugin\\CardDav::bytesIn",
                 // The third of the same construction, reading the body of the
@@ -223,6 +277,14 @@
         // accident of another section.
         "DecrementInteger": {
             "ignore": [
+                // The token offset — see `Plus`.
+                "Scanner::useStatements",
+                "Scanner::declaredNamespace",
+                // **Where the bracket count starts is not read.** An attribute
+                // that opens one sets the count to 1, so the value it started
+                // at is only ever asked `> 0` before the first attribute in a
+                // file — where 0 and -1 answer alike.
+                "Scanner::strandedDocBlocks",
                 // **Where every shard starts from is not a promise.** The
                 // weights begin uniform and are only ever compared with each
                 // other, so starting them all at -1 or at 1 packs exactly as
@@ -314,6 +376,9 @@
         },
         "IncrementInteger": {
             "ignore": [
+                // The token offset — see `Plus`.
+                "Scanner::useStatements",
+                "Scanner::declaredNamespace",
                 // The other half of the uniform starting weight, and of the
                 // fallback that cannot be reached — see `DecrementInteger`.
                 "TestShards::split",

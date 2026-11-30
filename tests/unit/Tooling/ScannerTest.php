@@ -294,6 +294,40 @@ final class ScannerTest extends TestCase
     }
 
     /**
+     * **What ships is `src/` and the autoloader at the root**, and both are
+     * named here because each arrives by its own line of code.
+     *
+     * The Composer-free autoloader is distributed and hashed into
+     * `MANIFEST.json`, so the production rules apply to it; leaving it out
+     * would exempt the one file that embodies the no-runtime-dependencies
+     * promise from the check that enforces it.
+     */
+    public function testWhatShipsIsTheLibraryAndItsAutoloader(): void
+    {
+        $ships = self::fromTheRoot(Scanner::productionFiles());
+
+        self::assertContains('src/davservices/Dav/Server.php', $ships);
+        self::assertContains('autoload.php', $ships);
+    }
+
+    /**
+     * **And every list comes back in one order**, whatever order the walk
+     * found them in — the autoloader is appended last and sorts first, so a
+     * list that was merely built would not be in this one.
+     */
+    public function testEveryListComesBackSorted(): void
+    {
+        foreach ([Scanner::productionFiles(), Scanner::repositoryFiles()] as $files) {
+            $sorted = $files;
+
+            sort($sorted);
+
+            self::assertSame($sorted, $files);
+            self::assertGreaterThan(1, count($files));
+        }
+    }
+
+    /**
      * **Every import is read, and nothing that merely spells itself `use`.**
      *
      * The three things that are not imports each fail differently if they are
@@ -359,6 +393,73 @@ final class ScannerTest extends TestCase
         ];
 
         yield 'a file that imports nothing' => ["<?php\n\necho 1;\n", []];
+
+        // **Each import is read where it stands**, which is what the line
+        // number is for: a report names the line, and a second import read
+        // from the first one's place would name the wrong one.
+        yield 'two imports, each on its own line' => [
+            "<?php\n\nuse App\\One;\nuse App\\Two;\n",
+            [3 => 'App\\One', 4 => 'App\\Two'],
+        ];
+
+        // **An import below a body has to be found again**, which is what
+        // asks the count to come back to nought and not merely to leave
+        // nought: PHP takes a `use` at file scope wherever it stands, and a
+        // count that went the other way at either brace would never reach
+        // nought again.
+        yield 'an import below a class' => [
+            "<?php\n\nfinal class Example\n{\n    public function run(string \$name): string\n    {\n"
+            . "        return \"{\$name}!\";\n    }\n}\n\nuse App\\Thing;\n",
+            [11 => 'App\\Thing'],
+        ];
+
+        // **A brace inside a string is still a brace.** `"{$name}"` opens one
+        // that closes with an ordinary `}`, so a count that passed it over
+        // would leave the method one too low — and read the trait's `use`
+        // below as an import of a class nobody has.
+        yield "a trait's use below an interpolated string" => [
+            "<?php\n\nuse App\\Thing;\n\nfinal class Example\n{\n"
+            . "    public function run(string \$name): string\n    {\n"
+            . "        return \"{\$name}!\";\n    }\n\n    use SomeTrait;\n}\n",
+            [3 => 'App\\Thing'],
+        ];
+    }
+
+    /**
+     * **Only PHP files, and in one order whatever order they were found in.**
+     *
+     * The fixture is built so the two orders differ: `B/` sorts before
+     * `a.php` by byte and after it in the case-insensitive index NTFS keeps.
+     * It matters because the gates print what they find, and a list that
+     * came out in the order of the file system would read as a different
+     * list on every machine.
+     */
+    public function testOnlyPhpFilesComeBackAndTheyComeBackSorted(): void
+    {
+        $dir = sys_get_temp_dir() . '/davservices-scanner-' . bin2hex(random_bytes(4));
+        mkdir($dir . '/B', 0o777, true);
+        file_put_contents($dir . '/a.php', '<?php');
+        file_put_contents($dir . '/notes.md', 'not php');
+        file_put_contents($dir . '/B/c.php', '<?php');
+
+        // Named from `realpath()` rather than from the path that was built,
+        // because the walk answers in the host's own spelling and a temporary
+        // directory is reached by another.
+        $root = realpath($dir);
+
+        try {
+            self::assertSame(
+                [$root . DIRECTORY_SEPARATOR . 'B' . DIRECTORY_SEPARATOR . 'c.php',
+                    $root . DIRECTORY_SEPARATOR . 'a.php'],
+                Scanner::phpFiles($dir),
+            );
+        } finally {
+            unlink($dir . '/a.php');
+            unlink($dir . '/notes.md');
+            unlink($dir . '/B/c.php');
+            rmdir($dir . '/B');
+            rmdir($dir);
+        }
     }
 
     /**
@@ -402,7 +503,25 @@ final class ScannerTest extends TestCase
     {
         yield 'a namespace' => ["<?php\n\nnamespace DavServices\\Dav;\n", 'DavServices\\Dav'];
         yield 'one segment' => ["<?php\n\nnamespace DavServices;\n", 'DavServices'];
+
+        // **After a `declare`, which is where every file here has it.** The
+        // name is read from the word `namespace` onwards rather than from the
+        // top of the file: read from the top, the first thing that looks like
+        // a name is `declare`, and what follows it is a `(` — so such a file
+        // would report no namespace at all and the layer check would pass
+        // over it.
+        yield 'after a declare, as every file here has it' => [
+            "<?php\n\ndeclare(strict_types=1);\n\nnamespace DavServices\\Dav;\n",
+            'DavServices\\Dav',
+        ];
         yield 'none at all' => ["<?php\n\necho 1;\n", null];
+
+        // **A file that imports and declares no namespace has none**, which
+        // is a file in the global namespace: the layer check asks this first
+        // and holds such a file to no direction. Read as a namespace, the
+        // first thing that merely looks like a name — an import — would make
+        // one up.
+        yield 'imports, and no namespace' => ["<?php\n\nuse App\\Thing;\n", null];
 
         // **The global namespace is no namespace**, and `namespace { … }` is
         // how a file says so. Read as a namespace named nothing, the layer
@@ -535,12 +654,15 @@ final class ScannerTest extends TestCase
         self::assertSame(1, Scanner::report('layer direction', ['a.php:1  up', 'b.php:2  up'], $out, $err));
         self::assertSame('', self::readBack($out));
 
-        $said = self::readBack($err);
-
-        self::assertStringContainsString('FAIL layer direction', $said);
-        self::assertStringContainsString('2 violation(s)', $said);
-        self::assertStringContainsString('a.php:1  up', $said);
-        self::assertStringContainsString('b.php:2  up', $said);
+        // Word for word, because every piece of it is read by somebody: the
+        // name of the check, how many there are, and one violation a line
+        // under an indent that sets them apart from the heading.
+        self::assertSame(
+            "  FAIL layer direction \u{2014} 2 violation(s)\n"
+            . "       a.php:1  up\n"
+            . "       b.php:2  up\n",
+            self::readBack($err),
+        );
     }
 
     /**
@@ -587,17 +709,29 @@ final class ScannerTest extends TestCase
     /**
      * The repository's own files, named the way the root names them.
      *
-     * `Scanner::rel()` answers in the separator of the host, so the paths are
-     * laid on one spelling here — otherwise this test would read Windows'
-     * answer as a different file from the one CI sees.
-     *
      * @return list<string>
      */
     private static function ownFilesFromTheRoot(): array
     {
+        return self::fromTheRoot(Scanner::repositoryFiles());
+    }
+
+    /**
+     * Those files, named the way the root names them.
+     *
+     * `Scanner::rel()` answers in the separator of the host, so the paths are
+     * laid on one spelling here — otherwise this test would read Windows'
+     * answer as a different file from the one CI sees.
+     *
+     * @param list<string> $files
+     *
+     * @return list<string>
+     */
+    private static function fromTheRoot(array $files): array
+    {
         return array_map(
             static fn (string $file): string => str_replace('\\', '/', Scanner::rel($file)),
-            Scanner::repositoryFiles(),
+            $files,
         );
     }
 }
