@@ -99,7 +99,10 @@ final class ShardedCoverage
             $keep = [];
 
             foreach ($shard['functions'] as $file => $functions) {
-                if (isset($measuredHere[$at][$file]) || !isset($measuredAnywhere[$file])) {
+                // **What was written down is read, not merely asked after.**
+                // `isset()` answers the same for a `true` as for a `false`, so
+                // what {@see self::filesItMeasured()} answered would go unread.
+                if (($measuredHere[$at][$file] ?? false) || !($measuredAnywhere[$file] ?? false)) {
                     $keep[$file] = $functions;
                 }
             }
@@ -184,7 +187,11 @@ final class ShardedCoverage
                 $records = [];
 
                 foreach ($functions as $name => $record) {
-                    if (self::ranHere($record) || !isset($ranAnywhere[$file . "\0" . $name])) {
+                    // **What was written down is read, not merely asked
+                    // after**, for the reason
+                    // {@see self::layoutsWorthKeeping()} reads it: `isset()`
+                    // answers the same whatever is there.
+                    if (self::ranHere($record) || !($ranAnywhere[$file . "\0" . $name] ?? false)) {
                         $records[$name] = $record;
                     }
                 }
@@ -244,11 +251,11 @@ final class ShardedCoverage
                 }
 
                 foreach ($functions as $name => $record) {
-                    $shape = self::shapeOf($record);
+                    $shaped = self::shapedRecord($record);
                     $key = $file . "\0" . $name;
 
-                    if ($shape !== null && !isset($home[$key])) {
-                        $home[$key] = [$at, $shape];
+                    if ($shaped !== null && !isset($home[$key])) {
+                        $home[$key] = [$at, $shaped[0], $shaped[1]];
                     }
                 }
             }
@@ -265,26 +272,40 @@ final class ShardedCoverage
                 $mine = $functions;
 
                 foreach ($functions as $name => $record) {
-                    [$where, $shape] = $home[$file . "\0" . $name] ?? [null, null];
+                    $key = $file . "\0" . $name;
+
+                    // **What is folded into travels with the shape**, read in
+                    // the pass above and handed on from there. The alternative
+                    // is looking that record up again and asking whether it is
+                    // one — a guard no caller can trip, and an unreachable
+                    // guard is a line no case can ever reach.
+                    [$where, $shape, $into] = $home[$key] ?? [null, null, []];
                     $theirs = $where === null ? null : ($kept[$where][$file] ?? null);
 
                     if (!is_array($theirs) || $where === $at) {
                         continue;
                     }
 
-                    // **What is folded into, and what is folded in, are both
-                    // asked here**, so that the fold itself is handed two
-                    // records rather than two maybes. The alternative is a
-                    // guard inside it that no caller can trip, and an
-                    // unreachable guard is a line no case can ever reach.
-                    $into = $theirs[$name] ?? null;
+                    $arrived = self::shapedRecord($record);
 
-                    if (!is_array($into) || !is_array($record) || self::shapeOf($record) !== $shape) {
+                    if ($arrived === null) {
                         continue;
                     }
 
-                    $theirs[$name] = self::withTheHitsByPosition($into, $record);
+                    if ($arrived[0] !== $shape) {
+                        continue;
+                    }
+
+                    $folded = self::withTheHitsByPosition($into, $arrived[1]);
+                    $theirs[$name] = $folded;
                     $kept[$where][$file] = $theirs;
+
+                    // **And every arrival folds into what the one before it
+                    // left.** Twenty shards can hold more than two numberings
+                    // of one function — measured on 14.10.2026, three of them
+                    // across nine shards — and folding each into the record as
+                    // it first arrived would keep the last of them only.
+                    $home[$key] = [$where, $shape, $folded];
 
                     unset($mine[$name]);
                 }
@@ -297,24 +318,40 @@ final class ShardedCoverage
     }
 
     /**
-     * The line spans of this record's branches, in order, or null where it is
-     * no record of branches.
+     * The line spans of this record's branches, in order, together with the
+     * record they were read from. Null where it is no record of branches.
      *
      * **The lines and not the opcodes**, because the opcodes are the thing
      * that differs between two processes. Two records that agree on this are
      * the same compiled function, numbered twice.
      *
-     * @return list<string>|null
+     * **The record comes back with the spans**, for the reason
+     * {@see self::signedBranches()} hands its branches back: reading them is
+     * what proves there is a record here at all, so the caller is handed
+     * something it need not doubt — and {@see self::withTheHitsByPosition()}
+     * is spared a guard no caller could trip.
+     *
+     * **And the two halves of that proof are asked apart.** Joined by `||`
+     * they could not be told from an `&&`: a thing that is no array carries no
+     * `['branches']` either, so which of the two failed would never show.
+     *
+     * @return array{list<string>, array<array-key, mixed>}|null
      */
-    private static function shapeOf(mixed $record): ?array
+    private static function shapedRecord(mixed $record): ?array
     {
-        if (!is_array($record) || !is_array($record['branches'] ?? null)) {
+        if (!is_array($record)) {
+            return null;
+        }
+
+        $branches = $record['branches'] ?? null;
+
+        if (!is_array($branches)) {
             return null;
         }
 
         $spans = [];
 
-        foreach ($record['branches'] as $branch) {
+        foreach ($branches as $branch) {
             if (!is_array($branch)) {
                 return null;
             }
@@ -322,7 +359,7 @@ final class ShardedCoverage
             $spans[] = self::numberIn($branch, 'line_start') . '-' . self::numberIn($branch, 'line_end');
         }
 
-        return $spans;
+        return [$spans, $record];
     }
 
     /**
@@ -355,10 +392,24 @@ final class ShardedCoverage
 
     /**
      * Two lists of records, folded one position at a time.
+     *
+     * **Three reasons to fold nothing, asked one at a time.** A part the
+     * record kept has not got, a part the arriving one has not got, and two
+     * lists of different lengths are three different answers — and written as
+     * one condition, `count()` would be asked of whatever the first two let
+     * through.
      */
     private static function foldedByPosition(mixed $kept, mixed $arrived): mixed
     {
-        if (!is_array($kept) || !is_array($arrived) || count($kept) !== count($arrived)) {
+        if (!is_array($kept)) {
+            return $kept;
+        }
+
+        if (!is_array($arrived)) {
+            return $kept;
+        }
+
+        if (count($kept) !== count($arrived)) {
             return $kept;
         }
 
@@ -392,14 +443,24 @@ final class ShardedCoverage
      * One branch hit anywhere is enough, and the entry branch is not asked for
      * on its own: a collector that denies the entry of a function whose body
      * ran is the thing {@see withTheEntryOfEveryFunctionThatRan()} exists for.
+     *
+     * **Being no record and carrying no list of branches are asked apart**,
+     * for the reason {@see self::shapedRecord()} asks them apart: joined by
+     * `||` the pair could not be told from an `&&`.
      */
     private static function ranHere(mixed $record): bool
     {
-        if (!is_array($record) || !is_array($record['branches'] ?? null)) {
+        if (!is_array($record)) {
             return false;
         }
 
-        foreach ($record['branches'] as $branch) {
+        $branches = $record['branches'] ?? null;
+
+        if (!is_array($branches)) {
+            return false;
+        }
+
+        foreach ($branches as $branch) {
             if (is_array($branch) && is_array($branch['hit'] ?? null) && $branch['hit'] !== []) {
                 return true;
             }
@@ -520,6 +581,10 @@ final class ShardedCoverage
      * ones that entered it: a hit by nobody would say a branch was reached and
      * leave no way to ask which case reached it.
      *
+     * **Being no record and carrying no list of branches are asked apart**,
+     * for the reason {@see self::shapedRecord()} asks them apart: joined by
+     * `||` the pair could not be told from an `&&`.
+     *
      * @param array<array-key, mixed> $functions The function records of one
      *                                           file
      *
@@ -528,11 +593,16 @@ final class ShardedCoverage
     public static function withTheEntryOfEveryFunctionThatRan(array $functions): array
     {
         foreach ($functions as $name => $record) {
-            if (!is_array($record) || !is_array($record['branches'] ?? null)) {
+            if (!is_array($record)) {
                 continue;
             }
 
-            $branches = $record['branches'];
+            $branches = $record['branches'] ?? null;
+
+            if (!is_array($branches)) {
+                continue;
+            }
+
             $entry = $branches[0] ?? null;
 
             if (!is_array($entry) || ($entry['hit'] ?? null) !== []) {
@@ -645,6 +715,13 @@ final class ShardedCoverage
      * Both lists come from {@see self::signedBranches()}, so every branch in
      * them is a record and nothing here has to ask again.
      *
+     * **And the branches walked are the kept ones.** The signature those two
+     * records share is the branch ids and the lines each one spans, so neither
+     * list holds an id the other has not got — which leaves nothing here to
+     * ask about a branch that is not there, and a guard no caller can trip is
+     * a line no case can reach. What the other side says nothing about at a
+     * position it does hold is a hit by nobody, and that is answered below.
+     *
      * @param array<array-key, array<array-key, mixed>> $kept
      * @param array<array-key, array<array-key, mixed>> $arrived
      *
@@ -652,14 +729,12 @@ final class ShardedCoverage
      */
     private static function withTheHitsOfBoth(array $kept, array $arrived): array
     {
-        foreach ($arrived as $id => $branch) {
-            $hit = $branch['hit'] ?? [];
-            $mine = $kept[$id] ?? null;
+        foreach ($kept as $id => $mine) {
+            $hit = $arrived[$id]['hit'] ?? [];
 
-            // A branch the other side has not got, hits that are no list, and
-            // no hits at all: nothing to fold in, and one question for all
-            // three.
-            if ($mine === null || !is_array($hit) || $hit === []) {
+            // Hits that are no list and no hits at all: nothing to fold in,
+            // and one question for both.
+            if (!is_array($hit) || $hit === []) {
                 continue;
             }
 
@@ -690,15 +765,33 @@ final class ShardedCoverage
                 continue;
             }
 
-            foreach ($byLine as $tests) {
-                if (is_array($tests) && $tests !== []) {
-                    $measured[$file] = true;
-
-                    break;
-                }
+            if (self::anyLineRan($byLine)) {
+                $measured[$file] = true;
             }
         }
 
         return $measured;
+    }
+
+    /**
+     * Whether any line of one file was run here.
+     *
+     * **A question of its own, so that the first answer is the answer.** Asked
+     * inside the loop above, the hit was written down and the rest of the
+     * file's lines left with a `break` — which says exactly what walking them
+     * and writing the same thing down again says, so nothing could hold that
+     * saving to its word. Here the first hit *is* the answer.
+     *
+     * @param array<array-key, mixed> $byLine
+     */
+    private static function anyLineRan(array $byLine): bool
+    {
+        foreach ($byLine as $tests) {
+            if (is_array($tests) && $tests !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

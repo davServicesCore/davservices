@@ -6,10 +6,26 @@
     // "src" stays root-relative because every entry point runs from there.
     "$schema": "../../vendor/infection/infection/resources/schema.json",
     "source": {
-        // **`bin/lib` is measured by the coverage floor and not yet by this**,
-        // and the figure is why rather than an oversight. Measured on
-        // 30.11.2026, with the five classes autoloadable (see the classmap in
-        // `composer.json`, which is there for this):
+        // **`bin/lib` is in, and the figure is why it was not.** Measured on
+        // 30.11.2026, the five classes that hold this library's architecture
+        // gates answered 689 mutants with **119 escaped** and an MSI of 82 %
+        // — Scanner 60, ShardedCoverage 37, TestShards 20, RfcSections 2,
+        // Gates none. Naming the directory here then would have left the gate
+        // green while 119 mutants walked out of it, which is R-QS-26's
+        // complaint the other way round: a gate that says nothing is wrong
+        // while something is.
+        //
+        // The 119 were killed in three pieces — TestShards and RfcSections,
+        // then the sixty of the Scanner, then the thirty-seven of
+        // ShardedCoverage. Measured on 01.12.2026 over the same five classes:
+        // **615 mutants, every one of them killed**, nothing escaped,
+        // skipped, uncovered or errored. The count fell with the escapees
+        // because killing them took forms that could not be told apart out of
+        // the source, and a form nothing can hold to its word is one mutant
+        // apiece.
+        //
+        // The classes are autoloadable through the classmap in
+        // `composer.json`, which is there for this. To ask after them alone:
         //
         //     php -d memory_limit=1G vendor/bin/infection \
         //         --configuration=tests/.config/infection.json5 \
@@ -17,15 +33,7 @@
         //         --filter=bin/lib/Gates.php,bin/lib/RfcSections.php,\
         //                  bin/lib/Scanner.php,bin/lib/ShardedCoverage.php,\
         //                  bin/lib/TestShards.php
-        //
-        // 689 mutants, **119 escaped**, MSI 82 % — Scanner 60, ShardedCoverage
-        // 37, TestShards 20, RfcSections 2, Gates none. Adding the directory
-        // here now would leave the gate green while 119 mutants walk out of
-        // it, which is R-QS-26's complaint the other way round: a gate that
-        // says nothing is wrong while something is. The lines are at 100 %
-        // either way, so what is missing is cases rather than reach, and
-        // killing them is its own piece of work.
-        "directories": ["src"]
+        "directories": ["src", "bin/lib"]
     },
     // These reports are why `composer mutation` runs PHP with a raised
     // memory limit. Measured on 23.11.2026 at the 512 MB default: a full run
