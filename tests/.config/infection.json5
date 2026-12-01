@@ -159,17 +159,6 @@
                 "Scanner::declaredNamespace",
             ]
         },
-        "ArrayOneItem": {
-            "ignore": [
-                // **A list of one, cut down to its first entry, is the same
-                // list.** `ALONE_IN_A_PROCESS` names one file, so the mutant
-                // that keeps only the first keeps all of it. It would differ
-                // the day a second name is added — and the case over the real
-                // split would catch it then, because it asks that **every**
-                // name in the list be a shard of its own.
-                "TestShards::aloneIn",
-            ]
-        },
         "CastInt": {
             "ignore": [
                 // **`filesize()` answers `int|false`, and the false is for a

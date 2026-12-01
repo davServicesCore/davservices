@@ -128,15 +128,20 @@ jobs:
 
   # ---------------------------------------------------------------------
   # Coverage, measured on the lowest supported version so that
-  # version-specific branches cannot hide — in shards, one process each.
+  # version-specific branches cannot hide — in shards, each shard's test files
+  # one process each.
   #
   # Xdebug's branch check makes every call of a measured function slower the
   # more calls the process has made before, and stopping the coverage does
   # not reset it. In one process the whole suite took nine minutes and grew
   # with the square of the suite; the same tests without coverage take
   # seconds. The number of shards follows the size of tests/unit, so the
-  # suite can keep growing without this job slowing down. Details and the
-  # measurements are in bin/lib/TestShards.php.
+  # suite can keep growing without this job slowing down.
+  #
+  # And the accumulation does not stop at the shard, which is why a shard is
+  # this job and a process is one test file: measured on 01.12.2026, the
+  # twelve files of the slowest shard took 54 s with a process each and 113 s
+  # in one. Details and the measurements are in bin/lib/TestShards.php.
   # ---------------------------------------------------------------------
   coverage-shard:
     name: Coverage ${{ matrix.shard }}

@@ -1476,6 +1476,105 @@ final class ShardedCoverageTest extends TestCase
     }
 
     /**
+     * **Every rule above, in the one order that works** — and the first of
+     * them is that a report which measured nothing in a file says nothing
+     * about its branches.
+     *
+     * **There are two merges now.** A shard runs each of its test files in a
+     * process of its own, so a shard report is itself a fold of a dozen
+     * numberings, and the shard reports are then folded together. Spelled out
+     * in two scripts, a rule could be applied at one level and skipped at the
+     * other, which is how the numbering of a process that merely *loaded* a
+     * class would reach the report after all.
+     */
+    public function testTheWholeLeavesOutAReportThatMeasuredNothing(): void
+    {
+        $kept = ShardedCoverage::whatEachReportMaySay([
+            self::shard(true, [0, 4, 6]),
+            self::shard(false, [0, 4, 8]),
+        ]);
+
+        self::assertSame([self::FILE], self::filesIn($kept, 0));
+        self::assertSame([], self::filesIn($kept, 1));
+    }
+
+    /**
+     * **And the entry of every function that ran is marked**, which has to
+     * happen before {@see ShardedCoverage::recordsWorthKeeping()} asks whether
+     * a record ran at all.
+     */
+    public function testTheWholeMarksTheEntryOfAFunctionThatRan(): void
+    {
+        $kept = ShardedCoverage::whatEachReportMaySay([[
+            'lines' => [self::FILE => [90 => ['a test']]],
+            'functions' => [self::FILE => ['named' => self::record([0 => false, 1 => true])]],
+        ]]);
+
+        self::assertSame(['a test'], self::entryHitsIn(self::recordIn($kept, 0, 'named')));
+    }
+
+    /**
+     * **And two numberings of one shape are lined up**, the hits of the second
+     * folding into the first by position.
+     */
+    public function testTheWholeLinesUpTwoNumberingsOfOneShape(): void
+    {
+        $kept = ShardedCoverage::whatEachReportMaySay([
+            [
+                'lines' => [self::FILE => [90 => ['a test']]],
+                'functions' => [self::FILE => ['named' => self::shaped([0, 4, 6], [true, true, false])]],
+            ],
+            [
+                'lines' => [self::FILE => [90 => ['another test']]],
+                'functions' => [self::FILE => ['named' => self::shaped([0, 5, 7], [true, false, true])]],
+            ],
+        ]);
+
+        self::assertSame([true, true, true], self::hitsIn(self::recordIn($kept, 0, 'named')));
+    }
+
+    /**
+     * **And a record split in two is folded before it is judged.** A method
+     * reached through an event and as a method call is recorded twice, the
+     * second time without its class name and with the hits divided between the
+     * two — so a whole that judged first and folded afterwards would be asking
+     * {@see ShardedCoverage::recordsWorthKeeping()} about half a record.
+     */
+    public function testTheWholeFoldsASplitRecordBeforeItIsJudged(): void
+    {
+        $kept = ShardedCoverage::whatEachReportMaySay([[
+            'lines' => [self::FILE => [90 => ['a test']]],
+            'functions' => [self::FILE => [
+                'DavServices\Thing->named' => self::record([0 => true, 1 => false]),
+                'named' => self::record([0 => false, 1 => true]),
+            ]],
+        ]]);
+
+        self::assertSame(['DavServices\Thing->named'], self::functionsIn($kept, 0));
+        self::assertSame(
+            [true, true],
+            self::hitsIn(self::recordIn($kept, 0, 'DavServices\Thing->named')),
+        );
+    }
+
+    /**
+     * **And what is no list of functions is handed on untouched**, these being
+     * records from another library whose types promise nothing.
+     */
+    public function testTheWholePassesOnWhatIsNoListOfFunctions(): void
+    {
+        $kept = ShardedCoverage::whatEachReportMaySay([[
+            'lines' => [self::FILE => [90 => ['a test']]],
+            'functions' => [self::FILE => 'no list of functions'],
+        ]]);
+
+        $files = $kept[0] ?? null;
+
+        self::assertIsArray($files);
+        self::assertSame('no list of functions', $files[self::FILE] ?? null);
+    }
+
+    /**
      * What one record of a list says about who entered it.
      *
      * Read through here rather than in each case, because the records come

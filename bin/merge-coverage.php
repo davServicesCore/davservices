@@ -74,10 +74,10 @@ foreach ($reports as $report) {
     $shards[] = $coverage;
 }
 
-// **A shard that measured nothing in a file says nothing about its branches.**
-// The ids are opcodes, and a process that merely loaded a class recorded a
-// numbering of its own that no test of its own could hit. See ShardedCoverage
-// for the measurement this comes from.
+// **What each shard may say about a file's branches**, which is four rules in
+// one order and is named once rather than spelled out here and in
+// bin/coverage-shard.php, where a shard folds the parts of its own test files.
+// ShardedCoverage carries each rule and the measurement it came from.
 //
 // The data is taken **raw**. CodeCoverage::getData() without that flag
 // re-analyses the source filter and adds uncovered files as this process
@@ -85,7 +85,9 @@ foreach ($reports as $report) {
 // alone put Prepared::prepare() — an abstract method, with no body to run —
 // into the report as an uncovered statement. Each shard already applied
 // includeUncoveredFiles at its own end, so there is nothing to add here.
-$layouts = ShardedCoverage::layoutsWorthKeeping(array_map(
+$merged = null;
+
+foreach (ShardedCoverage::whatEachReportMaySay(array_map(
     /**
      * @return array{
      *     lines: array<string, array<int, list<string>|null>>,
@@ -97,44 +99,7 @@ $layouts = ShardedCoverage::layoutsWorthKeeping(array_map(
         'functions' => $coverage->getData(true)->functionCoverage(),
     ],
     $shards,
-));
-
-$folded = [];
-
-foreach ($layouts as $layout) {
-    // **And one record per function.** A method reached both through an
-    // event and as a method call is recorded twice, the second time without
-    // its class name — the same compiled function, with the hits split
-    // between the two. See ShardedCoverage for the measurement.
-    // **And a function that ran was entered at the top**, which a report can
-    // deny: measured on 20.10.2026, `ObjectSet::instances()` came back with
-    // its entry branch unhit and the body of the `if` that branch evaluates
-    // hit, in the one shard that ran its tests. See ShardedCoverage.
-    foreach ($layout as $file => $functions) {
-        $layout[$file] = is_array($functions)
-            ? ShardedCoverage::withTheEntryOfEveryFunctionThatRan(
-                ShardedCoverage::oneRecordPerFunction($functions),
-            )
-            : $functions;
-    }
-
-    $folded[] = $layout;
-}
-
-// **And each function is numbered one way.** Two shards that both ran one
-// function report two numberings of it, because the opcodes a function
-// compiles to depend on what was already in memory; unioned by id, that counts
-// branches no test can reach. The line spans line the two up, so the hits of
-// the second fold into the first by position.
-//
-// **And what is left after that is left to the shards that ran it.** A shard
-// that merely loaded a class recorded a numbering of its own that nothing of
-// its own could hit, and where the shapes disagree there is nothing to fold.
-// See ShardedCoverage for both measurements; both come after the folding
-// above, which is what makes a listener's record say that its shard ran it.
-$merged = null;
-
-foreach (ShardedCoverage::recordsWorthKeeping(ShardedCoverage::oneNumberingPerFunction($folded)) as $at => $layout) {
+)) as $at => $layout) {
     $coverage = $shards[$at] ?? null;
 
     // One layout per shard comes back, in the order they went in. Saying so
