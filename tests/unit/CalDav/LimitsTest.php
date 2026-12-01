@@ -406,13 +406,45 @@ final class LimitsTest extends TestCase
      * that raises `max-instances` past it meets that one first — and a client
      * reading `CALDAV:max-instances` has to get the same answer either way,
      * or the number would stop meaning anything above ten thousand.
+     *
+     * **The rule is one that spins without yielding**, which is the example
+     * {@see Limits} names itself: `FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30` asks
+     * for a day that never comes.
+     *
+     * **And RFC 5545 §3.3.10 is what makes it the right witness rather than
+     * merely the cheap one**, because it names this very rule's trouble and
+     * forbids the count to rise for it:
+     *
+     * > Recurrence rules may generate recurrence instances with an invalid
+     * > date (e.g., February 30) […] Such recurrence instances MUST be
+     * > ignored and MUST NOT be counted as part of the recurrence set.
+     *
+     * So the count stays at nought here by the memo's own command, and the
+     * only arm left to answer with is the one that gives up. A rule that
+     * yields instead leaves the count at half the ceiling, which is below a
+     * limit set above the ceiling too — so either way the counting guard is
+     * silent and the `catch` is the only thing that can answer, which is this
+     * case's subject. The difference is that this rule is silent because
+     * §3.3.10 says so, where the other was silent only by arithmetic.
+     *
+     * **And it is what R-QS-32 asks of a case that costs this much.** The
+     * ceiling is spent on two things, one per period and one per candidate
+     * looked at, so ten thousand of them are five thousand periods — and the
+     * cost is not in the turns but in what a turn hands over. Measured with
+     * path coverage on 01.12.2026: an endless `FREQ=DAILY` yields 4998
+     * instances and this case took **106.4 s** of the file's 114.6 s; the rule
+     * above yields none and it takes **12.2 s** of 18.0 s. Without coverage the
+     * file falls from 0.431 s to 0.137 s. That is the floor while
+     * {@see Iterator::ITERATIONS} is the budget the guard is given. #152
+     * refused the expansion a seam of its own for this, and rightly; no
+     * seam is wanted here, only the rule the class under test documents.
      */
     public function testALimitAboveTheIteratorsOwnStopIsStillMaxInstances(): void
     {
-        $forever = self::event("DTSTART:20260105T120000Z\r\nRRULE:FREQ=DAILY\r\n");
+        $never = self::event("RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\n");
 
         $this->expectCode(403, 'max-instances');
-        $this->limits(new Limits(maxInstances: Iterator::ITERATIONS * 2))->mustTake(...$this->of($forever));
+        $this->limits(new Limits(maxInstances: Iterator::ITERATIONS * 2))->mustTake(...$this->of($never));
     }
 
     /**
