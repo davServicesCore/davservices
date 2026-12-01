@@ -934,18 +934,24 @@ final class CalDavTest extends TestCase
      * @param string $precondition The precondition the case expects
      * @param int $status The status chosen for it
      * @param string $object The calendar object that breaks it
+     * @param Limits|null $limits The limits it is refused under, where the
+     *                            default figure is no part of the subject
      */
     #[DataProvider('brokenLimits')]
-    public function testEachLimitIsRefusedByName(string $precondition, int $status, string $object): void
-    {
-        $response = $this->putting('/calendars/work/new.ics', $object);
+    public function testEachLimitIsRefusedByName(
+        string $precondition,
+        int $status,
+        string $object,
+        ?Limits $limits = null,
+    ): void {
+        $response = $this->putting('/calendars/work/new.ics', $object, $limits);
 
         self::assertSame($status, $response->status());
         self::assertStringContainsString($precondition, (string) $response->body());
     }
 
     /**
-     * @return iterable<string, array{string, int, string}>
+     * @return iterable<string, array{string, int, string}|array{string, int, string, Limits}>
      */
     public static function brokenLimits(): iterable
     {
@@ -973,10 +979,21 @@ final class CalDavTest extends TestCase
             str_replace('20260105T120000Z', '21000101T120000Z', self::meeting()),
         ];
 
+        // **A series that really ends, and a limit lowered to meet it.** What
+        // this case is about is that the guard answers under this name
+        // through a real request; the size of the figure is not its subject,
+        // and `CalDav/LimitsTest` is where the figure is. Written as a rule
+        // that never stops and left at the default 5000, it counted 5001
+        // instances through the whole expansion and cost **97.6 s of the
+        // 146.5 s** this file takes under path coverage — one case of 97,
+        // which made shard 1 the longest job of the run at 266 s and the run
+        // itself 333 s. R-QS-32, and the same shape as the eleven turns of
+        // #152.
         yield 'max-instances' => [
             'max-instances',
             403,
-            str_replace("END:VEVENT\r\n", "RRULE:FREQ=DAILY\r\nEND:VEVENT\r\n", self::meeting()),
+            str_replace("END:VEVENT\r\n", "RRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\n", self::meeting()),
+            new Limits(maxInstances: 1),
         ];
     }
 
