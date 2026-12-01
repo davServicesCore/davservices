@@ -10,11 +10,25 @@
  */
 
 /**
- * Runs shards of the suite with path coverage, each in a process of its own.
+ * Runs a shard of the suite with path coverage, each of its test files in a
+ * process of its own.
  *
- * Every shard writes build/coverage/shard-<n>.cov for bin/merge-coverage.php
- * to put together. Why the suite is split at all is explained in
- * bin/lib/TestShards.php.
+ * **A shard is what one CI job takes on; a process is one test file.** Xdebug
+ * makes every call of a measured function slower the more calls the process
+ * has made before, and that does not stop at the shard: measured on
+ * 01.12.2026, the twelve files of the slowest shard took 54 s with a process
+ * each and 113 s in one. bin/lib/TestShards.php carries the measurement and
+ * what else it settled.
+ *
+ * So each file writes a part below build/coverage/parts/, the shard folds its
+ * own parts into build/coverage/shard-<n>.cov, and bin/merge-coverage.php puts
+ * those together as before — the artefact a CI job hands on is unchanged.
+ *
+ * **The fold applies the same rules as the merge across shards**, because a
+ * part of a shard is in the same position as a shard of the suite: eleven of
+ * the twelve merely *loaded* most classes, and a numbering nothing of theirs
+ * could hit must not reach the report. ShardedCoverage::whatEachReportMaySay()
+ * is that rule, named once and used by both.
  *
  * `--order-by=default` because this is the run that **measures**, and a
  * measurement has to be reproducible. The suite runs in random order
@@ -39,11 +53,11 @@
  * 695 assertions)`, wrote its report, and then aborted on a double free. The
  * work was done, so the report is taken — see TestShards::reportSurvived().
  *
- * *Part way through*, with nothing written: then the shard is run again, up to
- * TestShards::ATTEMPTS times. One retry is not enough, and that is measured
- * rather than assumed — over six attempts at shard 4 the collector crashed
- * three times and survived three, twice in a row each way, which leaves a
- * single retry red on about a quarter of pushes.
+ * *Part way through*, with nothing written: then that one file is run again,
+ * up to TestShards::ATTEMPTS times. One retry is not enough, and that is
+ * measured rather than assumed — over six attempts at shard 4 the collector
+ * crashed three times and survived three, twice in a row each way, which
+ * leaves a single retry red on about a quarter of pushes.
  *
  * **That rate was too kind, and twenty runs say so.** Measured on 24.11.2026
  * with bin/measure-crash-rate.php on Linux, shard 4 crashed **18 of 20** runs
@@ -52,8 +66,13 @@
  * not about 50% — and five of those failing is about one push in six. The
  * figures and what they rule out are in TestShards::ATTEMPTS.
  *
- * A shard whose **tests** fail exits 1 or 2, is no crash, and is not run
- * again: a real failure repeats.
+ * **Those figures were measured on shards that were processes**, and the one
+ * file the collector crashed on measured 0 of 20 on its own, which is the
+ * state every file is in now. The retry stays because the bug is upstream and
+ * unfixed, and it now repeats one file rather than twelve.
+ *
+ * A file whose **tests** fail exits 1 or 2, is no crash, and is not run again:
+ * a real failure repeats.
  *
  * Usage:
  *   php bin/coverage-shard.php 3      runs shard 3 (CI runs the shards side by side)
@@ -64,6 +83,11 @@
 
 declare(strict_types=1);
 
+use SebastianBergmann\CodeCoverage\CodeCoverage;
+use SebastianBergmann\CodeCoverage\Report\PHP;
+
+require __DIR__ . '/../vendor/autoload.php';
+require __DIR__ . '/lib/ShardedCoverage.php';
 require __DIR__ . '/lib/TestShards.php';
 
 $sizes = TestShards::testFiles(__DIR__ . '/../tests/unit');
@@ -96,55 +120,138 @@ foreach (TestShards::split($sizes, $count) as $index => $shard) {
         continue;
     }
 
-    $files = array_map(static fn (string $file): string => 'tests/unit/' . $file, $shard);
+    $parts = TestShards::partsOf('build/coverage', $number);
 
-    $command = implode(' ', array_map('escapeshellarg', [
-        PHP_BINARY,
-        'vendor/phpunit/phpunit/phpunit',
-        '--configuration=tests/.config/phpunit.xml.dist',
-        '--order-by=default',
-        "--coverage-php=build/coverage/shard-{$number}.cov",
-        ...$files,
-    ]));
-
-    fwrite(STDOUT, "== Shard {$number} of {$count}: " . count($files) . " test files\n");
-
-    $report = "build/coverage/shard-{$number}.cov";
-    $status = 0;
-
-    for ($attempt = 1; $attempt <= TestShards::ATTEMPTS; $attempt++) {
-        $startedAt = time();
-
-        passthru($command, $status);
-
-        if (!TestShards::crashed($status)) {
-            break;
-        }
-
-        // **A crash on the way out is not a measurement lost.** The collector
-        // falls over after writing the report as well as before it, so the
-        // report is asked rather than assumed: where this attempt wrote one,
-        // the shard did what it was asked and there is nothing to repeat.
-        if (TestShards::reportSurvived($report, $startedAt)) {
-            fwrite(STDOUT, "::warning::Xdebug's coverage collector crashed on the way out of shard "
-                . "{$number} (exit {$status}), after writing its report. Taking the report.\n");
-            $status = 0;
-
-            break;
-        }
-
-        fwrite(STDOUT, sprintf(
-            "::warning::Xdebug's coverage collector crashed in shard %d (exit %d) with no report "
-            . "written, on attempt %d of %d.\n",
-            $number,
-            $status,
-            $attempt,
-            TestShards::ATTEMPTS,
-        ));
+    // A part left over from an earlier split belongs to a shard this one is
+    // not, and would be folded in as if it had just been measured.
+    foreach ((array) glob($parts . '/*.cov') as $stalePart) {
+        unlink((string) $stalePart);
     }
 
-    if ($status !== 0) {
-        fwrite(STDERR, "::error::Shard {$number} failed with exit code {$status}.\n");
-        exit($status);
+    if (!is_dir($parts)) {
+        mkdir($parts, 0o777, true);
     }
+
+    fwrite(STDOUT, "== Shard {$number} of {$count}: " . count($shard) . " test files, a process each\n");
+
+    $place = 0;
+
+    foreach ($shard as $file) {
+        ++$place;
+        $report = TestShards::partOf('build/coverage', $number, $file);
+
+        $command = implode(' ', array_map('escapeshellarg', [
+            PHP_BINARY,
+            'vendor/phpunit/phpunit/phpunit',
+            '--configuration=tests/.config/phpunit.xml.dist',
+            '--order-by=default',
+            '--coverage-php=' . $report,
+            'tests/unit/' . $file,
+        ]));
+
+        fwrite(STDOUT, sprintf("-- %d of %d: %s\n", $place, count($shard), $file));
+
+        $status = 0;
+
+        for ($attempt = 1; $attempt <= TestShards::ATTEMPTS; $attempt++) {
+            $startedAt = time();
+
+            passthru($command, $status);
+
+            if (!TestShards::crashed($status)) {
+                break;
+            }
+
+            // **A crash on the way out is not a measurement lost.** The
+            // collector falls over after writing the report as well as before
+            // it, so the report is asked rather than assumed: where this
+            // attempt wrote one, the file did what it was asked and there is
+            // nothing to repeat.
+            if (TestShards::reportSurvived($report, $startedAt)) {
+                fwrite(STDOUT, "::warning::Xdebug's coverage collector crashed on the way out of "
+                    . "{$file} (exit {$status}), after writing its report. Taking the report.\n");
+                $status = 0;
+
+                break;
+            }
+
+            fwrite(STDOUT, sprintf(
+                "::warning::Xdebug's coverage collector crashed in %s (exit %d) with no report "
+                . "written, on attempt %d of %d.\n",
+                $file,
+                $status,
+                $attempt,
+                TestShards::ATTEMPTS,
+            ));
+        }
+
+        if ($status !== 0) {
+            fwrite(STDERR, "::error::{$file} failed with exit code {$status}.\n");
+            exit($status);
+        }
+    }
+
+    $reports = [];
+
+    foreach ($shard as $file) {
+        $part = TestShards::partOf('build/coverage', $number, $file);
+        $coverage = is_file($part) ? include $part : null;
+
+        // **Asked for rather than counted.** A part that went missing would
+        // otherwise leave its test file out of the fold without a word, and
+        // the floor would be measured on part of the shard.
+        if (!$coverage instanceof CodeCoverage) {
+            fwrite(STDERR, "::error::No coverage report for {$file} in shard {$number}.\n");
+            exit(1);
+        }
+
+        $reports[] = $coverage;
+    }
+
+    $merged = null;
+
+    foreach (ShardedCoverage::whatEachReportMaySay(array_map(
+        /**
+         * @return array{
+         *     lines: array<string, array<int, list<string>|null>>,
+         *     functions: array<string, array<string, mixed>>
+         * }
+         */
+        static fn (CodeCoverage $coverage): array => [
+            'lines' => $coverage->getData(true)->lineCoverage(),
+            'functions' => $coverage->getData(true)->functionCoverage(),
+        ],
+        $reports,
+    )) as $at => $layout) {
+        $coverage = $reports[$at] ?? null;
+
+        if ($coverage === null) {
+            fwrite(STDERR, "::error::Nothing came back for part {$at} of shard {$number}.\n");
+            exit(1);
+        }
+
+        $coverage->getData(true)->setFunctionCoverage($layout);
+
+        if ($merged === null) {
+            $merged = $coverage;
+
+            continue;
+        }
+
+        $merged->merge($coverage);
+    }
+
+    if ($merged === null) {
+        fwrite(STDERR, "::error::Shard {$number} has no parts to fold.\n");
+        exit(1);
+    }
+
+    (new PHP())->process($merged, "build/coverage/shard-{$number}.cov");
+
+    fwrite(STDOUT, sprintf(
+        "== Shard %d: folded %d reports into build/coverage/shard-%d.cov\n",
+        $number,
+        count($reports),
+        $number,
+    ));
 }

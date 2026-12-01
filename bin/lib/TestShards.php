@@ -10,17 +10,53 @@
  */
 
 /**
- * Splits the test suite into shards for the coverage run.
+ * Splits the test suite into shards for the coverage run, each of a shard's
+ * test files in a process of its own.
  *
  * Xdebug's branch check makes every call of a measured function slower the
  * more calls the process has made before, and stopping the coverage does not
  * reset it. One process for the whole suite therefore costs time that grows
  * with the square of the suite: on 05.10.2026 the same 263 tests took 7.7 s on
- * their own and 62.7 s at the end of the full run. Separate processes start
- * from zero, so the suite is cut into shards that each stay small.
+ * their own and 62.7 s at the end of the full run. A process starts from zero,
+ * so what is measured in one is kept small.
  *
- * The file size of a test stands in for its cost. It is not exact, but it
- * needs nothing but the checkout, and it grows with the suite on its own.
+ * ## A shard is a job, and a process is one test file
+ *
+ * **The accumulation does not stop at the shard**, and that was measured
+ * rather than reasoned. On 01.12.2026 the twelve test files of the slowest
+ * shard took 54 s with a process each and **113 s** in one, and the order only
+ * decided who paid for it: the file that ran first cost what it costs on its
+ * own, while the same case cost 1.55 s in first place and 15.4 s in fifth.
+ * Over the whole suite the slowest shard fell from 108 s to 58 s and the
+ * twenty together from 672 s to 533 s.
+ *
+ * So a shard is what one CI job takes on, and the file size of a test stands
+ * in for its cost in order to balance those jobs. It is not exact, but it
+ * needs nothing but the checkout, and it grows with the suite on its own. A
+ * shard's cost is now the sum of its files and nothing besides, so a slow job
+ * is a job with slow files in it.
+ *
+ * ## And the collector's crash had company for a trigger
+ *
+ * Xdebug bug 2252, open since March 2024, segfaults the branch collector on
+ * this suite. One test file was measured to crash as soon as anything shared
+ * its process, and used to be given a shard to itself. Twenty runs each on
+ * Linux with Xdebug 3.4.7 on 24.11.2026:
+ *
+ * | One process held | Crashed |
+ * |---|---|
+ * | `FreeBusyQueryTest` alone | **0 of 20** |
+ * | it + `SchedulingMessageTest` | 1 of 20 |
+ * | it + `SchedulingCancelTest` | **13 of 20** |
+ * | it + six others | **6 of 20** |
+ * | it + twelve others | **10 of 20** |
+ * | `SchedulingCancelTest` alone | 0 of 20 |
+ * | every process it was not in | 0 of 20 |
+ *
+ * **Alone is the state every test file is in now**, so the rule that kept that
+ * one apart went with the process it was about: a shard held open for one file
+ * would buy a wasted job and nothing else. {@see self::ATTEMPTS} is what is
+ * left to carry the bug, and it repeats one file rather than twelve.
  *
  * @license Apache-2.0
  */
@@ -30,87 +66,18 @@ declare(strict_types=1);
 final class TestShards
 {
     /**
-     * Test files measured to crash the coverage collector as soon as anything
-     * else shares their process, and which therefore get a shard to
-     * themselves.
-     *
-     * **One file, found by measuring rather than by reasoning.** Xdebug bug
-     * 2252 is open since March 2024 and nothing here can cure it; what can be
-     * done is to stop handing it the company it falls over in.
-     * {@see self::ATTEMPTS} carries the narrowing that got here.
-     *
-     * **It is this file that crashes, whatever it is next to.** Twenty runs
-     * each on Linux with Xdebug 3.4.7 on 24.11.2026, every target named by
-     * path, and `FreeBusyQueryTest` is in every crash and in no clean run of
-     * more than one file:
-     *
-     * | One process held | Crashed |
-     * |---|---|
-     * | `FreeBusyQueryTest` alone | **0 of 20** |
-     * | it + `PropPatchResultTest` | 0 of 20 |
-     * | it + `TimeRangeTest` | 0 of 20 |
-     * | it + `Recur\IteratorTest` | 0 of 20 |
-     * | it + `Recur\ObjectSetTest` | 0 of 20 |
-     * | it + `AddressBookQueryTest` | 0 of 20 |
-     * | it + `SchedulingMessageTest` | 1 of 20 |
-     * | it + `SchedulingCancelTest` | **13 of 20** |
-     * | it + six others (half of shard 2) | **6 of 20** |
-     * | it + the other seven of shard 2 | 0 of 20 |
-     * | it + twelve others (shard 2 whole) | **10 of 20** |
-     * | it + twelve others, one of them `SchedulingCancelTest` (shard 4) | **18, 16 and 14 of 20** |
-     * | `SchedulingCancelTest` alone | 0 of 20 |
-     * | `SchedulingMessageTest` alone, `CompFilterTest` alone | 0 of 20 |
-     * | `SchedulingMessageTest` + `SchedulingCancelTest` | 0 of 20 |
-     * | twelve files of shard 4 without it | 0 of 20 |
-     * | thirteen files of shard 11 | 0 of 20 |
-     * | shards 2, 4, 5 and 8 of this split, which hold every file above | 0 of 20 each |
-     *
-     * **A pair was the first reading of that table, and it was wrong twice
-     * over.** The narrowing measured `4:2-3` — places in a shard, not names —
-     * and places move: packing is by file size, so any test file that grows
-     * reshuffles every shard. The list first named `CompFilterTest`, which is
-     * harmless, so the rule moved a file that was never in the way and shard 4
-     * went on crashing 16 of 20. Named correctly, the rule separated the
-     * measured pair and shard 4 went clean — and the shard that `FreeBusyQuery`
-     * had moved to started crashing 10 of 20 instead. One pair was what had
-     * been measured; one file is what the measurements have in common.
-     *
-     * **The instrument no longer lets that happen quietly**:
-     * {@see self::filesFor()} turns a place into names before a run starts,
-     * and `bin/measure-crash-rate.php` prints them, so every log says which
-     * files it measured.
-     *
-     * **Nothing explains it, and that is said rather than dressed up.** Six
-     * explanations were measured and fell: the three in ATTEMPTS, a shared
-     * `TimeRange`, the recurrence engine that the pair drove in common, and
-     * the pair itself. What is left is a file and a process, with no account of
-     * why the company matters, so this is a workaround with a measurement
-     * behind it rather than a theory.
-     *
-     * **Two things are left open, and saying so is part of the measurement.**
-     * The second partner has a name and it is not written here: it is one of
-     * five files, `AddressBookQueryTest` having been the obvious guess and gone
-     * clean, and halving further would not change a rule that no longer depends
-     * on which it is. And a full proof would be nineteen shards times twenty
-     * runs; what was measured is the four shards that between them hold every
-     * file this bug has ever crashed beside.
-     *
-     * **It is a mitigation, not a promise.** Isolating a file needs a shard
-     * for it and one for the rest; asked for fewer, the split answers with the
-     * packing it was asked for — see {@see self::split()}.
-     *
-     * @var list<string>
-     */
-    public const ALONE_IN_A_PROCESS = [
-        'CalDav/Report/FreeBusyQueryTest.php',
-    ];
-
-    /**
      * How many bytes of test code one shard takes on.
      *
      * Measured on 05.10.2026: a shard of this size runs in well under a minute
      * with path coverage, where the whole suite of 1.3 MB in one process took
-     * nine. Raising it makes fewer, slower shards.
+     * nine. Raising it makes fewer, longer jobs and lowering it makes more,
+     * shorter ones.
+     *
+     * **It no longer decides how much a process accumulates**, which it used
+     * to: a shard was a process, so halving the budget halved the squaring as
+     * well as the work. A shard's cost is the sum of its files now, so what is
+     * left to this number is the trade between how many CI jobs there are and
+     * how long the slowest one takes.
      */
     public const BYTES_PER_SHARD = 200_000;
 
@@ -221,6 +188,12 @@ final class TestShards
      * not a crashing job. What a crashing job needs is still the trigger
      * gone, and what that needs is a reproducer — which is what
      * `bin/measure-crash-rate.php` is for.
+     *
+     * **And on 01.12.2026 the trigger went**, every test file having a process
+     * to itself: the pair that reproduced the crash can no longer share one,
+     * and `4:2-3` is now two processes rather than a target. An attempt
+     * accordingly repeats one file rather than twelve. The retry stays because
+     * the bug is upstream and unfixed, not because anything here cures it.
      */
     public const ATTEMPTS = 5;
 
@@ -290,7 +263,7 @@ final class TestShards
      *
      * **An empty file is no report.** A crash *during* the write leaves one,
      * and taking it would hand the merge something it cannot read.
-     * {@see in\merge-coverage.php} refuses anything that is not a
+     * bin/merge-coverage.php refuses anything that is not a
      * `CodeCoverage` by name, so the worst case is a loud failure rather than a
      * quiet gap — but there is no reason to walk into it.
      *
@@ -357,15 +330,7 @@ final class TestShards
             throw new InvalidArgumentException('A shard has to take on at least one byte.');
         }
 
-        // **A shard apiece for the isolated files, and the rest divided by
-        // what is left.** They carry none of the load the division is about,
-        // so counting their bytes in would quietly make every other shard
-        // heavier — see {@see self::ALONE_IN_A_PROCESS}.
-        $alone = self::aloneIn($sizes);
-        $shared = array_diff_key($sizes, array_flip($alone));
-        $wanted = (int) ceil(array_sum($shared) / $bytesPerShard) + count($alone);
-
-        return max(1, min($wanted, count($sizes)));
+        return max(1, min((int) ceil(array_sum($sizes) / $bytesPerShard), count($sizes)));
     }
 
     /**
@@ -384,27 +349,16 @@ final class TestShards
             throw new InvalidArgumentException('There has to be at least one shard.');
         }
 
-        $alone = self::aloneIn($sizes);
-
-        // **A mitigation, not a promise.** Isolating a file needs a shard for
-        // it and one for everything else; asked for fewer shards than that,
-        // this answers with the packing it was asked for rather than refusing.
-        if (count($alone) >= $count) {
-            $alone = [];
-        }
-
         $files = [];
 
         foreach ($sizes as $file => $size) {
-            if (!in_array($file, $alone, true)) {
-                $files[] = ['file' => $file, 'size' => $size];
-            }
+            $files[] = ['file' => $file, 'size' => $size];
         }
 
         usort($files, static fn (array $a, array $b): int => [$b['size'], $a['file']] <=> [$a['size'], $b['file']]);
 
-        $shards = array_fill(0, $count - count($alone), []);
-        $weights = array_fill(0, $count - count($alone), 0);
+        $shards = array_fill(0, $count, []);
+        $weights = array_fill(0, $count, 0);
 
         foreach ($files as $file) {
             $lightest = self::lightest($weights);
@@ -412,13 +366,38 @@ final class TestShards
             $weights[$lightest] = ($weights[$lightest] ?? 0) + $file['size'];
         }
 
-        // The isolated files take the last shards, one each, so that the
-        // packed shards keep the numbers they would have had without them.
-        foreach ($alone as $file) {
-            $shards[] = [$file];
-        }
-
         return $shards;
+    }
+
+    /**
+     * Where a shard keeps the reports of its own test files.
+     *
+     * **Below the shard reports, never beside them.** bin/merge-coverage.php
+     * counts the `*.cov` files of the coverage directory against the number of
+     * shards, so a part that landed there would be merged as a shard of its
+     * own — or make up for one whose report went missing, which is the very
+     * thing that count is there to catch.
+     */
+    public static function partsOf(string $directory, int $shard): string
+    {
+        return $directory . '/parts/shard-' . $shard;
+    }
+
+    /**
+     * Where the report of one test file of a shard goes.
+     *
+     * **Named after the test file rather than after its place in the shard.**
+     * Packing is by file size, so a place moves whenever any test file grows —
+     * {@see self::filesFor()} carries the afternoon that cost — and a part
+     * that says which file wrote it is a part somebody can read.
+     *
+     * Only the forward slash is flattened, because that is the only separator
+     * a name here can carry: {@see self::testFiles()} turns the walk's
+     * backslashes into forward ones before anything else sees them.
+     */
+    public static function partOf(string $directory, int $shard, string $file): string
+    {
+        return self::partsOf($directory, $shard) . '/' . str_replace('/', '-', $file) . '.cov';
     }
 
     /**
@@ -516,30 +495,6 @@ final class TestShards
         }
 
         return $files;
-    }
-
-    /**
-     * The files of {@see self::ALONE_IN_A_PROCESS} that are in this suite at
-     * all, in the order the list names them.
-     *
-     * A name that matches nothing is no error here: the split still has to
-     * answer, and it is `TestShardsTest` that holds the list to account.
-     *
-     * @param array<string, int> $sizes
-     *
-     * @return list<string>
-     */
-    private static function aloneIn(array $sizes): array
-    {
-        $alone = [];
-
-        foreach (self::ALONE_IN_A_PROCESS as $file) {
-            if (array_key_exists($file, $sizes)) {
-                $alone[] = $file;
-            }
-        }
-
-        return $alone;
     }
 
     /**

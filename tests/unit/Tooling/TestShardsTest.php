@@ -231,17 +231,23 @@ final class TestShardsTest extends TestCase
     }
 
     /**
-     * **A file measured to crash the collector beside anything at all gets a
-     * shard to itself.**
+     * **Weight is the whole of the packing, and the file that used to be kept
+     * apart is packed like any other.**
      *
-     * The packing below would give it a neighbour without the rule: the heavy
-     * file takes the first shard, and the two light ones then both go to the
-     * lighter of the two. {@see TestShards::ALONE_IN_A_PROCESS} says which
-     * file and why — on 24.11.2026 `FreeBusyQueryTest` went 0 of 20 runs on
-     * its own, 13 of 20 beside `SchedulingCancelTest` and 10 of 20 in a shard
-     * of thirteen, while every process it was not in went 0 of 20.
+     * `CalDav/Report/FreeBusyQueryTest.php` had a shard to itself, because the
+     * collector crashed on it as soon as anything shared its process: measured
+     * on 24.11.2026 it went 0 of 20 runs on its own, 13 of 20 beside
+     * `SchedulingCancelTest` and 10 of 20 in a shard of thirteen, while every
+     * process it was not in went 0 of 20.
+     *
+     * **A shard no longer is a process.** Each of its test files runs in one
+     * of its own, so every file is already alone in the state that table
+     * measured at 0 of 20, and a shard kept empty for one file would buy a
+     * wasted job and nothing else. The retry is what is left to carry Xdebug
+     * bug 2252 — {@see TestShards::ATTEMPTS} — and it now repeats one file
+     * rather than twelve.
      */
-    public function testAFileThatCrashesBesideAnythingGetsItsOwnShard(): void
+    public function testWeightIsTheWholeOfThePacking(): void
     {
         $shards = TestShards::split([
             'zHeavyTest.php' => 100,
@@ -249,94 +255,44 @@ final class TestShardsTest extends TestCase
             'a/OneTest.php' => 10,
         ], 2);
 
+        self::assertSame(['zHeavyTest.php'], $shards[0] ?? self::fail('No first shard.'));
         self::assertSame(
-            ['zHeavyTest.php', 'a/OneTest.php'],
-            $shards[0] ?? self::fail('No first shard.'),
-        );
-        self::assertSame(
-            ['CalDav/Report/FreeBusyQueryTest.php'],
+            ['CalDav/Report/FreeBusyQueryTest.php', 'a/OneTest.php'],
             $shards[1] ?? self::fail('No second shard.'),
         );
     }
 
     /**
-     * **And everything the rule says nothing about is packed as before**,
-     * which is what keeps this a rule about one measured file rather than
-     * about light files in general.
+     * **And the count is the division and nothing added to it**, there being
+     * no file left out of the load the rest is divided by.
      */
-    public function testEverythingElseIsPackedAsBefore(): void
+    public function testTheCountIsTheDivisionAndNothingElse(): void
     {
-        $shards = TestShards::split([
-            'zHeavyTest.php' => 100,
-            'a/OneTest.php' => 10,
-            'b/TwoTest.php' => 10,
-        ], 2);
-
-        self::assertSame(['zHeavyTest.php'], $shards[0] ?? self::fail('No first shard.'));
-        self::assertSame(['a/OneTest.php', 'b/TwoTest.php'], $shards[1] ?? self::fail('No second shard.'));
-    }
-
-    /**
-     * **The count asks for a shard per isolated file**, because a file that
-     * takes a process to itself is not carrying any of the load the rest is
-     * divided by. Without that the other shards would quietly grow.
-     */
-    public function testTheCountAsksForAShardPerIsolatedFile(): void
-    {
-        // Four files to divide and one to isolate, because the count is capped
-        // at one shard per file: with fewer, the cap would answer for the
-        // arithmetic and an isolated file counted into the division would come
-        // out at the same number anyway.
         $sizes = ['ATest.php' => 400, 'BTest.php' => 100, 'CTest.php' => 100, 'DTest.php' => 100];
         $andOne = $sizes + ['CalDav/Report/FreeBusyQueryTest.php' => 100];
 
         self::assertSame(3, TestShards::countFor($sizes, 250));
 
-        // **The isolated file's bytes are not divided by anybody**: 700 shared
-        // bytes are three shards, and it takes a fourth for itself. Counted in,
-        // the 800 would read as four shards to divide plus one — five, and
-        // every other shard heavier than it had to be.
+        // 800 bytes over a budget of 250 is four, that file's hundred counted
+        // in with everybody else's.
         self::assertSame(4, TestShards::countFor($andOne, 250));
     }
 
     /**
-     * **Asked for one shard, it hands back one shard.** Isolating a file needs
-     * a shard for it and one for everything else, and a split that refused
-     * would be a split that cannot answer what it was asked. One process is
-     * something somebody asks for by name, and this rule is a mitigation
-     * rather than a promise.
+     * **And it has company in the split this suite actually produces**, which
+     * is what makes this a fact about the shards that run rather than about
+     * made-up sizes.
      */
-    public function testWithOneShardItSharesItAfterAll(): void
-    {
-        $shards = TestShards::split([
-            'CalDav/Report/FreeBusyQueryTest.php' => 10,
-            'a/OneTest.php' => 10,
-        ], 1);
-
-        self::assertCount(2, $shards[0] ?? self::fail('No shard at all.'));
-    }
-
-    /**
-     * **And the file is alone in the split this suite actually produces**,
-     * which is the thing the rule is for — a rule that held only for made-up
-     * sizes would prove nothing about the shards that run.
-     *
-     * **It also holds the names to account.** Every file in
-     * {@see TestShards::ALONE_IN_A_PROCESS} has to be a shard of its own, so
-     * renaming or deleting one fails here instead of quietly turning the rule
-     * into a list of names nothing matches. That is not a hypothetical: the
-     * list named the wrong file for an afternoon on 24.11.2026, because a
-     * shard number was read as if it were a file name and the packing had
-     * since moved.
-     */
-    public function testTheIsolatedFilesAreAloneInThisSuitesOwnSplit(): void
+    public function testTheFileThatUsedToBeKeptApartHasCompanyNow(): void
     {
         $sizes = TestShards::testFiles(__DIR__ . '/../../../tests/unit');
         $shards = TestShards::split($sizes, TestShards::countFor($sizes));
 
-        foreach (TestShards::ALONE_IN_A_PROCESS as $file) {
-            self::assertContains([$file], $shards, sprintf('%s shares a process.', $file));
-        }
+        self::assertNotContains(
+            ['CalDav/Report/FreeBusyQueryTest.php'],
+            $shards,
+            'That file still has a shard to itself.',
+        );
     }
 
     public function testShardsComeOutAboutEquallyHeavy(): void
@@ -372,6 +328,26 @@ final class TestShardsTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
 
         TestShards::split(['ATest.php' => 1], 0);
+    }
+
+    /**
+     * **And one shard is a split, not a refusal.** Everything in a single
+     * process is what the shards were cut away from, so asking for one shard
+     * has to answer with one shard that holds every file — the edge is what
+     * decides whether the rule reads "below one" or "at one".
+     *
+     * **It was unwatched between the 25.11.2026 and the 01.12.2026.** The only
+     * case that asked for a single shard was about the one file that was kept
+     * in a process of its own, and it asked because a lone shard has nowhere
+     * to keep anything apart. Taking that case out with the rule took the
+     * edge with it, and a mutation run found the gap rather than a reader.
+     */
+    public function testASplitIntoOneShardIsAllowed(): void
+    {
+        self::assertSame(
+            [['ATest.php', 'CTest.php', 'BTest.php']],
+            TestShards::split(['BTest.php' => 1, 'ATest.php' => 3, 'CTest.php' => 2], 1),
+        );
     }
 
     public function testTheNumberOfShardsGrowsWithTheSuite(): void
@@ -654,5 +630,68 @@ final class TestShardsTest extends TestCase
 
         self::assertSame([], TestShards::testFiles($nowhere));
         self::assertSame(1, TestShards::countFor(TestShards::testFiles($nowhere)));
+    }
+
+    /**
+     * **A part report goes below the shard reports, never beside them.**
+     * bin/merge-coverage.php counts the `*.cov` files of the coverage
+     * directory against the number of shards, so a part that landed there
+     * would be merged as a shard of its own — or make up for one whose report
+     * went missing, which is the very thing that count is there to catch.
+     */
+    public function testAPartGoesBelowTheShardReportsRatherThanBesideThem(): void
+    {
+        $part = TestShards::partOf('build/coverage', 13, 'CalDav/Filter/CompFilterTest.php');
+
+        self::assertStringStartsWith('build/coverage/parts/', $part);
+        self::assertStringEndsWith('.cov', $part);
+        self::assertSame('build/coverage/parts', dirname(TestShards::partsOf('build/coverage', 13)));
+    }
+
+    /**
+     * **And each shard keeps its own parts**, because `coverage-shard.php all`
+     * runs every shard in the one checkout and folds each shard's parts into
+     * that shard's report.
+     */
+    public function testTwoShardsKeepTheirPartsApart(): void
+    {
+        self::assertNotSame(
+            TestShards::partOf('build/coverage', 13, 'aTest.php'),
+            TestShards::partOf('build/coverage', 14, 'aTest.php'),
+        );
+    }
+
+    /**
+     * **A part is named after the test file that wrote it**, not after its
+     * place in the shard. Packing is by file size, so a place moves whenever
+     * any test file grows — {@see TestShards::filesFor()} carries the
+     * afternoon that cost.
+     */
+    public function testAPartSaysWhichTestFileWroteIt(): void
+    {
+        self::assertSame(
+            'build/coverage/parts/shard-13/CalDav-Filter-CompFilterTest.php.cov',
+            TestShards::partOf('build/coverage', 13, 'CalDav/Filter/CompFilterTest.php'),
+        );
+    }
+
+    /**
+     * **And no two test files of this suite can be handed the same part.**
+     * The name is the file's own path with the separators flattened, which two
+     * different paths could in principle collide on; what settles it is the
+     * suite that actually runs, because a rule that held only for made-up
+     * names would prove nothing about the reports that get folded.
+     */
+    public function testEveryTestFileOfThisSuiteGetsAPartOfItsOwn(): void
+    {
+        $files = array_keys(TestShards::testFiles(__DIR__ . '/../../../tests/unit'));
+        $parts = [];
+
+        foreach ($files as $file) {
+            $parts[] = TestShards::partOf('build/coverage', 1, $file);
+        }
+
+        self::assertGreaterThan(200, count($files), 'The suite should have more test files than this.');
+        self::assertCount(count($files), array_unique($parts));
     }
 }

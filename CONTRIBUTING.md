@@ -141,13 +141,15 @@ Coverage alone is not the goal. The nightly mutation run changes your code and e
 
 ### The coverage run is split into shards
 
-Branch coverage needs Xdebug, and Xdebug makes every call slower the more calls the process has made before. In one process, the cost of the coverage run grows with the square of the suite: it had reached nine minutes for tests that take seconds without coverage. So the run is cut into shards, each a process of its own, and the shards run side by side in CI.
+Branch coverage needs Xdebug, and Xdebug makes every call slower the more calls the process has made before. In one process, the cost of the coverage run grows with the square of the suite: it had reached nine minutes for tests that take seconds without coverage. So the run is cut into shards, which run side by side in CI, and **each test file of a shard runs in a process of its own** — the accumulation does not stop at the shard, and on 01.12.2026 the twelve files of the slowest shard took 54 s with a process each against 113 s in one.
 
-You do not have to do anything for this. A new test file is picked up and placed in a shard on its own, and the number of shards grows with the suite (`bin/lib/TestShards.php`), so the run stays short as the suite grows. Three things keep it that way:
+A shard is therefore what one CI job takes on. Each of its files writes a part below `build/coverage/parts/`, the shard folds its own parts into one report, and `bin/merge-coverage.php` merges those as before.
+
+You do not have to do anything for this. A new test file is picked up and placed in a shard, and the number of shards grows with the suite (`bin/lib/TestShards.php`), so the run stays short as the suite grows. Three things keep it that way:
 
 - Name test files `*Test.php` and keep them below `tests/unit/`. Only those are split into shards, and a test outside them is missing from the coverage run.
 - Do not add a coverage run that bypasses the shards. `composer test:coverage` and every workflow go through `bin/coverage-shard.php` and `bin/merge-coverage.php`.
-- If one shard becomes noticeably slower than the others, lower `TestShards::BYTES_PER_SHARD` rather than accepting a slow job.
+- A shard's cost is the sum of its files now. If one job is noticeably slower than the others, look at what its heaviest file costs on its own before lowering `TestShards::BYTES_PER_SHARD`: the byte size of a test file is a poor guess at its cost, and the slowest shard has been the fifth-largest by bytes.
 
 ## The fuzz run
 

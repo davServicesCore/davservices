@@ -75,6 +75,50 @@ declare(strict_types=1);
 final class ShardedCoverage
 {
     /**
+     * What every report of a merge may say, with each rule below applied in
+     * the one order that works.
+     *
+     * **There are two merges, and the rules belong to both.** A shard runs
+     * each of its test files in a process of its own — bin/lib/TestShards.php
+     * says why — so a shard report is itself a fold of a dozen numberings, and
+     * the shard reports are then folded together. Spelled out in each script
+     * that merges, a rule could be applied at one level and skipped at the
+     * other, and that is exactly how the numbering of a process which merely
+     * *loaded* a class would reach the report after all.
+     *
+     * **The order is not a matter of taste.**
+     * {@see self::layoutsWorthKeeping()} goes first, because it reads line
+     * coverage to find which reports measured a file at all and nothing below
+     * touches lines. Then each report's own split records are folded together
+     * and the entry of every function that ran is marked, because
+     * {@see self::recordsWorthKeeping()} asks whether a record ran and half a
+     * record can hide it. {@see self::oneNumberingPerFunction()} lines up what
+     * is left, and recordsWorthKeeping has the last word on the numberings it
+     * could not line up.
+     *
+     * @param list<array{lines: array<array-key, mixed>, functions: array<array-key, mixed>}> $reports In
+     *                                                                                                 the order they will be merged
+     *
+     * @return list<array<array-key, mixed>> What each may say, in that same order
+     */
+    public static function whatEachReportMaySay(array $reports): array
+    {
+        $folded = [];
+
+        foreach (self::layoutsWorthKeeping($reports) as $layout) {
+            foreach ($layout as $file => $functions) {
+                $layout[$file] = is_array($functions)
+                    ? self::withTheEntryOfEveryFunctionThatRan(self::oneRecordPerFunction($functions))
+                    : $functions;
+            }
+
+            $folded[] = $layout;
+        }
+
+        return self::recordsWorthKeeping(self::oneNumberingPerFunction($folded));
+    }
+
+    /**
      * The function records each shard should contribute to the merge.
      *
      * @param list<array{lines: array<array-key, mixed>, functions: array<array-key, mixed>}> $shards In
