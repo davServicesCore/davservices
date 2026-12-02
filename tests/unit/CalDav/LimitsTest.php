@@ -438,13 +438,64 @@ final class LimitsTest extends TestCase
      * {@see Iterator::ITERATIONS} is the budget the guard is given. #152
      * refused the expansion a seam of its own for this, and rightly; no
      * seam is wanted here, only the rule the class under test documents.
+     *
+     * ✔ **And on 02.12.2026 the budget stopped being given as a constant.**
+     * {@see Limits} takes the ceiling as a parameter now, which six other
+     * classes of this library already did and three call sites did not, so
+     * this case names a ceiling of twenty against a `max-instances` of
+     * forty. **The proposition is untouched** — a limit set above the
+     * iterator's own stop, the counting guard therefore silent, the `catch`
+     * the only arm that can answer — and only the two numbers are small.
+     * Measured with path coverage the same day: this case fell from
+     * **8.68 s to 0.08 s** and the file from 11.7 s to 4.8 s, which leaves
+     * the file with no case above 0.50 s and a median of 0.046 s. The floor
+     * named above was the ceiling and not the rule.
      */
     public function testALimitAboveTheIteratorsOwnStopIsStillMaxInstances(): void
     {
         $never = self::event("RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\n");
 
         $this->expectCode(403, 'max-instances');
-        $this->limits(new Limits(maxInstances: Iterator::ITERATIONS * 2))->mustTake(...$this->of($never));
+        $this->limits(new Limits(maxInstances: 40, iterations: 20))->mustTake(...$this->of($never));
+    }
+
+    /**
+     * **And a ceiling reached is not a ceiling refused.** The case above
+     * hands the guard a ceiling below its instance limit and asks that
+     * running into it be reported as `max-instances`; this one hands it the
+     * same ceiling and a series that finishes well inside it, so nothing is
+     * refused at all. Without this one, a ceiling that refused everything it
+     * was handed would read exactly like a ceiling that was honoured.
+     */
+    public function testASeriesThatFinishesInsideTheCeilingIsTaken(): void
+    {
+        $few = self::event("RRULE:FREQ=DAILY;COUNT=5\r\n");
+
+        $this->limits(new Limits(maxInstances: 40, iterations: 20))->mustTake(...$this->of($few));
+
+        $this->expectNotToPerformAssertions();
+    }
+
+    /**
+     * **And the ceiling the guard spends is the number it was given**, not
+     * {@see Iterator::ITERATIONS} whatever it was told. The series of the
+     * case above is taken under a ceiling of twenty and refused under one of
+     * three, which is the same series and the same instance limit either
+     * way: only the number handed in differs, so only the number handed in
+     * can be the reason.
+     *
+     * **This is what takes the file off R-QS-32's list.** Three call sites
+     * passed the ceiling as a constant where six other classes take it as a
+     * parameter, so a case about the ceiling had to spend ten thousand of
+     * them. Measured on 02.12.2026 with path coverage, this file cost 12.9 s
+     * and 8.68 s of that was the one case above.
+     */
+    public function testALowerCeilingRefusesTheSameSeries(): void
+    {
+        $few = self::event("RRULE:FREQ=DAILY;COUNT=5\r\n");
+
+        $this->expectCode(403, 'max-instances');
+        $this->limits(new Limits(maxInstances: 40, iterations: 3))->mustTake(...$this->of($few));
     }
 
     /**
