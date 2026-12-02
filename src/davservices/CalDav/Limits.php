@@ -185,6 +185,18 @@ final class Limits
      * @param int $maxAttendees §5.2.9, per instance
      * @param list<string> $kinds §5.2.3, the kinds a calendar takes unless one
      *                            of them says otherwise
+     * @param int $iterations R-CAL-08's hard limit on one expansion, which
+     *                        {@see Iterator} spends on two things: one per
+     *                        period and one per candidate looked at. §5.2.8
+     *                        limits instances, this limits work — and a series
+     *                        that runs into it is refused as `max-instances`
+     *                        as well, there being no other answer §5.3.2.1
+     *                        offers for a series nobody can finish reading.
+     *                        It is a parameter because six other classes of
+     *                        this library already take it as one, and because
+     *                        a case about the limit would otherwise have to
+     *                        spend ten thousand iterations to reach it
+     *                        (R-QS-32, 02.12.2026).
      *
      * @throws ParseError If a date limit is no iCalendar DATE-TIME. A
      *                    misconfigured server says so when it is put together
@@ -197,6 +209,7 @@ final class Limits
         private readonly int $maxInstances = self::INSTANCES,
         private readonly int $maxAttendees = self::ATTENDEES,
         private readonly array $kinds = self::KINDS,
+        private readonly int $iterations = Iterator::ITERATIONS,
     ) {
         $this->earliestMoment = DateTime::decode($earliest)->in(new DateTimeZone('UTC'));
         $this->latestMoment = DateTime::decode($latest)->in(new DateTimeZone('UTC'));
@@ -630,7 +643,7 @@ final class Limits
         $counted = 0;
 
         try {
-            foreach (ObjectSet::of($object, $uid, Iterator::ITERATIONS)->instances() as $ignored) {
+            foreach (ObjectSet::of($object, $uid, $this->iterations)->instances() as $ignored) {
                 ++$counted;
 
                 if ($counted > $this->maxInstances) {
