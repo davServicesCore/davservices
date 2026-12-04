@@ -16,6 +16,7 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\Acl\Principal;
 use DavServices\Backend\ICalendarUserBackend;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\BeforeWriteContent;
@@ -336,6 +337,53 @@ final class SchedulingModifyTest extends TestCase
 
         self::assertStringContainsString(
             'ATTENDEE;PARTSTAT=ACCEPTED;SCHEDULE-STATUS=1.2:mailto:cyrus@example.com',
+            self::unfolded($this->theStoredObject(self::EVENT)),
+        );
+    }
+
+    /**
+     * **And whether the set moved is asked under the ceiling the deployment
+     * configured.** R-CAL-08 has the limits of §5.2 configurable and counts
+     * the expansion's hard ceiling among them, so the figure has to reach
+     * {@see \DavServices\CalDav\Schedule\Reschedule} from the {@see Limits}
+     * this plugin was built with — the only place a deployment sets a number
+     * of this plugin's.
+     *
+     * **Asked here although the reset is tested where it lives**, because
+     * what this asks is the hand-down and not the rule: a ceiling that
+     * stopped at the plugin would be a figure nobody spent.
+     *
+     * The modification is an `EXDATE` naming a day the three-day series never
+     * holds — a change to the shape and to nothing else. Two iterations do
+     * not finish either walk, so the properties are compared instead, and
+     * those did change: §3.2.8's doubt is resolved towards taking the answer
+     * back.
+     */
+    public function testTheCeilingItWasConfiguredWithReachesTheReschedule(): void
+    {
+        $this->given($this->aDailySeries(), new Limits(iterations: 2));
+        $this->put($this->aDailySeries('EXDATE:20270101T100000Z'));
+
+        self::assertStringContainsString(
+            'PARTSTAT=NEEDS-ACTION',
+            self::unfolded($this->theStoredObject(self::EVENT)),
+        );
+    }
+
+    /**
+     * **And a deployment that narrowed nothing keeps the answer**, the walk
+     * finishing inside the default allowance and finding that the set holds
+     * the same three instances it held before. Without this one, a ceiling
+     * that gave up on every series would read exactly like one that was
+     * honoured.
+     */
+    public function testTheDefaultCeilingFinishesTheWalkAndKeepsTheAnswer(): void
+    {
+        $this->given($this->aDailySeries());
+        $this->put($this->aDailySeries('EXDATE:20270101T100000Z'));
+
+        self::assertStringContainsString(
+            'PARTSTAT=ACCEPTED',
             self::unfolded($this->theStoredObject(self::EVENT)),
         );
     }
@@ -825,6 +873,15 @@ final class SchedulingModifyTest extends TestCase
     }
 
     /**
+     * A three-day series with Cyrus' answer on it, carrying those further
+     * lines — an `EXDATE` where a case wants the shape changed.
+     */
+    private function aDailySeries(string ...$more): string
+    {
+        return $this->anEvent('RRULE:FREQ=DAILY;COUNT=3', self::ORGANISED, self::ACCEPTED, ...$more);
+    }
+
+    /**
      * A recurring event and one overridden instance, each with those
      * attendees besides the organizer.
      */
@@ -946,8 +1003,10 @@ final class SchedulingModifyTest extends TestCase
      *                         the half of every case here that §3.2.3.1 needs
      * @param bool $calendarForEric Whether Eric has a calendar at all, which
      *                              is §4.3's `5.3`
+     * @param Limits|null $limits What this deployment configured, or null for
+     *                            the figures R-CAL-08 calls defaults
      */
-    private function given(string $original, bool $calendarForEric = true): void
+    private function given(string $original, ?Limits $limits = null, bool $calendarForEric = true): void
     {
         $users = new MemoryCalendarUserBackend(self::ADDRESSES);
         $events = new EventEmitter();
@@ -995,7 +1054,7 @@ final class SchedulingModifyTest extends TestCase
 
         $server->onMethod('PUT', (new Put($server))(...));
 
-        (new Scheduling($server, $users))->register();
+        (new Scheduling($server, $users, $limits ?? new Limits()))->register();
 
         $this->tree = $tree;
         $this->server = $server;

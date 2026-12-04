@@ -107,6 +107,15 @@ final class RescheduleTest extends TestCase
      * {@see testARuleThatCannotBeExpandedIsTakenAsAffected()}, whose subject
      * is the giving up and which puts it on one side only. Every other test
      * that wants a series it cannot expand asks for {@see REFUSED} instead.
+     *
+     * ✔ **And on 04.12.2026 the allowance stopped being the whole allowance.**
+     * {@see Reschedule::appliedTo()} takes the ceiling as a parameter now, as
+     * R-CAL-08 asks, so the one case that writes this rule names twenty turns
+     * and spends twenty. **The rule is still written once** — not because it
+     * is dear any more, but because what it says of itself is the subject of
+     * that one case and of no other. Measured with path coverage: the case
+     * fell from **9.767 s to 0.064 s** and the file from 15 465 ms to about
+     * 2 200 ms.
      */
     private const SPINS = 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30';
 
@@ -136,6 +145,13 @@ final class RescheduleTest extends TestCase
      * measured call a process has made ({@see \TestShards}), so twenty
      * thousand turns of a loop are not twenty thousand times one turn but far
      * worse.
+     *
+     * ✔ **Since 04.12.2026 the dear door is no longer dear**, the ceiling
+     * being a parameter a case can narrow (R-CAL-08). **The constant stays
+     * all the same**, because what it is for was never only the cost: it is
+     * the `ParseError` arm of that one `catch`, where {@see SPINS} is the
+     * `TooManyIterations` arm, and a test list that asked only one of the two
+     * would be leaving half of a `catch` unwatched.
      */
     private const REFUSED = 'RRULE:FREQ=DAILY;UNTIL=20270101';
 
@@ -408,14 +424,75 @@ final class RescheduleTest extends TestCase
      * MAY set `PARTSTAT` to `NEEDS-ACTION` "at any other time", while leaving
      * it standing where an instance was in fact added would break a MUST. The
      * change to the rule is known to have happened; only its effect is not.
+     *
+     * ✔ **And the twenty turns are R-QS-32's**, not the proposition's. This
+     * case used to spend R-CAL-08's whole allowance on each of the two
+     * revisions, because no caller could name a smaller one; since 04.12.2026
+     * {@see Reschedule::appliedTo()} takes the ceiling as the requirement asks
+     * it to. **Nothing about the subject moved** — the rule still names the
+     * 30th of February, the expansion still yields nothing whatever before it
+     * gives up, and the doubt is still resolved the same way — and the case
+     * fell from **9.767 s to 0.064 s** with path coverage, its file from
+     * 15 465 ms to about 2 200 ms. It was 63 % of the file.
      */
     public function testARuleThatCannotBeExpandedIsTakenAsAffected(): void
     {
         $was = $this->anObject($this->aSeries(self::DAILY, self::ACCEPTED));
         $is = $this->anObject($this->aSeries(self::SPINS, self::ACCEPTED));
 
-        self::assertTrue(Reschedule::appliedTo($was, $is, self::OWNERS));
+        self::assertTrue(Reschedule::appliedTo($was, $is, self::OWNERS, 20));
         self::assertStringContainsString(self::RESET, self::text($is));
+    }
+
+    /**
+     * **And the ceiling the expansion spends is the number it was given.**
+     * R-CAL-08 has the limits of §5.2 configurable and counts the expansion's
+     * hard ceiling among them, so a reschedule that spent
+     * {@see \DavServices\VObject\Recur\Iterator::ITERATIONS} whatever it was
+     * told would be a knob that turns nothing — which is what this was until
+     * the ceiling reached it.
+     *
+     * The witness is a series whose shape changed and whose set did not: an
+     * `EXDATE` that names a day the three-day series never holds. Where the
+     * walk finishes, the two sets are the same set and §3.2.8's three
+     * conditional rows each find nothing — "existing recurrence instances are
+     * impacted by the changes" is the sentence, and none was. Where the walk
+     * gives up, the properties are read instead, and they did change. **So
+     * the two cases differ in the number alone**, the objects being built the
+     * same way either side.
+     */
+    public function testTheCeilingTheExpansionSpendsIsTheNumberItWasGiven(): void
+    {
+        [$was, $is] = $this->aSeriesExcludingADayItNeverHolds();
+
+        self::assertTrue(Reschedule::appliedTo($was, $is, self::OWNERS, 2));
+        self::assertStringContainsString(self::RESET, self::text($is));
+    }
+
+    /**
+     * **And a ceiling the walk finishes inside leaves the answers standing**,
+     * without which a ceiling that gave up on everything would read exactly
+     * like one that was honoured.
+     */
+    public function testACeilingTheWalkFinishesInsideKeepsTheAnswers(): void
+    {
+        [$was, $is] = $this->aSeriesExcludingADayItNeverHolds();
+
+        self::assertFalse(Reschedule::appliedTo($was, $is, self::OWNERS, 20));
+        self::assertStringContainsString(self::ACCEPTED, self::text($is));
+    }
+
+    /**
+     * **And told no number it spends the whole allowance**, which every
+     * caller that configures none relies on: R-CAL-08 calls the figures in
+     * its table "Vorgaben", defaults rather than the only admissible values.
+     */
+    public function testTheDefaultCeilingFinishesTheSameWalk(): void
+    {
+        [$was, $is] = $this->aSeriesExcludingADayItNeverHolds();
+
+        self::assertFalse(Reschedule::appliedTo($was, $is, self::OWNERS));
+        self::assertStringContainsString(self::ACCEPTED, self::text($is));
     }
 
     /**
@@ -739,6 +816,23 @@ final class RescheduleTest extends TestCase
 
         self::assertFalse(Reschedule::appliedTo($was, $is, self::OWNERS));
         self::assertStringContainsString(self::ACCEPTED, self::text($is));
+    }
+
+    /**
+     * Two revisions of the same three-day series, the second excluding a day
+     * the series never holds — a change to its shape and to nothing else.
+     *
+     * Built fresh on each call because {@see Reschedule::appliedTo()} writes
+     * on the revision it is handed.
+     *
+     * @return array{Component, Component}
+     */
+    private function aSeriesExcludingADayItNeverHolds(): array
+    {
+        return [
+            $this->anObject($this->aSeries(self::DAILY, self::ACCEPTED)),
+            $this->anObject($this->aSeries(self::DAILY . "\r\nEXDATE:20270101T100000Z", self::ACCEPTED)),
+        ];
     }
 
     /**

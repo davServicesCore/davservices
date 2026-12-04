@@ -57,6 +57,20 @@ final class CompFilterTest extends TestCase
         . "DTSTART:20260105T120000Z\r\nDTEND:20260105T130000Z\r\nSUMMARY:A Meeting\r\nEND:VEVENT\r\n";
 
     /**
+     * Five daily instances, of which only the third is asked about.
+     *
+     * **The master is outside the range on purpose.** §9.9's tables read the
+     * component's own `DTSTART`, so a filter that never walked the series
+     * would answer no — and so would one that gave up on the walk, the
+     * `catch` falling back to the component as it stands. That is what makes
+     * the series a witness for the ceiling: the answer is yes only where the
+     * walk got as far as the third instance.
+     */
+    private const SERIES = "BEGIN:VEVENT\r\nUID:7@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART:20260101T120000Z\r\nDTEND:20260101T130000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\n"
+        . "SUMMARY:A Daily Meeting\r\nEND:VEVENT\r\n";
+
+    /**
      * **The outermost filter is about the object itself.** §9.7.1's first
      * sentence puts its scope at the calendar object, so the name a client
      * sends there is `VCALENDAR` and the question is whether the object is
@@ -621,6 +635,15 @@ final class CompFilterTest extends TestCase
      * expansion yields nothing whatever before it gives up. That is what makes
      * this decisive: the range covers the hour the master itself occupies, and
      * an expansion that gave up without falling back would answer no.
+     *
+     * ✔ **And the twenty turns are R-QS-32's**, not the proposition's. Until
+     * 04.12.2026 this filter spent R-CAL-08's whole allowance because no
+     * caller could name a smaller one, which R-CAL-08 requires of it; the
+     * ceiling is a parameter now and this case names twenty. **Nothing about
+     * the subject moved** — the same rule, the same range over the master's
+     * own hour, the same `catch` as the only arm that can answer yes — and
+     * with path coverage the case fell from **9.810 s to 0.046 s**, its file
+     * from 13 561 ms to between 1 875 and 5 478 ms. It was 72 % of the file.
      */
     public function testASeriesThatOutrunsTheAllowanceIsAskedAsItStands(): void
     {
@@ -629,12 +652,52 @@ final class CompFilterTest extends TestCase
             "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\nSUMMARY:",
             self::MEETING,
         );
-        $filter = $this->filter(
-            'VCALENDAR',
-            $this->comp('VEVENT', $this->range('20260105T120000Z', '20260105T130000Z')),
+        $filter = CompFilter::of(
+            $this->comp('VCALENDAR', $this->comp('VEVENT', $this->range('20260105T120000Z', '20260105T130000Z'))),
+            false,
+            20,
         );
 
         self::assertTrue($this->holds($filter, $never));
+    }
+
+    /**
+     * **And the ceiling the walk spends is the number the filter was given.**
+     * R-CAL-08 has the limits of §5.2 configurable and its own table counts
+     * the expansion's hard ceiling among them, so a filter that spent
+     * {@see \DavServices\VObject\Recur\Iterator::ITERATIONS} whatever it was
+     * told would be publishing a knob that turns nothing.
+     *
+     * Handed one iteration, the walk over {@see SERIES} gives up before the
+     * third instance and the `catch` above answers from the master, which the
+     * range does not reach. **Only the number differs** between this case and
+     * the next, the series, the range and the object being the same — so only
+     * the number can be the reason the answers differ.
+     */
+    public function testTheCeilingTheWalkSpendsIsTheNumberItWasGiven(): void
+    {
+        self::assertFalse($this->findsTheThirdInstance(1));
+    }
+
+    /**
+     * **And a ceiling that reaches the instance finds it**, without which a
+     * filter that gave up on every series would read exactly like one that
+     * honoured the number it was handed.
+     */
+    public function testACeilingThatReachesTheInstanceFindsIt(): void
+    {
+        self::assertTrue($this->findsTheThirdInstance(20));
+    }
+
+    /**
+     * **And told no number it spends the whole allowance**, which every
+     * caller that does not configure one relies on: R-CAL-08 calls the
+     * figures in its table "Vorgaben", defaults rather than the only
+     * admissible values.
+     */
+    public function testTheDefaultCeilingIsTheWholeAllowance(): void
+    {
+        self::assertTrue($this->findsTheThirdInstance(null));
     }
 
     /**
@@ -770,6 +833,26 @@ final class CompFilterTest extends TestCase
         }
 
         return new Element(TimeRange::NAME, $attributes);
+    }
+
+    /**
+     * Whether a filter over the third instance of {@see SERIES} finds it,
+     * given that many iterations to spend on the walk.
+     *
+     * @param int|null $iterations Null leaves the parameter off, which is what
+     *                             asks after the default
+     */
+    private function findsTheThirdInstance(?int $iterations): bool
+    {
+        $element = $this->comp(
+            'VCALENDAR',
+            $this->comp('VEVENT', $this->range('20260103T120000Z', '20260103T130000Z')),
+        );
+
+        return $this->holds(
+            $iterations === null ? CompFilter::of($element) : CompFilter::of($element, false, $iterations),
+            self::SERIES,
+        );
     }
 
     private function holds(CompFilter $filter, string $components): bool

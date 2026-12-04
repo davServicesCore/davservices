@@ -17,6 +17,7 @@ use DavServices\CalDav\Moments;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\VObject\Component;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\Xml\Element;
 
 /**
@@ -35,6 +36,14 @@ use DavServices\Xml\Element;
  * That one child is where the work is ({@see CompFilter}); this is the seam
  * between the report and the filter, and it exists so that the rule about
  * there being exactly one lives somewhere.
+ *
+ * **Two things come through this seam that the body cannot say**: whether
+ * RFC 6638 §2.3's rule applies, which is a property of the collection the
+ * report targets, and R-CAL-08's iteration ceiling, which is a property of
+ * the deployment. Both are read by
+ * {@see \DavServices\CalDav\Report\CalendarQuery} and handed straight down,
+ * because a filter is answered where it is read and neither can be learnt
+ * from the element.
  */
 final readonly class Filter
 {
@@ -65,13 +74,25 @@ final readonly class Filter
     }
 
     /**
+     * @param bool $everyUndatedEvent Whether RFC 6638 §2.3's rule applies,
+     *                                which is a property of the collection
+     *                                the report targets
+     * @param int $iterations R-CAL-08's hard ceiling on one expansion, which
+     *                        is a property of the deployment: a client's body
+     *                        cannot name it, so it comes in here and goes
+     *                        down to the one filter that spends it
+     *                        ({@see CompFilter})
+     *
      * @throws BadRequest If the element does not carry exactly one
      *                    `comp-filter`, or carries a child of another name
      * @throws Forbidden If what is inside it cannot be answered, which is the
      *                   precondition {@see self::VALID} is for
      */
-    public static function of(Element $element, bool $everyUndatedEvent = false): self
-    {
+    public static function of(
+        Element $element,
+        bool $everyUndatedEvent = false,
+        int $iterations = Iterator::ITERATIONS,
+    ): self {
         $children = $element->children();
 
         if (count($children) !== 1) {
@@ -89,7 +110,7 @@ final readonly class Filter
             ));
         }
 
-        return new self(CompFilter::of($child, $everyUndatedEvent));
+        return new self(CompFilter::of($child, $everyUndatedEvent, $iterations));
     }
 
     /**

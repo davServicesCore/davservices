@@ -266,6 +266,31 @@ final class Limits
     }
 
     /**
+     * The hard ceiling one expansion is given, which R-CAL-08 has a
+     * deployment set and no property of §5.2 publishes.
+     *
+     * **Read rather than published, and the requirement says which.** Its
+     * first sentence has the values configurable; its second has them
+     * "gemeldet" through "die entsprechenden Properties", and RFC 4791 §5.2
+     * writes no property for an iteration ceiling. Every other row of the
+     * requirement's table is named after the property that carries it, this
+     * one is in prose, so there is nothing to publish it on and a reader is
+     * all it needs.
+     *
+     * **It is read by the callers that spend it on this server's behalf** —
+     * {@see \DavServices\CalDav\Filter\CompFilter} through
+     * {@see \DavServices\CalDav\Report\CalendarQuery}, and
+     * {@see \DavServices\CalDav\Schedule\Reschedule} through
+     * {@see \DavServices\Plugin\Scheduling} — each of which asks a question
+     * of a recurrence set that this class would otherwise have refused the
+     * resource over, so the two spend the same allowance by construction.
+     */
+    public function iterations(): int
+    {
+        return $this->iterations;
+    }
+
+    /**
      * Holds an object to every limit, cheapest question first.
      *
      * @param string $bytes The resource as it arrived, which is what §5.2.5
