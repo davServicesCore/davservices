@@ -17,6 +17,7 @@ use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\VObject\Component;
 use DavServices\VObject\Property;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Serializer;
 use DavServices\Xml\Element;
 
@@ -128,12 +129,17 @@ final readonly class CalendarData
      * Asked before any object is fetched, because a precondition is a reason
      * not to run the report at all.
      *
+     * @param int $iterations The hard limit an expansion of §9.6.5 is given
+     *                        (R-RRULE-04), which R-CAL-08 has a deployment
+     *                        configure — so it arrives from the report that
+     *                        holds those limits rather than being read here
+     *
      * @throws Forbidden If the attributes name calendar data this server does
      *                   not keep (§7.8's `CALDAV:supported-calendar-data`)
      * @throws BadRequest If the children are not what §9.6's DTD admits in the
      *                    order it writes them
      */
-    public static function of(Element $element): self
+    public static function of(Element $element, int $iterations = Iterator::ITERATIONS): self
     {
         self::mustBeTheDataItKeeps($element);
 
@@ -145,7 +151,13 @@ final readonly class CalendarData
         foreach ($element->children() as $child) {
             match ($child->name()) {
                 CalendarDataFilter::NAME => $parts = self::theOnlyRestriction($parts, $child, $recurrences, $freeBusy),
-                self::EXPAND => $expands = self::theOnlyExpansion($expands, $child, $recurrences, $freeBusy),
+                self::EXPAND => $expands = self::theOnlyExpansion(
+                    $expands,
+                    $child,
+                    $recurrences,
+                    $freeBusy,
+                    $iterations,
+                ),
                 self::LIMIT_RECURRENCE => $recurrences = self::theOnlyRecurrenceLimit(
                     $recurrences,
                     $child,
@@ -474,6 +486,7 @@ final readonly class CalendarData
         Element $element,
         ?TimeRange $recurrences,
         ?TimeRange $freeBusy,
+        int $iterations,
     ): Expander {
         self::mustBeTheFirstOfTheChoice($expands, $recurrences);
 
@@ -483,7 +496,7 @@ final readonly class CalendarData
             );
         }
 
-        return Expander::of($element);
+        return Expander::of($element, $iterations);
     }
 
     /**

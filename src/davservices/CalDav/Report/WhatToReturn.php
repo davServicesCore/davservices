@@ -23,6 +23,7 @@ use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\NotImplemented;
 use DavServices\VObject\Component;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\Xml\Element;
 use DavServices\Xml\MultiStatus;
 
@@ -85,18 +86,29 @@ final class WhatToReturn
     /**
      * Reads the property group of a report's body.
      *
+     * **The ceiling comes in from outside** (R-CAL-08). §9.6.5's expansion is
+     * bounded by R-RRULE-04's hard iteration limit, and that limit is one of
+     * the §5.2 values a deployment configures — which it does on the
+     * {@see \DavServices\CalDav\Limits} the report holds. Nothing between
+     * that and the expansion has a figure of its own, and the group is read
+     * before any object is fetched, so this is where the figure has to pass
+     * through.
+     *
+     * @param int $iterations The hard limit an expansion is given, which the
+     *                        report reads off its own limits
+     *
      * @throws Forbidden If a `CALDAV:calendar-data` asks for a media type this
      *                   server never advertised (§7.8's
      *                   `CALDAV:supported-calendar-data`)
      * @throws NotImplemented If it asks for an expansion (R-CAL-14)
      * @throws BadRequest If it carries a child §9.6's DTD does not name
      */
-    public static function of(Server $server, Element $asked): self
+    public static function of(Server $server, Element $asked, int $iterations = Iterator::ITERATIONS): self
     {
         $named = $asked->child('{DAV:}prop');
 
         if ($named !== null) {
-            return self::named($server, $named);
+            return self::named($server, $named, $iterations);
         }
 
         if ($asked->child('{DAV:}propname') !== null) {
@@ -155,11 +167,13 @@ final class WhatToReturn
      * than staying `Named` over an empty list: {@see Answers} would hand back
      * an empty `DAV:propstat`, which RFC 4918 §14.24 does not admit.
      *
+     * @param int $iterations The hard limit an expansion is given (R-CAL-08)
+     *
      * @throws Forbidden If the data is not one this server keeps
      * @throws NotImplemented If it asks for an expansion (R-CAL-14)
      * @throws BadRequest If it carries a child §9.6's DTD does not name
      */
-    private static function named(Server $server, Element $prop): self
+    private static function named(Server $server, Element $prop, int $iterations): self
     {
         $data = $prop->child(CalendarData::NAME);
         $names = [];
@@ -174,7 +188,7 @@ final class WhatToReturn
             $server,
             $names === [] ? null : PropFindForm::Named,
             $names,
-            $data === null ? null : CalendarData::of($data),
+            $data === null ? null : CalendarData::of($data, $iterations),
         );
     }
 }

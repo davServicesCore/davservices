@@ -15,6 +15,7 @@ namespace DavServices\Tests\Unit\Plugin;
 
 use DavServices\Acl\Principal;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\CalDav\Schedule\ScheduleResponse;
@@ -110,6 +111,9 @@ final class SchedulingFreeBusyTest extends TestCase
 
     private const OUTBOX = '/calendars/cyrus/outbox';
 
+    /** The second instance of the recurring hour, which only an expansion reaches. */
+    private const THE_SECOND_HOUR = '20090603T160000Z/20090603T170000Z';
+
     /**
      * **Appendix B.5's own request.** `200`, an XML document, and
      * §10.1's root element — the shape a client parses before it reads
@@ -138,6 +142,50 @@ final class SchedulingFreeBusyTest extends TestCase
         self::assertStringContainsString('METHOD:REPLY', $body);
         self::assertStringContainsString('FREEBUSY', $body);
         self::assertStringContainsString('20090602T110000Z/20090602T120000Z', $body);
+    }
+
+    /**
+     * **And the iteration ceiling the plugin was configured with is what the
+     * expansion spends** (R-CAL-08). A busy time request reaches a recurring
+     * hour the same way a free/busy report does — §9.9's "Time range tests
+     * MUST consider every recurrence instance" — and R-RRULE-04's ceiling
+     * bounds that walk. R-CAL-08 counts the ceiling among the values a
+     * deployment configures, so the figure spent here has to be that one.
+     *
+     * **Asked of this plugin as well as of the report**, because §5's busy
+     * time request builds its own {@see \DavServices\CalDav\FreeBusy} from
+     * the range the `VFREEBUSY` named: the two askers name the figure at two
+     * places, and either could be the one left behind.
+     *
+     * One iteration cannot walk as far as the second day of the series, so no
+     * busy period covers that hour. **What the answer carries instead is not
+     * asserted**: an expansion that passes its ceiling answers with the
+     * component as it stands, which is the choice
+     * {@see \DavServices\CalDav\Expander} argues and not this plugin's to fix.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatTheExpansionSpends(): void
+    {
+        self::assertStringNotContainsString(
+            self::THE_SECOND_HOUR,
+            (string) $this->post(
+                $this->aRequest([self::WILFREDO]),
+                limits: new Limits(iterations: 1),
+                series: true,
+            )->body(),
+        );
+    }
+
+    /**
+     * **And a deployment nobody narrowed reports that hour**, without which a
+     * plugin that expanded no series at all would pass the case above on its
+     * own.
+     */
+    public function testTheDefaultCeilingReachesTheSecondDayOfTheSeries(): void
+    {
+        self::assertStringContainsString(
+            self::THE_SECOND_HOUR,
+            (string) $this->post($this->aRequest([self::WILFREDO]), series: true)->body(),
+        );
     }
 
     /**
@@ -498,8 +546,10 @@ final class SchedulingFreeBusyTest extends TestCase
         bool $unreadable = false,
         bool $nested = false,
         bool $owned = true,
+        ?Limits $limits = null,
+        bool $series = false,
     ): Response {
-        return $this->server($directory, $atMost, $unreadable, $nested, $owned)->handle(new Request(
+        return $this->server($directory, $atMost, $unreadable, $nested, $owned, $limits, $series)->handle(new Request(
             'POST',
             $target,
             headers: new Headers(['Content-Type' => 'text/calendar; charset="utf-8"']),
@@ -560,6 +610,11 @@ final class SchedulingFreeBusyTest extends TestCase
      * @param bool $owned Whether the Outbox has a `DAV:owner` at all. A
      *                    deployment that names none has nobody for §5.2.2 to
      *                    compare the `ORGANIZER` against
+     * @param Limits|null $limits What a deployment configured, or null for
+     *                            the figures this library ships with
+     * @param bool $series Whether Wilfredo's calendar holds a recurring hour
+     *                     as well, which only an expansion reaches past the
+     *                     first instance of
      */
     private function server(
         bool $directory = true,
@@ -567,6 +622,8 @@ final class SchedulingFreeBusyTest extends TestCase
         bool $unreadable = false,
         bool $nested = false,
         bool $owned = true,
+        ?Limits $limits = null,
+        bool $series = false,
     ): Server {
         $users = new MemoryCalendarUserBackend(self::ADDRESSES);
         $events = new EventEmitter();
@@ -597,6 +654,19 @@ final class SchedulingFreeBusyTest extends TestCase
             // around it, so it is a collection that is not a calendar
             // collection, holding one object an hour long.
             $wilfredo->add(self::aCalendarCalled('archive', ['20090603T160000Z', '20090603T170000Z']));
+        }
+
+        if ($series) {
+            // **An hour that comes back every day**, at a time none of the
+            // written hours above touches, so that the instances of it are
+            // the only thing an expansion adds to the answer.
+            $wilfredo->add(new MemoryFile(
+                'series.ics',
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
+                . "BEGIN:VEVENT\r\nUID:series@example.com\r\nDTSTAMP:20090601T000000Z\r\n"
+                . "DTSTART:20090602T160000Z\r\nDTEND:20090602T170000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n"
+                . "SUMMARY:A Daily Hour\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            ));
         }
 
         $tree = new Tree(
@@ -633,7 +703,7 @@ final class SchedulingFreeBusyTest extends TestCase
         $server = new Server($tree, $events, new Writer(['DAV:' => 'd', self::NS => 'C']));
         $post = new Post($server);
 
-        (new Scheduling($server, $directory ? $users : null, atMost: $atMost))->register($post);
+        (new Scheduling($server, $directory ? $users : null, $limits ?? new Limits(), $atMost))->register($post);
         $server->onMethod('POST', $post(...));
 
         return $server;
