@@ -132,6 +132,32 @@ final class FilterTest extends TestCase
     }
 
     /**
+     * **R-CAL-08's iteration ceiling is handed down the same way**, and for
+     * the same reason: the number is a property of the deployment rather than
+     * of the body, {@see \DavServices\CalDav\Report\CalendarQuery} reads it
+     * off the {@see \DavServices\CalDav\Limits} it was built with, and a
+     * ceiling that stopped at this class would be a figure nobody spent.
+     *
+     * One iteration is not enough to walk as far as the third instance of a
+     * five-day series, so the `comp-filter` inside falls back to the master —
+     * which the range does not reach.
+     */
+    public function testItHandsTheCeilingDownToTheComponentFilter(): void
+    {
+        self::assertFalse($this->findsTheThirdInstance(1));
+    }
+
+    /**
+     * **And told no number it hands the whole allowance down**, which is what
+     * keeps the two cases apart: a filter that answered no to every series
+     * would pass the one above on its own.
+     */
+    public function testTheDefaultCeilingIsHandedDownInstead(): void
+    {
+        self::assertTrue($this->findsTheThirdInstance(null));
+    }
+
+    /**
      * Whether a filter over a year lets a `VEVENT` with no `DTSTART` through.
      *
      * @param bool|null $inAnInbox Null leaves the parameter off, which is what
@@ -152,6 +178,38 @@ final class FilterTest extends TestCase
         $filter = $inAnInbox === null ? Filter::of($element) : Filter::of($element, $inAnInbox);
         $object = $this->objectOf(
             "BEGIN:VEVENT\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:An iTIP reply\r\nEND:VEVENT\r\n",
+        );
+
+        return $filter->holds($object, new Moments($object, new DateTimeZone('UTC')));
+    }
+
+    /**
+     * Whether a filter over the third instance of a five-day series finds it,
+     * given that many iterations to spend on the walk.
+     *
+     * The master starts two days before the range, so the answer is yes only
+     * where the walk reached the instance the range covers.
+     *
+     * @param int|null $iterations Null leaves the parameter off, which is what
+     *                             asks after the default
+     */
+    private function findsTheThirdInstance(?int $iterations): bool
+    {
+        $element = new Element(Filter::NAME);
+
+        $element->append($this->comp(
+            'VCALENDAR',
+            $this->comp('VEVENT', new Element(
+                '{urn:ietf:params:xml:ns:caldav}time-range',
+                ['start' => '20260103T120000Z', 'end' => '20260103T130000Z'],
+            )),
+        ));
+
+        $filter = $iterations === null ? Filter::of($element) : Filter::of($element, false, $iterations);
+        $object = $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:7@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260101T120000Z\r\nDTEND:20260101T130000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\n"
+            . "SUMMARY:A Daily Meeting\r\nEND:VEVENT\r\n",
         );
 
         return $filter->holds($object, new Moments($object, new DateTimeZone('UTC')));

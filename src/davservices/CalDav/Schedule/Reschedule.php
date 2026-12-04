@@ -17,6 +17,7 @@ use DavServices\VObject\Component;
 use DavServices\VObject\Parameter;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Recur\ObjectSet;
 use DavServices\VObject\Recur\TooManyIterations;
 
@@ -130,6 +131,16 @@ use DavServices\VObject\Recur\TooManyIterations;
  * each time anything about it was stored. {@see \DavServices\CalDav\Limits}
  * refuses to keep such a resource at all where it is configured, so this is
  * the case that remains when it is not.
+ *
+ * **And the ceiling the two revisions are walked under comes in from
+ * outside**, R-CAL-08 having the figure configurable:
+ * {@see \DavServices\Plugin\Scheduling} reads it off the `Limits` a deployment
+ * handed it, which is the same number
+ * {@see \DavServices\CalDav\Limits::mustNotRunOn()} refuses a resource over.
+ * So a series this server kept is one this compares, and a series it would
+ * not have kept is one the doubt above is resolved about — the two halves of
+ * that sentence being decided by one figure rather than by two that could
+ * disagree. While the ceiling was a constant that held only for the default.
  */
 final class Reschedule
 {
@@ -174,19 +185,31 @@ final class Reschedule
      *                            **changed in place**
      * @param list<string> $addresses The organizer's own addresses, whose
      *                                answers are theirs to keep
+     * @param int $iterations R-CAL-08's hard ceiling on one expansion, which
+     *                        {@see self::setOf()} spends on each of the two
+     *                        revisions. It is a parameter because the
+     *                        requirement has the figure configurable and
+     *                        {@see \DavServices\Plugin\Scheduling} reads it
+     *                        off the {@see \DavServices\CalDav\Limits} a
+     *                        deployment handed it — the same number that
+     *                        decides whether the resource is kept at all
      *
      * @return bool Whether any answer was taken back, so that the caller knows
      *              whether what it holds still is what it was given
      */
-    public static function appliedTo(?Component $original, Component $modified, array $addresses): bool
-    {
+    public static function appliedTo(
+        ?Component $original,
+        Component $modified,
+        array $addresses,
+        int $iterations = Iterator::ITERATIONS,
+    ): bool {
         if ($original === null) {
             return false;
         }
 
         $written = false;
 
-        foreach (self::affectedIn($original, $modified) as $component) {
+        foreach (self::affectedIn($original, $modified, $iterations) as $component) {
             if (self::resetOn($component, $addresses)) {
                 $written = true;
             }
@@ -207,9 +230,12 @@ final class Reschedule
      * imposes none on the components of a calendar object, and what the caller
      * does with this is ask each of them in turn.
      *
+     * @param int $iterations R-CAL-08's hard ceiling, which the second of
+     *                        the two questions below spends
+     *
      * @return array<int, Component>
      */
-    private static function affectedIn(Component $original, Component $modified): array
+    private static function affectedIn(Component $original, Component $modified, int $iterations): array
     {
         $affected = [];
 
@@ -217,7 +243,7 @@ final class Reschedule
             $affected[spl_object_id($component)] = $component;
         }
 
-        foreach (self::whereTheSetMoved($original, $modified) as $component) {
+        foreach (self::whereTheSetMoved($original, $modified, $iterations) as $component) {
             $affected[spl_object_id($component)] = $component;
         }
 
@@ -259,14 +285,21 @@ final class Reschedule
      * The other three rows: the components of the instances the set now holds
      * at a time it did not hold them at before.
      *
+     * @param int $iterations R-CAL-08's hard ceiling, spent on each
+     *                        revision; where either walk does not finish
+     *                        inside it the shapes are compared instead
+     *
      * @return list<Component>
      */
-    private static function whereTheSetMoved(Component $original, Component $modified): array
-    {
+    private static function whereTheSetMoved(
+        Component $original,
+        Component $modified,
+        int $iterations,
+    ): array {
         $master = Instances::theMasterOf($modified);
         $uid = self::theUidIn($modified);
-        $was = $uid === null ? null : self::setOf($original, $uid);
-        $is = $uid === null ? null : self::setOf($modified, $uid);
+        $was = $uid === null ? null : self::setOf($original, $uid, $iterations);
+        $is = $uid === null ? null : self::setOf($modified, $uid, $iterations);
 
         if ($was === null || $is === null) {
             if ($master === null || self::theShapeOf($original) === self::theShapeOf($modified)) {
@@ -326,18 +359,21 @@ final class Reschedule
      * What the series comes to, by identifier, or null where it cannot be
      * expanded.
      *
-     * The limit is the one R-CAL-08 fixes for every expansion here, inherited
-     * rather than chosen again: a series longer than that is one
-     * {@see \DavServices\CalDav\Limits} will not keep.
+     * The ceiling is the one R-CAL-08 has a deployment set, handed down
+     * rather than chosen again: a series that does not finish inside it is
+     * one {@see \DavServices\CalDav\Limits} will not keep either, the same
+     * number deciding both.
+     *
+     * @param int $iterations R-CAL-08's hard ceiling on this one expansion
      *
      * @return array<string, array{string, Component}>|null
      */
-    private static function setOf(Component $object, string $uid): ?array
+    private static function setOf(Component $object, string $uid, int $iterations): ?array
     {
         $instances = [];
 
         try {
-            foreach (ObjectSet::of($object, $uid)->instances() as $instance) {
+            foreach (ObjectSet::of($object, $uid, $iterations)->instances() as $instance) {
                 $instances[$instance->recurrenceId()->encode()] = [
                     $instance->start()->encode(),
                     $instance->component(),

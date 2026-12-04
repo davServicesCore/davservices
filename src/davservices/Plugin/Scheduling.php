@@ -1235,7 +1235,13 @@ final class Scheduling
             // different things, and a resource that breaks §7.1's "MUST be the
             // same on each 'ATTENDEE' property whose values match" can have
             // the stamp say nothing where the reset wrote.
-            $reset = Reschedule::appliedTo($theirs, $object, $addresses);
+            //
+            // **And the ceiling it walks the two revisions under is this
+            // deployment's own** (R-CAL-08), which is the same number
+            // {@see \DavServices\CalDav\Limits} refuses a resource over: a
+            // series this server would not keep is one §3.2.8's doubt is
+            // resolved about rather than one it compares.
+            $reset = Reschedule::appliedTo($theirs, $object, $addresses, $this->limits->iterations());
 
             // **§7.2's first MUST NOT, answered by reading the parameter and
             // taking it away in the same breath**: "Servers MUST NOT preserve

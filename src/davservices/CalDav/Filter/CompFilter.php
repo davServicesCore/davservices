@@ -104,6 +104,16 @@ use DavServices\Xml\Element;
  * answer nothing about the rest of the calendar. The same goes for a series
  * that runs past R-RRULE-04's hard limit.
  *
+ * **And since the ceiling comes in from outside, that first sentence holds
+ * whatever a deployment set it to.** R-CAL-08 has the figure configurable, so
+ * the number this spends is the one
+ * {@see \DavServices\CalDav\Report\CalendarQuery} read off its
+ * {@see \DavServices\CalDav\Limits} — which is the same number
+ * {@see \DavServices\CalDav\Limits::mustNotRunOn()} refuses a resource over.
+ * A resource this server kept therefore walks to its end here, and the
+ * `TooManyIterations` arm of the `catch` is for what got in another way.
+ * While the ceiling was a constant that was only true of the default.
+ *
  * ## A nesting iCalendar has not got is refused
  *
  * §7.8 gives the case as its first example of an invalid filter: "a
@@ -161,6 +171,17 @@ final readonly class CompFilter
      * @param bool $everyUndatedEvent RFC 6638 §2.3's rule for a scheduling
      *                                Inbox collection; see
      *                                {@see self::isAnUndatedEvent()}
+     * @param int $iterations R-CAL-08's hard ceiling on one expansion, which
+     *                        {@see self::anInstanceOverlaps()} spends walking
+     *                        a series. Carried on the filter rather than
+     *                        handed in at the question, because it is a
+     *                        property of the deployment and not of the
+     *                        object asked about: the body a client sends
+     *                        cannot name it, and
+     *                        {@see \DavServices\CalDav\Report\CalendarQuery}
+     *                        reads it off the
+     *                        {@see \DavServices\CalDav\Limits} it was built
+     *                        with
      */
     private function __construct(
         private string $name,
@@ -169,6 +190,7 @@ final readonly class CompFilter
         private array $comps,
         private bool $mustBeAbsent,
         private bool $everyUndatedEvent,
+        private int $iterations,
     ) {
     }
 
@@ -178,6 +200,9 @@ final readonly class CompFilter
      *                                the report targets rather than of the
      *                                element: it is handed down from
      *                                {@see \DavServices\CalDav\Report\CalendarQuery}
+     * @param int $iterations R-CAL-08's hard ceiling on one expansion, handed
+     *                        down the same way and for the same reason: the
+     *                        number is the deployment's, not the body's
      *
      * @throws BadRequest If the `name` attribute is missing, or the children
      *                    are not what the DTD admits in the order it writes
@@ -185,8 +210,11 @@ final readonly class CompFilter
      * @throws Forbidden If a nested filter is about a component RFC 5545 puts
      *                   nowhere inside this one (§7.8's `CALDAV:valid-filter`)
      */
-    public static function of(Element $element, bool $everyUndatedEvent = false): self
-    {
+    public static function of(
+        Element $element,
+        bool $everyUndatedEvent = false,
+        int $iterations = Iterator::ITERATIONS,
+    ): self {
         $name = $element->attribute('name') ?? throw new BadRequest(
             'A CALDAV:comp-filter says which component it is about: RFC 4791 §9.7.1 makes "name" #REQUIRED.',
         );
@@ -200,7 +228,7 @@ final readonly class CompFilter
                 );
             }
 
-            return new self($name, null, [], [], true, $everyUndatedEvent);
+            return new self($name, null, [], [], true, $everyUndatedEvent, $iterations);
         }
 
         $range = null;
@@ -211,7 +239,7 @@ final readonly class CompFilter
             match ($child->name()) {
                 TimeRange::NAME => $range = self::theOnlyRange($range, $child, $props, $comps),
                 PropFilter::NAME => $props[] = self::aPropFilter($child, $comps),
-                self::NAME => $comps[] = self::nestedIn($name, $child, $everyUndatedEvent),
+                self::NAME => $comps[] = self::nestedIn($name, $child, $everyUndatedEvent, $iterations),
                 default => throw new BadRequest(sprintf(
                     '%s has no place in a CALDAV:comp-filter of RFC 4791 §9.7.1.',
                     $child->name(),
@@ -219,7 +247,7 @@ final readonly class CompFilter
             };
         }
 
-        return new self($name, $range, $props, $comps, false, $everyUndatedEvent);
+        return new self($name, $range, $props, $comps, false, $everyUndatedEvent, $iterations);
     }
 
     /**
@@ -229,12 +257,19 @@ final readonly class CompFilter
      * RFC 5234 §2.3 ask, and the refusal quotes what the client wrote.
      *
      * @param string $enclosing The component this one is nested in
+     * @param int $iterations R-CAL-08's hard ceiling on one expansion, which
+     *                        a nested filter spends on the same object as the
+     *                        one that encloses it
      *
      * @throws BadRequest If the nested filter is not one §9.7.1's DTD admits
      * @throws Forbidden If RFC 5545 puts no such component inside that one
      */
-    private static function nestedIn(string $enclosing, Element $element, bool $everyUndatedEvent): self
-    {
+    private static function nestedIn(
+        string $enclosing,
+        Element $element,
+        bool $everyUndatedEvent,
+        int $iterations,
+    ): self {
         $inner = $element->attribute('name') ?? '';
         $held = self::HOLDS[strtoupper($enclosing)] ?? null;
 
@@ -251,7 +286,7 @@ final readonly class CompFilter
             );
         }
 
-        return self::of($element, $everyUndatedEvent);
+        return self::of($element, $everyUndatedEvent, $iterations);
     }
 
     /**
@@ -325,7 +360,7 @@ final readonly class CompFilter
             return true;
         }
 
-        return self::anInstanceOverlaps($this->range, $component, $object, $moments);
+        return self::anInstanceOverlaps($this->range, $component, $object, $moments, $this->iterations);
     }
 
     /**
@@ -359,12 +394,19 @@ final readonly class CompFilter
      *
      * The reasoning for moving the range rather than writing out the instance
      * is on the class above.
+     *
+     * @param int $iterations R-CAL-08's hard ceiling, spent on the walk —
+     *                        and running into it is answered the same way an
+     *                        unreadable rule is, from the component as it
+     *                        stands, there being no instance to speak of
+     *                        either way
      */
     private static function anInstanceOverlaps(
         TimeRange $range,
         Component $component,
         Component $object,
         Moments $moments,
+        int $iterations,
     ): bool {
         $uid = $component->property('UID')?->value();
 
@@ -376,7 +418,7 @@ final readonly class CompFilter
         }
 
         try {
-            foreach (ObjectSet::of($object, $uid, Iterator::ITERATIONS)->instances() as $instance) {
+            foreach (ObjectSet::of($object, $uid, $iterations)->instances() as $instance) {
                 if (self::reaches($range, $instance, $moments)) {
                     return true;
                 }

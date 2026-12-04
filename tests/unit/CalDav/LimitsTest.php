@@ -503,6 +503,16 @@ final class LimitsTest extends TestCase
      * R-CAL-08 asks for: §5.2.5 to §5.2.9 each let a server pick its own
      * number, and one whose properties said something its guard did not do
      * would be publishing a promise it does not keep.
+     *
+     * **The seventh is read rather than published**, and that is not an
+     * omission: R-CAL-08's own second sentence asks the values be "über die
+     * entsprechenden Properties gemeldet", and RFC 4791 §5.2 writes no
+     * property for an iteration ceiling. Every other row of the requirement's
+     * table is named after the property that carries it; this one is in
+     * prose. So the reader exists for the callers that spend the ceiling
+     * ({@see \DavServices\CalDav\Filter\CompFilter},
+     * {@see \DavServices\CalDav\Schedule\Reschedule}) and for nobody's
+     * `PROPFIND`.
      */
     public function testItPublishesTheLimitsItWasGiven(): void
     {
@@ -513,6 +523,7 @@ final class LimitsTest extends TestCase
             maxInstances: 7,
             maxAttendees: 3,
             kinds: ['VTODO'],
+            iterations: 1_500,
         );
 
         self::assertSame(1_024, $limits->maxResourceSize());
@@ -521,6 +532,7 @@ final class LimitsTest extends TestCase
         self::assertSame(7, $limits->maxInstances());
         self::assertSame(3, $limits->maxAttendees());
         self::assertSame(['VTODO'], $limits->kinds());
+        self::assertSame(1_500, $limits->iterations());
     }
 
     /**
@@ -531,6 +543,11 @@ final class LimitsTest extends TestCase
      * dates are the ones §5.2.6 and §5.2.7 are for: a span wide enough that no
      * real calendar reaches either end, and narrow enough that a year nobody
      * can represent cannot be stored.
+     *
+     * **The ceiling's default is the iterator's own**, and it is pinned here
+     * rather than written out again: R-CAL-08's table says ten thousand and
+     * {@see Iterator::ITERATIONS} is where this library keeps that figure, so
+     * a second spelling of it could drift from the first.
      */
     public function testTheDefaultsArePinnedDown(): void
     {
@@ -542,7 +559,9 @@ final class LimitsTest extends TestCase
         self::assertSame(5_000, $limits->maxInstances());
         self::assertSame(250, $limits->maxAttendees());
         self::assertSame(['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY'], $limits->kinds());
+        self::assertSame(Iterator::ITERATIONS, $limits->iterations());
     }
+
     /**
      * **Every kind is judged, not just the first.** §5.3.2.1 holds a resource
      * to the kinds "supported in the targeted calendar collection", and a walk

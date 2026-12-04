@@ -601,6 +601,44 @@ final class CalendarQueryTest extends TestCase
     }
 
     /**
+     * **The iteration ceiling the report was configured with is the one the
+     * filter spends.** R-CAL-08 has the limits of §5.2 configurable and its
+     * own table counts the expansion's hard ceiling among them, so the figure
+     * has to reach the walk from where a deployment sets it — which is the
+     * {@see Limits} this report is built with, there being no other place a
+     * deployment configures a number of this report's.
+     *
+     * **Asked here although the filter is tested where it lives**, because
+     * what this asks is the report around it: the ceiling is a property of
+     * the deployment and not of the body, so the hand-down from `Limits`
+     * through {@see Filter} to the `comp-filter` is this class's own business.
+     *
+     * One iteration cannot walk as far as the third instance of a five-day
+     * series, so the filter falls back to the master — which the range does
+     * not reach, the master starting two days before it.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatTheFilterSpends(): void
+    {
+        self::assertStringNotContainsString(
+            'series.ics',
+            $this->askingForTheThirdInstance(new Limits(iterations: 1)),
+        );
+    }
+
+    /**
+     * **And a server nobody narrowed finds the instance**, without which a
+     * report that answered nothing about every series would pass the case
+     * above on its own.
+     */
+    public function testTheDefaultCeilingFindsTheThirdInstance(): void
+    {
+        self::assertStringContainsString(
+            '/calendars/work/series.ics',
+            $this->askingForTheThirdInstance(new Limits()),
+        );
+    }
+
+    /**
      * §9.5's DTD has the filter outside the optional group — `((DAV:allprop |
      * DAV:propname | DAV:prop)?, filter, timezone?)` — so there is no query
      * without one.
@@ -838,6 +876,38 @@ final class CalendarQueryTest extends TestCase
         $events->on(PropertiesRequested::class, (new LiveProperties())(...));
 
         return new Server(new Tree($root), $events);
+    }
+
+    /**
+     * What a report built with those limits answers when asked for the third
+     * instance of a five-day series.
+     *
+     * A calendar of its own, holding that one object: the tree above is
+     * counted href by href in a dozen cases here, and a series added to it
+     * would be answering those as well as this one.
+     */
+    private function askingForTheThirdInstance(Limits $limits): string
+    {
+        $calendar = new MemoryCollection('work');
+
+        $calendar->add(new MemoryFile('series.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:7@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260101T120000Z\r\nDTEND:20260101T130000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\n"
+            . "SUMMARY:A Daily Meeting\r\nEND:VEVENT\r\n",
+        )));
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($calendar)))));
+        $body = '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter>'
+            . '<comp-filter name="VCALENDAR"><comp-filter name="VEVENT">'
+            . '<time-range start="20260103T120000Z" end="20260103T130000Z"/>'
+            . '</comp-filter></comp-filter></filter></calendar-query>';
+        $report = new CalendarQuery($server, $limits);
+
+        return (string) $report(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '1']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
     }
 
     /**

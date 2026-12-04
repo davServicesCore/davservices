@@ -223,11 +223,17 @@ final class CalendarQuery
         // {@see \DavServices\Dav\Method\Report} looks the node up to decide
         // which report to dispatch — so the order of the two below is this
         // method's own business.
+        // **And the ceiling the filter spends is this report's own**, which
+        // R-CAL-08 has a deployment set: the `Limits` this report was built
+        // with is where every other figure of §5.2 comes from, and an
+        // expansion walked under one number while the resource was admitted
+        // under another would be two servers answering about one calendar.
         $filter = Filter::of(
             $asked->child(Filter::NAME) ?? throw new BadRequest(
                 'A CALDAV:calendar-query carries a CALDAV:filter: RFC 4791 §9.5 has it outside the optional group, so there is no query without one.',
             ),
             self::isASchedulingInbox($node),
+            $this->limits->iterations(),
         );
 
         $this->limits->mustTakeTheRangesIn($asked);
