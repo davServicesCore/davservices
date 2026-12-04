@@ -340,6 +340,45 @@ final class CalendarMultiGetTest extends TestCase
     }
 
     /**
+     * **And the iteration ceiling it was configured with is what the
+     * expansion spends** (R-CAL-08, R-CAL-14). §9.6.5 has the server "expand
+     * the recurrence set into calendar components that define exactly one
+     * recurrence instance"; R-RRULE-04's ceiling bounds that walk, and
+     * R-CAL-08 counts the ceiling among the values a deployment configures.
+     *
+     * **Asked here as well as of the query**, because this report reads the
+     * same `CALDAV:calendar-data` through its own {@see Limits}: §7.9 has the
+     * multiget "similar to the CALDAV:calendar-query REPORT […] except that
+     * it takes a list of DAV:href elements", so the two name the ceiling at
+     * two places and either could be the one left behind.
+     *
+     * One iteration cannot walk as far as the third instance of a five-day
+     * series, so no `RECURRENCE-ID` names it. What comes back instead is not
+     * asserted: that is the choice {@see \DavServices\CalDav\Expander} argues
+     * for an exhausted ceiling, and not this report's to fix.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatTheExpansionSpends(): void
+    {
+        self::assertStringNotContainsString(
+            'RECURRENCE-ID:20260103T120000Z',
+            $this->expandingTheSeries(new Limits(iterations: 1)),
+        );
+    }
+
+    /**
+     * **And a server nobody narrowed writes the instance out**, without which
+     * a report that expanded nothing at all would pass the case above on its
+     * own.
+     */
+    public function testTheDefaultCeilingExpandsTheThirdInstance(): void
+    {
+        self::assertStringContainsString(
+            'RECURRENCE-ID:20260103T120000Z',
+            $this->expandingTheSeries(new Limits()),
+        );
+    }
+
+    /**
      * **What floats is read in the zone §7.3 settles**, and for this report
      * that is the second of its three sources: §9.10's body has no
      * `CALDAV:timezone` element, so the `CALDAV:calendar-timezone` property of
@@ -435,6 +474,38 @@ final class CalendarMultiGetTest extends TestCase
             ),
             $server->reader()->parse($body),
         );
+    }
+
+    /**
+     * What a report built with those limits answers when asked to write a
+     * five-day series out as instances, over the five days it covers.
+     *
+     * A calendar of its own, holding that one object: the tree below is
+     * counted href by href in a dozen cases here, and a series added to it
+     * would be answering those as well as these.
+     */
+    private function expandingTheSeries(Limits $limits): string
+    {
+        $calendar = new MemoryCollection('work');
+
+        $calendar->add(new MemoryFile('series.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:7@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260101T120000Z\r\nDTEND:20260101T130000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\n"
+            . "SUMMARY:A Daily Meeting\r\nEND:VEVENT\r\n",
+        )));
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($calendar)))));
+        $body = '<calendar-multiget xmlns="urn:ietf:params:xml:ns:caldav">'
+            . '<D:prop xmlns:D="DAV:"><calendar-data>'
+            . '<expand start="20260101T000000Z" end="20260106T000000Z"/>'
+            . '</calendar-data></D:prop>'
+            . '<D:href xmlns:D="DAV:">' . self::CALENDAR . '/series.ics</D:href></calendar-multiget>';
+
+        return (string) (new CalendarMultiGet($server, $limits))(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '0']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
     }
 
     /**

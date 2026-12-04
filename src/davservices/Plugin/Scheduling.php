@@ -622,7 +622,11 @@ final class Scheduling
     private function whenTheyAreBusy(array $whose, FreeBusyRequest $asked, string $recipient): string
     {
         [$principal, $node] = $whose;
-        $busy = new FreeBusy($asked->range());
+        // The same figure this plugin's limits give the rest of its work
+        // (R-CAL-08): a busy time request reaches a series the way §7.10's
+        // report does, so it spends the ceiling a deployment set and not the
+        // one this library ships with.
+        $busy = new FreeBusy($asked->range(), $this->limits->iterations());
         $zone = FloatingZone::ofTheCollections($this->server);
         $considered = 0;
 

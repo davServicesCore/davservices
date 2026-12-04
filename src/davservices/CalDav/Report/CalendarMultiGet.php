@@ -154,7 +154,11 @@ final class CalendarMultiGet
 
         $this->limits->mustTakeTheRangesIn($asked);
 
-        $returning = WhatToReturn::of($this->server, $asked);
+        // The ceiling a deployment configured, which §9.6.5's expansion is
+        // the one thing in this report that spends it (R-CAL-08): a multiget
+        // carries no filter, so the `CALDAV:calendar-data` is where a series
+        // gets walked.
+        $returning = WhatToReturn::of($this->server, $asked, $this->limits->iterations());
         $zone = FloatingZone::ofTheCollections($this->server);
 
         $path = $this->server->path($request);

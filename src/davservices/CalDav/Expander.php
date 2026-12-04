@@ -114,6 +114,16 @@ use Generator;
  * may keep (§5.2.8's `CALDAV:max-instances`, enforced on the way in by
  * {@see Limits}) means a resource that got in through this library cannot be
  * one of these.
+ *
+ * **And that sentence stands only while both halves spend the same figure.**
+ * {@see Limits::mustNotRunOn()} walks a resource on the way in under the
+ * ceiling it was configured with, so the ceiling has to reach this expansion
+ * from the same place — which it does, R-CAL-08 having a deployment set it on
+ * `Limits` and the reports handing it through. A ceiling hard-wired here
+ * would be the figure this library ships with, and a deployment that raised
+ * the one on `Limits` would then keep resources this class could not write
+ * out: the fallback above would hand a client the very recurrence properties
+ * §9.6.5 forbids, on a resource the server itself had admitted.
  */
 final readonly class Expander
 {

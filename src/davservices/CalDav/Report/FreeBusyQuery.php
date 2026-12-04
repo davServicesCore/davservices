@@ -256,7 +256,11 @@ final class FreeBusyQuery
             );
         }
 
-        $busy = new FreeBusy($range);
+        // **The ceiling comes from this report's own limits** (R-CAL-08):
+        // §5.2's values are a deployment's to set, and the expansion's hard
+        // ceiling is among them, so the figure the walk spends is the one
+        // configured here rather than the one this library ships with.
+        $busy = new FreeBusy($range, $this->limits->iterations());
         $zone = FloatingZone::ofTheCollections($this->server);
         $considered = 0;
 

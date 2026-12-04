@@ -238,7 +238,11 @@ final class CalendarQuery
 
         $this->limits->mustTakeTheRangesIn($asked);
 
-        $returning = WhatToReturn::of($this->server, $asked);
+        // The same ceiling the filter was handed, for the same reason
+        // (R-CAL-08): a `CALDAV:expand` walks a series as a `time-range`
+        // does, and one figure for both is what keeps a resource this server
+        // admitted one it can also write out as instances.
+        $returning = WhatToReturn::of($this->server, $asked, $this->limits->iterations());
         $zone = FloatingZone::of($this->server, $asked);
 
         $report = new MultiStatus();

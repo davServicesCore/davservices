@@ -82,6 +82,9 @@ final class FreeBusyQueryTest extends TestCase
     /** What this library calls itself in an object it made. */
     private const PRODUCT = '-//davServices//CalDAV Server//EN';
 
+    /** The busy hour on the third day of the five-day series. */
+    private const THIRD_DAY = 'FREEBUSY:20260103T120000Z/20260103T130000Z';
+
     /**
      * **§7.10.1's own answer**, down to the `Content-Type`: an iCalendar
      * object, `200`, with one `VFREEBUSY` in it.
@@ -431,6 +434,44 @@ final class FreeBusyQueryTest extends TestCase
     }
 
     /**
+     * **The iteration ceiling this report was configured with is what the
+     * expansion spends** (R-CAL-08). §9.9's sentence — "Time range tests MUST
+     * consider every recurrence instance when testing the time range
+     * condition" — is what makes a free/busy answer expand a series at all,
+     * and R-RRULE-04's ceiling is what bounds that walk. R-CAL-08 counts the
+     * ceiling among the values a deployment configures, so the figure spent
+     * here has to be the configured one.
+     *
+     * **This report is where the figure has to arrive**, because
+     * {@see \DavServices\CalDav\FreeBusy} is handed the range and builds its
+     * own expansion from it: the {@see Limits} this report was built with is
+     * the only place a deployment names a number of its own.
+     *
+     * One iteration cannot walk as far as the third day of a five-day series,
+     * so no busy period covers it. **What the answer carries instead is not
+     * asserted**: an expansion that passes its ceiling answers with the
+     * component as it stands, which is the choice
+     * {@see \DavServices\CalDav\Expander} argues and not this report's to fix.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatTheExpansionSpends(): void
+    {
+        self::assertStringNotContainsString(
+            self::THIRD_DAY,
+            $this->busyOverTheSeries(new Limits(iterations: 1)),
+        );
+    }
+
+    /**
+     * **And a server nobody narrowed is busy on that day**, without which a
+     * report that expanded no series at all would pass the case above on its
+     * own.
+     */
+    public function testTheDefaultCeilingReachesTheThirdDay(): void
+    {
+        self::assertStringContainsString(self::THIRD_DAY, $this->busyOverTheSeries(new Limits()));
+    }
+
+    /**
      * The whole body, as §7.10.1's own example writes it.
      */
     public function testReadsABodyWrittenTheWayTheMemosExampleIs(): void
@@ -500,6 +541,34 @@ final class FreeBusyQueryTest extends TestCase
             '<free-busy-query xmlns="urn:ietf:params:xml:ns:caldav"><time-range %s/></free-busy-query>',
             $range,
         );
+    }
+
+    /**
+     * What a report built with those limits answers about a calendar holding
+     * nothing but a five-day series, asked about the whole of those days.
+     *
+     * A calendar of its own: the tree below is counted object by object in
+     * several cases here, and a series added to it would be answering those
+     * as well as these.
+     */
+    private function busyOverTheSeries(Limits $limits): string
+    {
+        $calendar = new MemoryCollection('work');
+
+        $calendar->add(new MemoryFile('series.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:7@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260101T120000Z\r\nDTEND:20260101T130000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\n"
+            . "SUMMARY:A Daily Meeting\r\nEND:VEVENT\r\n",
+        )));
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($calendar)))));
+        $body = $this->body('start="20260101T000000Z" end="20260106T000000Z"');
+
+        return (string) (new FreeBusyQuery($server, $limits))(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '1']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
     }
 
     /**

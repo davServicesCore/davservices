@@ -639,6 +639,56 @@ final class CalendarQueryTest extends TestCase
     }
 
     /**
+     * **And the same figure is what the expansion spends** (R-CAL-14): §9.6.5
+     * has the server "expand the recurrence set into calendar components that
+     * define exactly one recurrence instance", and R-RRULE-04's ceiling is
+     * what bounds that walk. R-CAL-08 counts that ceiling among the values a
+     * deployment configures, so the figure the expansion spends has to be the
+     * configured one and not the figure this library ships with.
+     *
+     * **Why this report is where it is asked**: the ceiling is a property of
+     * the deployment rather than of the body, and {@see WhatToReturn} reads
+     * the `CALDAV:calendar-data` before any object is in hand. Nothing
+     * between this report's {@see Limits} and the expansion holds a figure of
+     * a deployment's, so the hand-down is this class's own business.
+     *
+     * **And one figure for both halves is what keeps §9.6.5 whole.** An
+     * expansion that passes its ceiling answers with the component as it
+     * stands — `RRULE` and all — and {@see \DavServices\CalDav\Expander}
+     * argues that a resource admitted through this library cannot be one of
+     * those, §5.2.8's `CALDAV:max-instances` having been spent on the way in.
+     * That holds only while the admission and the expansion spend the *same*
+     * figure: a deployment that raised the ceiling for the store alone would
+     * keep resources this report could not expand, and get back the very
+     * recurrence properties §9.6.5 forbids.
+     *
+     * One iteration cannot walk as far as the third instance of a five-day
+     * series, so no `RECURRENCE-ID` names it. **What comes back instead is
+     * deliberately not asserted**, that being the choice `Expander` argues
+     * and not this report's to fix.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatTheExpansionSpends(): void
+    {
+        self::assertStringNotContainsString(
+            'RECURRENCE-ID:20260103T120000Z',
+            $this->expandingTheSeries(new Limits(iterations: 1)),
+        );
+    }
+
+    /**
+     * **And a server nobody narrowed writes the instance out**, without which
+     * a report that expanded nothing at all would pass the case above on its
+     * own.
+     */
+    public function testTheDefaultCeilingExpandsTheThirdInstance(): void
+    {
+        self::assertStringContainsString(
+            'RECURRENCE-ID:20260103T120000Z',
+            $this->expandingTheSeries(new Limits()),
+        );
+    }
+
+    /**
      * §9.5's DTD has the filter outside the optional group — `((DAV:allprop |
      * DAV:propname | DAV:prop)?, filter, timezone?)` — so there is no query
      * without one.
@@ -881,12 +931,47 @@ final class CalendarQueryTest extends TestCase
     /**
      * What a report built with those limits answers when asked for the third
      * instance of a five-day series.
+     */
+    private function askingForTheThirdInstance(Limits $limits): string
+    {
+        return $this->queryingTheSeries(
+            $limits,
+            '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter>'
+            . '<comp-filter name="VCALENDAR"><comp-filter name="VEVENT">'
+            . '<time-range start="20260103T120000Z" end="20260103T130000Z"/>'
+            . '</comp-filter></comp-filter></filter></calendar-query>',
+        );
+    }
+
+    /**
+     * And what it answers when asked to write that series out as instances,
+     * over the five days the whole of it covers.
+     *
+     * The filter names the components and nothing else, so that the one
+     * ceiling at work in the answer is the expansion's: a `time-range` in the
+     * filter would spend the same figure before the data was ever reached.
+     */
+    private function expandingTheSeries(Limits $limits): string
+    {
+        return $this->queryingTheSeries(
+            $limits,
+            '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav">'
+            . '<D:prop xmlns:D="DAV:"><calendar-data>'
+            . '<expand start="20260101T000000Z" end="20260106T000000Z"/>'
+            . '</calendar-data></D:prop>'
+            . '<filter><comp-filter name="VCALENDAR"/></filter></calendar-query>',
+        );
+    }
+
+    /**
+     * What a report built with those limits answers to this body, about a
+     * calendar holding nothing but a five-day series.
      *
      * A calendar of its own, holding that one object: the tree above is
      * counted href by href in a dozen cases here, and a series added to it
-     * would be answering those as well as this one.
+     * would be answering those as well as these.
      */
-    private function askingForTheThirdInstance(Limits $limits): string
+    private function queryingTheSeries(Limits $limits, string $body): string
     {
         $calendar = new MemoryCollection('work');
 
@@ -898,10 +983,6 @@ final class CalendarQueryTest extends TestCase
 
         $server = new Server(new Tree((new MemoryCollection(''))
             ->add((new MemoryCollection('calendars'))->add(Calendar::of($calendar)))));
-        $body = '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter>'
-            . '<comp-filter name="VCALENDAR"><comp-filter name="VEVENT">'
-            . '<time-range start="20260103T120000Z" end="20260103T130000Z"/>'
-            . '</comp-filter></comp-filter></filter></calendar-query>';
         $report = new CalendarQuery($server, $limits);
 
         return (string) $report(
