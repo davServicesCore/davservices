@@ -83,6 +83,19 @@ final class CalendarMultiGetTest extends TestCase
         . "DTSTART:20260105T140000Z\r\nDTEND:20260105T150000Z\r\nSUMMARY:A Meeting Below\r\nEND:VEVENT\r\n";
 
     /**
+     * **A zone whose offset comes round again every year, for ever**, which
+     * RFC 5545 §3.6.5 allows: it constrains neither an observance's frequency
+     * nor how far its rule runs. Thirty-seven minutes is an offset nothing in
+     * the database uses, so the catalogue cannot match it and the observances
+     * are what answer.
+     */
+    private const YEARLY = "BEGIN:VCALENDAR\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\nVERSION:2.0\r\n"
+        . "BEGIN:VTIMEZONE\r\nTZID:Mars/Yearly\r\nBEGIN:STANDARD\r\n"
+        . "DTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\n"
+        . "TZOFFSETFROM:+0000\r\nTZOFFSETTO:+0037\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        . "END:VCALENDAR\r\n";
+
+    /**
      * What a client asks for when it wants the objects themselves: §9.6's note
      * makes `CALDAV:calendar-data` no WebDAV property, so nothing brings it
      * along unasked.
@@ -379,6 +392,41 @@ final class CalendarMultiGetTest extends TestCase
     }
 
     /**
+     * **And the same figure is what reading a zone spends** (R-CAL-08). This
+     * report has only §7.3's second source — §9.10's body carries no
+     * `CALDAV:timezone` — so the collection's `CALDAV:calendar-timezone` is
+     * what a floating value is read in, and relying on a `VTIMEZONE` means
+     * asking its observances where an onset lies.
+     *
+     * The zone's offset comes round every year from 1970, so reaching 2026
+     * costs well over a hundred onsets. **Twenty iterations expand either
+     * three-day series on their own** — which is why the series written in
+     * UTC comes back as instances and the floating one does not: what ran out
+     * is the zone and not the expansion. Measured on this fixture: with one
+     * figure for both, the answer changes at a hundred and twenty.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatReadingAZoneSpends(): void
+    {
+        $narrowed = $this->expandingInTheYearlyZone(new Limits(iterations: 20));
+
+        self::assertStringNotContainsString('DTSTART:20260106T120000', $narrowed, 'the floating series');
+        self::assertStringContainsString('DTSTART:20260106T080000Z', $narrowed, 'the series written in UTC');
+    }
+
+    /**
+     * **And a server nobody narrowed expands the floating series too**,
+     * without which the case above would pass on a report that could read no
+     * zone at all.
+     */
+    public function testTheDefaultCeilingReadsTheYearlyZone(): void
+    {
+        self::assertStringContainsString(
+            'DTSTART:20260106T120000',
+            $this->expandingInTheYearlyZone(new Limits()),
+        );
+    }
+
+    /**
      * **What floats is read in the zone §7.3 settles**, and for this report
      * that is the second of its three sources: §9.10's body has no
      * `CALDAV:timezone` element, so the `CALDAV:calendar-timezone` property of
@@ -474,6 +522,44 @@ final class CalendarMultiGetTest extends TestCase
             ),
             $server->reader()->parse($body),
         );
+    }
+
+    /**
+     * What a report built with those limits answers when asked to write two
+     * three-day series out as instances: one floating, one in UTC, on a
+     * calendar that keeps the yearly zone.
+     *
+     * A calendar of its own, for the same reason as below.
+     */
+    private function expandingInTheYearlyZone(Limits $limits): string
+    {
+        $store = new MemoryPropertyCollection('work');
+
+        $store->add(new MemoryFile('fixed.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:8@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260105T080000Z\r\nDTEND:20260105T090000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n"
+            . "SUMMARY:A Fixed Hour\r\nEND:VEVENT\r\n",
+        )));
+        $store->add(new MemoryFile('floating.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:9@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260105T120000\r\nDTEND:20260105T130000\r\nRRULE:FREQ=DAILY;COUNT=3\r\n"
+            . "SUMMARY:A Floating Hour\r\nEND:VEVENT\r\n",
+        )));
+        $store->patchProperties(['{urn:ietf:params:xml:ns:caldav}calendar-timezone' => self::YEARLY]);
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($store)))));
+        $body = '<calendar-multiget xmlns="urn:ietf:params:xml:ns:caldav">'
+            . '<D:prop xmlns:D="DAV:"><calendar-data>'
+            . '<expand start="20260105T000000Z" end="20260109T000000Z"/>'
+            . '</calendar-data></D:prop>'
+            . '<D:href xmlns:D="DAV:">' . self::CALENDAR . '/fixed.ics</D:href>'
+            . '<D:href xmlns:D="DAV:">' . self::CALENDAR . '/floating.ics</D:href></calendar-multiget>';
+
+        return (string) (new CalendarMultiGet($server, $limits))(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '0']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
     }
 
     /**

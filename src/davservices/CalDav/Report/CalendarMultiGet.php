@@ -15,7 +15,6 @@ namespace DavServices\CalDav\Report;
 
 use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\Limits;
-use DavServices\CalDav\Moments;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
@@ -154,12 +153,14 @@ final class CalendarMultiGet
 
         $this->limits->mustTakeTheRangesIn($asked);
 
-        // The ceiling a deployment configured, which §9.6.5's expansion is
-        // the one thing in this report that spends it (R-CAL-08): a multiget
-        // carries no filter, so the `CALDAV:calendar-data` is where a series
-        // gets walked.
+        // The ceiling a deployment configured, to both of the places in this
+        // report that spend it (R-CAL-08). §9.6.5's expansion walks a series,
+        // and §7.3's zone walks the observances of a `VTIMEZONE` — which carry
+        // an `RRULE` of their own (RFC 5545 §3.6.5), so reading a zone is a
+        // walk like any other. A multiget names no filter, so there is no
+        // third place.
         $returning = WhatToReturn::of($this->server, $asked, $this->limits->iterations());
-        $zone = FloatingZone::ofTheCollections($this->server);
+        $zone = FloatingZone::ofTheCollections($this->server, $this->limits->iterations());
 
         $path = $this->server->path($request);
 
@@ -305,7 +306,7 @@ final class CalendarMultiGet
             $where,
             $node,
             $object,
-            new Moments($object, $zone->forTheObjectAt($where, $node)),
+            $zone->momentsFor($object, $where, $node),
         );
     }
 }

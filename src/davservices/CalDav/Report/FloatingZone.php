@@ -15,6 +15,7 @@ namespace DavServices\CalDav\Report;
 
 use DateTimeZone;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Moments;
 use DavServices\CalDav\TimeZone;
 use DavServices\Dav\INode;
 use DavServices\Dav\Property\Answers;
@@ -22,6 +23,8 @@ use DavServices\Dav\PropFindForm;
 use DavServices\Dav\Server;
 use DavServices\Exception\Forbidden;
 use DavServices\Uri\Path;
+use DavServices\VObject\Component;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Recur\Zone;
 use DavServices\Xml\Element;
 
@@ -79,32 +82,39 @@ final readonly class FloatingZone
     /**
      * @param DateTimeZone|Zone|null $given What the request body named, or
      *                                      null where it named none
+     * @param int $iterations The hard limit a `VTIMEZONE`'s observances are
+     *                        expanded under (R-CAL-08)
      */
     private function __construct(
         private Server $server,
         private DateTimeZone|Zone|null $given,
+        private int $iterations,
     ) {
     }
 
     /**
      * Reads a body that may carry a `CALDAV:timezone` (§9.5, §9.11).
      *
+     * @param int $iterations The hard limit a `VTIMEZONE`'s observances are
+     *                        expanded under (R-CAL-08), which the report
+     *                        reads off its own limits
+     *
      * @throws Forbidden If it carries one that is no iCalendar object with a
      *                   single `VTIMEZONE` this server can resolve a moment
      *                   with (§7.8's `CALDAV:valid-calendar-data`)
      */
-    public static function of(Server $server, Element $asked): self
+    public static function of(Server $server, Element $asked, int $iterations = Iterator::ITERATIONS): self
     {
         $element = $asked->child(self::TIMEZONE);
 
         if ($element === null) {
-            return new self($server, null);
+            return new self($server, null, $iterations);
         }
 
-        return new self($server, TimeZone::zoneIn($element->text()) ?? throw new Forbidden(
+        return new self($server, TimeZone::zoneIn($element->text(), $iterations) ?? throw new Forbidden(
             'A CALDAV:timezone carries "an iCalendar object with exactly one VTIMEZONE" (RFC 4791 §9.8) that a moment can be resolved with: the CALDAV:valid-calendar-data precondition of §7.8.',
             TimeZone::VALID,
-        ));
+        ), $iterations);
     }
 
     /**
@@ -115,10 +125,32 @@ final readonly class FloatingZone
      * `((DAV:allprop | DAV:propname | DAV:prop)?, DAV:href+)`, with no
      * `timezone` in it — so a server that read one would be answering an
      * element the memo does not admit.
+     *
+     * @param int $iterations The hard limit a `VTIMEZONE`'s observances are
+     *                        expanded under (R-CAL-08)
      */
-    public static function ofTheCollections(Server $server): self
+    public static function ofTheCollections(Server $server, int $iterations = Iterator::ITERATIONS): self
     {
-        return new self($server, null);
+        return new self($server, null, $iterations);
+    }
+
+    /**
+     * What moment each of this object's properties names, read in the zone
+     * whatever sits at this path settles.
+     *
+     * **One seam for one figure.** A caller that read the zone here and then
+     * built its own {@see Moments} would be handing the ceiling to one half
+     * of the same question and leaving the other at whatever this library
+     * ships with — which is exactly the shape R-CAL-08 was broken by at seven
+     * places. There is nothing a report does with a zone but this.
+     *
+     * @param Component $object The calendar object resource
+     * @param string $path Where it sits, for the property above it
+     * @param INode $node What sits there
+     */
+    public function momentsFor(Component $object, string $path, INode $node): Moments
+    {
+        return new Moments($object, $this->forTheObjectAt($path, $node), $this->iterations);
     }
 
     /**
@@ -179,6 +211,6 @@ final readonly class FloatingZone
             return null;
         }
 
-        return TimeZone::zoneIn($kept instanceof Element ? $kept->text() : $kept);
+        return TimeZone::zoneIn($kept instanceof Element ? $kept->text() : $kept, $this->iterations);
     }
 }

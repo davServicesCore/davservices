@@ -18,6 +18,8 @@ use DateTimeZone;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
+use DavServices\VObject\Recur\Iterator;
+use DavServices\VObject\Recur\TooManyIterations;
 use DavServices\VObject\Recur\Zone;
 use DavServices\VObject\TimeZone\Named;
 use DavServices\VObject\TimeZone\Resolver;
@@ -82,10 +84,17 @@ final readonly class Moments
      *                          components it carries
      * @param DateTimeZone|Zone $floating The zone a floating value is read in,
      *                                    chosen as §7.3 says
+     * @param int $iterations The hard limit the expansion of a carried
+     *                        `VTIMEZONE`'s observances is given (R-CAL-08),
+     *                        which a deployment sets on
+     *                        {@see \DavServices\CalDav\Limits} and
+     *                        {@see \DavServices\CalDav\Report\FloatingZone}
+     *                        hands in with the zone
      */
     public function __construct(
         private Component $object,
         private DateTimeZone|Zone $floating,
+        private int $iterations = Iterator::ITERATIONS,
     ) {
     }
 
@@ -95,6 +104,23 @@ final readonly class Moments
      * The answer is always in UTC, which is the one thing §9.9's tables are
      * written against: "Both attributes MUST be specified as 'date with UTC
      * time' value."
+     *
+     * **A zone whose onsets outrun the iteration ceiling names no moment
+     * either** (R-CAL-09), and that is the one thing the requirement settles
+     * outright: „niemals mit Abbruch". There is no `catch` for a
+     * `TooManyIterations` out of the observances anywhere between here and a
+     * report, so without this arm one object's own time zone turns a whole
+     * report into a `500`.
+     *
+     * **And a refusal would be the wrong answer, which R-CAL-09's own record
+     * settles.** When the `VALARM` `REPEAT` was found unbounded, the fix named
+     * no new limit, because none fitted and an invented one would have refused
+     * data both memos allow. The same holds here: RFC 5545 §3.6.5 constrains
+     * neither an observance's frequency nor how far its rule runs, and §5.2
+     * of RFC 4791 bounds no zone's onsets, so there is no precondition to
+     * refuse with. What is left is the answer an unreadable value already
+     * gets, and the reason is the one above — a report that failed over one
+     * object would answer nothing about the other thousand.
      */
     public function of(?Property $property): ?DateTimeImmutable
     {
@@ -108,7 +134,7 @@ final readonly class Moments
             $moment = self::isADate($property)
                 ? $this->startOf(Date::decode($written))
                 : $this->instantOf($property, DateTime::decode($written));
-        } catch (ParseError) {
+        } catch (ParseError | TooManyIterations) {
             return null;
         }
 
@@ -244,7 +270,7 @@ final readonly class Moments
             return Named::of($named);
         }
 
-        return self::carriedBy($this->object, $tzid);
+        return self::carriedBy($this->object, $tzid, $this->iterations);
     }
 
     /**
@@ -255,9 +281,18 @@ final readonly class Moments
      * property parameter will be equal to the value of the 'TZID' property for
      * the matching time zone definition", and §3.1 makes property values
      * case-sensitive.
+     *
+     * @param int $iterations The hard limit the observances' expansion is
+     *                        given (R-CAL-08). **A name out of the catalogue
+     *                        spends none of it**: a zone the database has
+     *                        carries every rule it has ever had, and no rule
+     *                        of this library's is expanded for it.
      */
-    private static function carriedBy(Component $object, string $tzid): ?\DavServices\VObject\Recur\Zone
-    {
+    private static function carriedBy(
+        Component $object,
+        string $tzid,
+        int $iterations,
+    ): ?\DavServices\VObject\Recur\Zone {
         foreach ($object->components('VTIMEZONE') as $zone) {
             if ($zone->property('TZID')?->value() !== $tzid) {
                 continue;
@@ -269,7 +304,7 @@ final readonly class Moments
                 return Named::of($named);
             }
 
-            return \DavServices\VObject\TimeZone\Definition::of($zone);
+            return \DavServices\VObject\TimeZone\Definition::of($zone, $iterations);
         }
 
         return null;

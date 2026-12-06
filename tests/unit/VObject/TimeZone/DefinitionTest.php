@@ -80,6 +80,11 @@ use PHPUnit\Framework\TestCase;
 final class DefinitionTest extends TestCase
 {
     /**
+     * A moment no expansion of a rule without an end ever reaches.
+     */
+    private const FAR_AWAY = '2300-01-01T00:00:00Z';
+
+    /**
      * **The offset before the first onset is the one the definition says was
      * in use.** §3.6.5 on `TZOFFSETFROM`: "gives the UTC offset that is in use
      * when the onset of this time zone observance begins" — so for any moment
@@ -659,6 +664,90 @@ final class DefinitionTest extends TestCase
     }
 
     /**
+     * **What the limit takes away, it takes away for good** (R-CAL-09). The
+     * onsets are read as a question needs them and what has been read is
+     * kept, so an expansion that was stopped short is stopped at a place:
+     * everything before it is known, and the next onset — the one that would
+     * say whether the last one read is still the last — is not.
+     *
+     * **Without this the same question is answered two ways.** The expansion
+     * counts from where it stopped, so asking again lets it walk on, and a
+     * definition that refused a moment once would answer about it the second
+     * time — from a half-expanded set, which is the one thing the limit is
+     * there to prevent. A zone with a `STANDARD` and a `DAYLIGHT` makes that
+     * plain: stopped halfway, New York answers July in `-0500`.
+     *
+     * So every moment is answered the same whether or not the limit was
+     * reached before it was asked, which is what this case holds — and it
+     * holds it without naming the place the limit falls, that being the
+     * expansion's bookkeeping rather than this class's rule.
+     */
+    #[DataProvider('theMomentsAroundTheLimit')]
+    public function testAMomentIsAnsweredTheSameWhateverWasAskedBefore(string $moment): void
+    {
+        $asked = self::definitionOf(self::everyNewYear(), 20);
+
+        self::assertNull(self::offsetIfKnown($asked, self::FAR_AWAY), 'the far moment');
+
+        self::assertSame(
+            self::offsetIfKnown(self::definitionOf(self::everyNewYear(), 20), $moment),
+            self::offsetIfKnown($asked, $moment),
+        );
+    }
+
+    /**
+     * The four places a moment can lie with respect to onsets read this far,
+     * and the far moment itself.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function theMomentsAroundTheLimit(): iterable
+    {
+        yield 'before every onset' => ['1900-01-01T00:00:00Z'];
+
+        yield 'inside the onsets read' => ['1977-12-31T23:59:59Z'];
+
+        // At the moment of the last onset read, naming it as the one in force
+        // needs the onset after it, which is the one the expansion could not
+        // reach.
+        yield 'at the last onset read' => ['1978-01-01T00:00:00Z'];
+
+        yield 'past the onsets read' => ['1978-01-01T00:00:01Z'];
+
+        yield 'the far moment again' => [self::FAR_AWAY];
+    }
+
+    /**
+     * **And the onsets read before the limit still answer**, without which
+     * the case above would hold on a definition that refused every moment
+     * from its first onset onwards.
+     *
+     * Twenty iterations reach the new year of 1978 in this zone, so the last
+     * second of 1977 lies inside them. The figure is the expansion's and not
+     * this class's, which is why the rule itself is held next door.
+     */
+    public function testTheOnsetsReadBeforeTheLimitStillAnswer(): void
+    {
+        $definition = self::definitionOf(self::everyNewYear(), 20);
+
+        self::assertNull(self::offsetIfKnown($definition, self::FAR_AWAY), 'the far moment');
+        self::assertSame(37 * 60, self::offsetIfKnown($definition, '1977-12-31T23:59:59Z'));
+    }
+
+    /**
+     * The offset the definition applies at a moment, or null where the
+     * expansion's limit stands between it and an answer.
+     */
+    private static function offsetIfKnown(Definition $definition, string $moment): ?int
+    {
+        try {
+            return self::offsetAt($definition, $moment);
+        } catch (TooManyIterations) {
+            return null;
+        }
+    }
+
+    /**
      * The definition a published example comes to.
      */
     private static function definitionOf(string $text, ?int $iterations = null): Definition
@@ -895,6 +984,28 @@ final class DefinitionTest extends TestCase
             'TZOFFSETTO:-0400',
             'TZNAME:EDT',
             'END:DAYLIGHT',
+            'END:VTIMEZONE',
+        ]);
+    }
+
+    /**
+     * A zone whose offset comes round every new year since 1970 and never
+     * ends: one observance, one rule, and as many onsets as anybody asks for.
+     *
+     * The thirty-seven minutes are nobody's offset, so an answer carrying
+     * them can only have come from here.
+     */
+    private static function everyNewYear(): string
+    {
+        return self::lines([
+            'BEGIN:VTIMEZONE',
+            'TZID:Example/EveryNewYear',
+            'BEGIN:STANDARD',
+            'DTSTART:19700101T000000',
+            'RRULE:FREQ=YEARLY',
+            'TZOFFSETFROM:+0000',
+            'TZOFFSETTO:+0037',
+            'END:STANDARD',
             'END:VTIMEZONE',
         ]);
     }

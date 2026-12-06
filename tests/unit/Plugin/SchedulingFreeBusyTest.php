@@ -114,6 +114,40 @@ final class SchedulingFreeBusyTest extends TestCase
     /** The second instance of the recurring hour, which only an expansion reaches. */
     private const THE_SECOND_HOUR = '20090603T160000Z/20090603T170000Z';
 
+    private const KEPT_ZONE = '{urn:ietf:params:xml:ns:caldav}calendar-timezone';
+
+    /** Four in the afternoon in a zone thirty-seven minutes ahead of UTC. */
+    private const THE_FLOATING_HOUR = '20090602T152300Z/20090602T162300Z';
+
+    /** And an hour written in UTC, which no zone has to be read for. */
+    private const AN_HOUR_IN_UTC = '20090602T110000Z/20090602T120000Z';
+
+    /**
+     * **A zone whose offset comes round again every year, for ever**, which
+     * RFC 5545 §3.6.5 allows: it constrains neither an observance's frequency
+     * nor how far its rule runs. Thirty-seven minutes is an offset nothing in
+     * the database uses, so the catalogue cannot match it and the observances
+     * are what answer.
+     */
+    private const YEARLY = "BEGIN:VCALENDAR
+PRODID:-//Example Corp.//CalDAV Client//EN
+VERSION:2.0
+"
+        . "BEGIN:VTIMEZONE
+TZID:Mars/Yearly
+BEGIN:STANDARD
+"
+        . "DTSTART:19700101T000000
+RRULE:FREQ=YEARLY
+"
+        . "TZOFFSETFROM:+0000
+TZOFFSETTO:+0037
+END:STANDARD
+END:VTIMEZONE
+"
+        . "END:VCALENDAR
+";
+
     /**
      * **Appendix B.5's own request.** `200`, an XML document, and
      * §10.1's root element — the shape a client parses before it reads
@@ -185,6 +219,46 @@ final class SchedulingFreeBusyTest extends TestCase
         self::assertStringContainsString(
             self::THE_SECOND_HOUR,
             (string) $this->post($this->aRequest([self::WILFREDO]), series: true)->body(),
+        );
+    }
+
+    /**
+     * **And the same figure is what reading a zone spends** (R-CAL-08). A
+     * busy time request reads a floating value the way §7.10's report does,
+     * out of the `CALDAV:calendar-timezone` of the calendar holding it, and
+     * relying on a `VTIMEZONE` means asking its observances where an onset
+     * lies — work R-RRULE-04's ceiling bounds.
+     *
+     * The zone's offset comes round every year from 1970, so reaching 2009
+     * costs well over a hundred onsets. **Twenty iterations are plenty for
+     * everything else in this calendar** — no object in it carries a rule —
+     * which is why the hours written in UTC still come back and the floating
+     * one does not. That second assertion is what makes this case fail on a
+     * plugin that answered nothing rather than on one that merely lost the
+     * zone.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatReadingAZoneSpends(): void
+    {
+        $narrowed = (string) $this->post(
+            $this->aRequest([self::WILFREDO]),
+            limits: new Limits(iterations: 20),
+            zone: self::YEARLY,
+        )->body();
+
+        self::assertStringNotContainsString(self::THE_FLOATING_HOUR, $narrowed, 'the floating hour');
+        self::assertStringContainsString(self::AN_HOUR_IN_UTC, $narrowed, 'the hour written in UTC');
+    }
+
+    /**
+     * **And a deployment nobody narrowed reports the floating hour**, without
+     * which the case above would pass on a plugin that could read no zone at
+     * all.
+     */
+    public function testTheDefaultCeilingReadsTheYearlyZone(): void
+    {
+        self::assertStringContainsString(
+            self::THE_FLOATING_HOUR,
+            (string) $this->post($this->aRequest([self::WILFREDO]), zone: self::YEARLY)->body(),
         );
     }
 
@@ -548,8 +622,9 @@ final class SchedulingFreeBusyTest extends TestCase
         bool $owned = true,
         ?Limits $limits = null,
         bool $series = false,
+        ?string $zone = null,
     ): Response {
-        return $this->server($directory, $atMost, $unreadable, $nested, $owned, $limits, $series)->handle(new Request(
+        return $this->server($directory, $atMost, $unreadable, $nested, $owned, $limits, $series, $zone)->handle(new Request(
             'POST',
             $target,
             headers: new Headers(['Content-Type' => 'text/calendar; charset="utf-8"']),
@@ -624,14 +699,15 @@ final class SchedulingFreeBusyTest extends TestCase
         bool $owned = true,
         ?Limits $limits = null,
         bool $series = false,
+        ?string $zone = null,
     ): Server {
         $users = new MemoryCalendarUserBackend(self::ADDRESSES);
         $events = new EventEmitter();
 
         $events->on(
             PropertiesRequested::class,
-            static function (PropertiesRequested $event) use ($users, $owned): void {
-                self::answer($event, $users, $owned);
+            static function (PropertiesRequested $event) use ($users, $owned, $zone): void {
+                self::answer($event, $users, $owned, $zone);
             },
         );
 
@@ -654,6 +730,30 @@ final class SchedulingFreeBusyTest extends TestCase
             // around it, so it is a collection that is not a calendar
             // collection, holding one object an hour long.
             $wilfredo->add(self::aCalendarCalled('archive', ['20090603T160000Z', '20090603T170000Z']));
+        }
+
+        if ($zone !== null) {
+            // **Four in the afternoon with neither a `Z` nor a `TZID`**, at an
+            // hour none of the written ones above touches, so the period it
+            // comes to is the only thing reading the zone adds to the answer.
+            $wilfredo->add(new MemoryFile(
+                'floating.ics',
+                "BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example Corp.//CalDAV Client//EN
+"
+                . "BEGIN:VEVENT
+UID:floating@example.com
+DTSTAMP:20090601T000000Z
+"
+                . "DTSTART:20090602T160000
+DTEND:20090602T170000
+"
+                . "SUMMARY:A Floating Hour
+END:VEVENT
+END:VCALENDAR
+",
+            ));
         }
 
         if ($series) {
@@ -759,6 +859,7 @@ final class SchedulingFreeBusyTest extends TestCase
         PropertiesRequested $event,
         MemoryCalendarUserBackend $users,
         bool $owned = true,
+        ?string $zone = null,
     ): void {
         $result = $event->result();
         $segments = array_values(array_filter(explode('/', $result->path()), static fn (string $part): bool => $part !== ''));
@@ -786,6 +887,12 @@ final class SchedulingFreeBusyTest extends TestCase
 
         if ($owned && $result->wants(self::OWNER) && ($segments[0] ?? '') === 'calendars' && count($segments) === 3) {
             $result->set(self::OWNER, self::naming(self::OWNER, '/principals/' . $segments[1] . '/'));
+
+            return;
+        }
+
+        if ($zone !== null && $result->wants(self::KEPT_ZONE) && $result->path() === 'calendars/wilfredo/work') {
+            $result->set(self::KEPT_ZONE, $zone);
 
             return;
         }

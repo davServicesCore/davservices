@@ -17,6 +17,7 @@ use DateTimeZone;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Reader;
+use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Recur\Zone;
 use DavServices\VObject\TimeZone\Definition;
 use DavServices\VObject\TimeZone\Resolver;
@@ -128,12 +129,16 @@ final class TimeZone
      *
      * Null for the same texts {@see in()} refuses, so a caller has one thing
      * to check and the precondition is raised in one place.
+     *
+     * @param int $iterations The hard limit the observances' expansion is
+     *                        given (R-CAL-08), carried by the zone that comes
+     *                        back rather than spent here
      */
-    public static function zoneIn(string $text): DateTimeZone|Zone|null
+    public static function zoneIn(string $text, int $iterations = Iterator::ITERATIONS): DateTimeZone|Zone|null
     {
         $zone = self::in($text);
 
-        return $zone === null ? null : self::usable($zone);
+        return $zone === null ? null : self::usable($zone, $iterations);
     }
 
     /**
@@ -174,9 +179,23 @@ final class TimeZone
      * its zone `US-Eastern`, which is in no catalogue, and the component says
      * what it means regardless — so a reader that insisted on a name would
      * refuse the memo's own spelling.
+     *
+     * @param int $iterations The hard limit the observances' expansion is
+     *                        given (R-CAL-08). **It cannot change the answer,
+     *                        only what the answer carries**, because
+     *                        {@see \DavServices\VObject\TimeZone\Observance}
+     *                        reads lazily: nothing is expanded here, and what
+     *                        makes this null is a name nothing matches beside
+     *                        observances that are missing one of §3.6.5's
+     *                        three mandatory properties. That is why
+     *                        {@see in()}, which throws the zone away and asks
+     *                        only whether there is one, leaves it at the
+     *                        default.
      */
-    private static function usable(Component $zone): DateTimeZone|Zone|null
-    {
+    private static function usable(
+        Component $zone,
+        int $iterations = Iterator::ITERATIONS,
+    ): DateTimeZone|Zone|null {
         $named = Resolver::resolve($zone);
 
         if ($named !== null) {
@@ -184,7 +203,7 @@ final class TimeZone
         }
 
         try {
-            return Definition::of($zone);
+            return Definition::of($zone, $iterations);
         } catch (ParseError) {
             // An observance missing one of §3.6.5's three mandatory
             // properties: nothing to resolve a moment with.

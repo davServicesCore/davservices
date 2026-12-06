@@ -13,8 +13,10 @@ declare(strict_types=1);
 
 namespace DavServices\Tests\Unit\CalDav\Report;
 
+use DateTimeImmutable;
 use DateTimeZone;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\Report\FloatingZone;
 use DavServices\CalDav\TimeZone;
 use DavServices\Dav\Server;
@@ -61,6 +63,26 @@ final class FloatingZoneTest extends TestCase
     private const MEETING = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
         . "BEGIN:VEVENT\r\nUID:1@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
         . "DTSTART:20260105T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /** The same hour with neither a `Z` nor a `TZID`: §7.3's own subject. */
+    private const FLOATING = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
+        . "BEGIN:VEVENT\r\nUID:2@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART:20260105T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /**
+     * **A zone whose offset comes round again every year, for ever**, which
+     * RFC 5545 §3.6.5 allows: it constrains neither an observance's frequency
+     * nor how far its rule runs. Reaching a moment half a century along costs
+     * one onset per year, so a narrow ceiling does not get there.
+     *
+     * Thirty-seven minutes is an offset nothing in the database uses, so the
+     * catalogue cannot match it and the observances are what answer.
+     */
+    private const YEARLY = "BEGIN:VCALENDAR\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\nVERSION:2.0\r\n"
+        . "BEGIN:VTIMEZONE\r\nTZID:Mars/Yearly\r\nBEGIN:STANDARD\r\n"
+        . "DTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\n"
+        . "TZOFFSETFROM:+0000\r\nTZOFFSETTO:+0037\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        . "END:VCALENDAR\r\n";
 
     /**
      * **§7.3's first source**, which §9.8 makes a MUST: "the server MUST rely
@@ -266,6 +288,99 @@ final class FloatingZoneTest extends TestCase
 
         return FloatingZone::of($server, (new Reader())->parse($body))
             ->forTheObjectAt($path, $server->tree()->node($path));
+    }
+
+    /**
+     * **The ceiling reaches a zone the body named** (R-CAL-08). §9.8 has the
+     * server "rely on the specified VTIMEZONE component", and relying on it
+     * means asking its observances where an onset lies — work R-RRULE-04's
+     * hard ceiling bounds, and R-CAL-08 has a deployment set that ceiling.
+     *
+     * Two iterations do not reach the year the value lies in, so the floating
+     * value names no moment; two hundred do, and noon in a zone thirty-seven
+     * minutes ahead of UTC is 11:23.
+     *
+     * **Asked through {@see FloatingZone::momentsFor()}**, because that is
+     * the one seam the figure travels: a report that read the zone here and
+     * then built its own {@see \DavServices\CalDav\Moments} could hand the
+     * figure to one half and not the other, which is the whole shape of what
+     * R-CAL-08 was broken by.
+     */
+    public function testTheCeilingReachesAZoneTheBodyNamed(): void
+    {
+        self::assertNull($this->momentOfTheFloatingValue(2, true), 'two iterations');
+        self::assertSame(
+            '2026-01-05T11:23:00+00:00',
+            $this->momentOfTheFloatingValue(200, true)?->format('c'),
+            'two hundred',
+        );
+    }
+
+    /**
+     * **And it reaches a zone the collection keeps**, §7.3's second source,
+     * which is the only one §9.10's multiget has.
+     */
+    public function testTheCeilingReachesAZoneTheCollectionKeeps(): void
+    {
+        self::assertNull($this->momentOfTheFloatingValue(2, false), 'two iterations');
+        self::assertSame(
+            '2026-01-05T11:23:00+00:00',
+            $this->momentOfTheFloatingValue(200, false)?->format('c'),
+            'two hundred',
+        );
+    }
+
+    /**
+     * **And a reader nobody narrowed resolves it from either source**,
+     * without which the two cases above would pass on a class that answered
+     * null for every zone it was handed.
+     */
+    public function testTheDefaultCeilingResolvesTheZoneFromEitherSource(): void
+    {
+        self::assertSame(
+            '2026-01-05T11:23:00+00:00',
+            $this->momentOfTheFloatingValue(null, true)?->format('c'),
+            'named by the body',
+        );
+        self::assertSame(
+            '2026-01-05T11:23:00+00:00',
+            $this->momentOfTheFloatingValue(null, false)?->format('c'),
+            'kept by the collection',
+        );
+    }
+
+    /**
+     * What moment the floating object's start names, read in the yearly zone
+     * from one of §7.3's two named sources.
+     *
+     * @param int|null $iterations The ceiling the report was configured with,
+     *                             or null to leave it at the figure this
+     *                             library ships with
+     * @param bool $inTheBody Whether the zone arrives as §7.3's first source,
+     *                        a `CALDAV:timezone` element, rather than as its
+     *                        second, the collection's property
+     */
+    private function momentOfTheFloatingValue(?int $iterations, bool $inTheBody): ?DateTimeImmutable
+    {
+        $server = $this->server($inTheBody ? null : self::YEARLY, null);
+        $body = (new Reader())->parse($this->body($inTheBody ? self::YEARLY : null));
+
+        if ($inTheBody) {
+            $zone = $iterations === null
+                ? FloatingZone::of($server, $body)
+                : FloatingZone::of($server, $body, $iterations);
+        } else {
+            $zone = $iterations === null
+                ? FloatingZone::ofTheCollections($server)
+                : FloatingZone::ofTheCollections($server, $iterations);
+        }
+
+        $object = CalendarObject::in(self::FLOATING)
+            ?? self::fail('The case built something that is no calendar object.');
+
+        return $zone
+            ->momentsFor($object, self::CALENDAR, $server->tree()->node(self::CALENDAR))
+            ->of($object->component('VEVENT')?->property('DTSTART'));
     }
 
     /**

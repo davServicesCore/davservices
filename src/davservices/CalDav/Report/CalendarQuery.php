@@ -243,7 +243,10 @@ final class CalendarQuery
         // does, and one figure for both is what keeps a resource this server
         // admitted one it can also write out as instances.
         $returning = WhatToReturn::of($this->server, $asked, $this->limits->iterations());
-        $zone = FloatingZone::of($this->server, $asked);
+        // The same figure a third time, because reading a zone walks a rule
+        // too: an observance carries an `RRULE` (RFC 5545 §3.6.5), and §7.3
+        // is what makes this report read one at all.
+        $zone = FloatingZone::of($this->server, $asked, $this->limits->iterations());
 
         $report = new MultiStatus();
         $reported = 0;
@@ -321,7 +324,7 @@ final class CalendarQuery
                 return;
             }
 
-            $moments = new Moments($object, $zone->forTheObjectAt($path, $node));
+            $moments = $zone->momentsFor($object, $path, $node);
 
             if ($filter->holds($object, $moments)) {
                 yield $path => [$node, $object, $moments];
