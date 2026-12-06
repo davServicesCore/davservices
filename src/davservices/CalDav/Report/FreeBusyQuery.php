@@ -18,7 +18,6 @@ use DateTimeImmutable;
 use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\FreeBusy;
 use DavServices\CalDav\Limits;
-use DavServices\CalDav\Moments;
 use DavServices\CalDav\Schedule\Inbox;
 use DavServices\CalDav\TimeRange;
 use DavServices\Dav\ICollection;
@@ -261,7 +260,10 @@ final class FreeBusyQuery
         // ceiling is among them, so the figure the walk spends is the one
         // configured here rather than the one this library ships with.
         $busy = new FreeBusy($range, $this->limits->iterations());
-        $zone = FloatingZone::ofTheCollections($this->server);
+        // And the zone reads under it as well, because reading a zone walks a
+        // rule too: an observance carries an `RRULE` (RFC 5545 §3.6.5), and
+        // §7.3 has a floating value resolved with one.
+        $zone = FloatingZone::ofTheCollections($this->server, $this->limits->iterations());
         $considered = 0;
 
         foreach ($this->objectsUnder($path, $node, $depth) as $where => [$member, $object]) {
@@ -275,7 +277,7 @@ final class FreeBusyQuery
                 );
             }
 
-            $busy->consider($object, new Moments($object, $zone->forTheObjectAt($where, $member)));
+            $busy->consider($object, $zone->momentsFor($object, $where, $member));
             ++$considered;
         }
 

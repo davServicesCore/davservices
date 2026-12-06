@@ -85,6 +85,24 @@ final class FreeBusyQueryTest extends TestCase
     /** The busy hour on the third day of the five-day series. */
     private const THIRD_DAY = 'FREEBUSY:20260103T120000Z/20260103T130000Z';
 
+    /** Noon in a zone thirty-seven minutes ahead of UTC. */
+    private const FLOATING_HOUR = 'FREEBUSY:20260105T112300Z/20260105T122300Z';
+
+    /** And an hour written in UTC, which no zone has to be read for. */
+    private const FIXED_HOUR = 'FREEBUSY:20260105T080000Z/20260105T090000Z';
+
+    /**
+     * **A zone whose offset comes round again every year, for ever**, which
+     * RFC 5545 §3.6.5 allows: it constrains neither an observance's frequency
+     * nor how far its rule runs. Thirty-seven minutes is an offset nothing in
+     * the database uses, so the catalogue cannot match it.
+     */
+    private const YEARLY = "BEGIN:VCALENDAR\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\nVERSION:2.0\r\n"
+        . "BEGIN:VTIMEZONE\r\nTZID:Mars/Yearly\r\nBEGIN:STANDARD\r\n"
+        . "DTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\n"
+        . "TZOFFSETFROM:+0000\r\nTZOFFSETTO:+0037\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        . "END:VCALENDAR\r\n";
+
     /**
      * **§7.10.1's own answer**, down to the `Content-Type`: an iCalendar
      * object, `200`, with one `VFREEBUSY` in it.
@@ -472,6 +490,38 @@ final class FreeBusyQueryTest extends TestCase
     }
 
     /**
+     * **And the same figure is what reading a zone spends** (R-CAL-08).
+     * §7.3 has this report "rely on the value of the CALDAV:calendar-timezone
+     * property, if defined, to compute the proper FREEBUSY time period value
+     * as date with UTC time for calendar components scheduled with 'floating
+     * date' or 'floating time'" — and relying on a `VTIMEZONE` means asking
+     * its observances where an onset lies, which R-RRULE-04's ceiling bounds.
+     *
+     * Two iterations do not reach 2026 from an observance that started in
+     * 1970 and comes round every year, so the floating hour names no moment
+     * and no period covers it. **The hour written in UTC still does**, which
+     * is what makes this case fail on a report that answered nothing at all
+     * rather than on one that merely lost the zone.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatReadingAZoneSpends(): void
+    {
+        $narrowed = $this->busyInTheYearlyZone(new Limits(iterations: 2));
+
+        self::assertStringNotContainsString(self::FLOATING_HOUR, $narrowed, 'the floating hour');
+        self::assertStringContainsString(self::FIXED_HOUR, $narrowed, 'the hour written in UTC');
+    }
+
+    /**
+     * **And a server nobody narrowed reaches the floating hour**, which is
+     * the counter-case to the one above: without it, a report that could read
+     * no zone at all would pass.
+     */
+    public function testTheDefaultCeilingReadsTheYearlyZone(): void
+    {
+        self::assertStringContainsString(self::FLOATING_HOUR, $this->busyInTheYearlyZone(new Limits()));
+    }
+
+    /**
      * The whole body, as §7.10.1's own example writes it.
      */
     public function testReadsABodyWrittenTheWayTheMemosExampleIs(): void
@@ -564,6 +614,37 @@ final class FreeBusyQueryTest extends TestCase
         $server = new Server(new Tree((new MemoryCollection(''))
             ->add((new MemoryCollection('calendars'))->add(Calendar::of($calendar)))));
         $body = $this->body('start="20260101T000000Z" end="20260106T000000Z"');
+
+        return (string) (new FreeBusyQuery($server, $limits))(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '1']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
+    }
+
+    /**
+     * What a report built with those limits answers about a calendar that
+     * keeps the yearly zone and holds two hours: one floating, one in UTC.
+     *
+     * A calendar of its own, for the same reason as above.
+     */
+    private function busyInTheYearlyZone(Limits $limits): string
+    {
+        $store = new MemoryPropertyCollection('work');
+
+        $store->add(new MemoryFile('fixed.ics', $this->objectOf(
+            self::event('8@example.com', '20260105T080000Z', '20260105T090000Z'),
+        )));
+        $store->add(new MemoryFile('floating.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:9@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260105T120000\r\nDTEND:20260105T130000\r\nSUMMARY:An hour\r\nEND:VEVENT\r\n",
+        )));
+        $store->patchProperties([
+            '{urn:ietf:params:xml:ns:caldav}calendar-timezone' => self::YEARLY,
+        ]);
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($store)))));
+        $body = $this->body(self::DAY);
 
         return (string) (new FreeBusyQuery($server, $limits))(
             new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '1']), body: new Body($body)),

@@ -20,7 +20,6 @@ use DavServices\CalDav\Calendar;
 use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\FreeBusy;
 use DavServices\CalDav\Limits;
-use DavServices\CalDav\Moments;
 use DavServices\CalDav\Report\FloatingZone;
 use DavServices\CalDav\Schedule\Answer;
 use DavServices\CalDav\Schedule\DeliveryStatus;
@@ -627,7 +626,10 @@ final class Scheduling
         // report does, so it spends the ceiling a deployment set and not the
         // one this library ships with.
         $busy = new FreeBusy($asked->range(), $this->limits->iterations());
-        $zone = FloatingZone::ofTheCollections($this->server);
+        // And the zone reads under it as well, because reading a zone walks a
+        // rule too: an observance carries an `RRULE` (RFC 5545 §3.6.5), and
+        // §7.3 has a floating value resolved with one.
+        $zone = FloatingZone::ofTheCollections($this->server, $this->limits->iterations());
         $considered = 0;
 
         foreach ($this->collectionsOf(Calendar::CALENDAR, $principal, $node) as [$where, $calendar]) {
@@ -646,7 +648,7 @@ final class Scheduling
                     );
                 }
 
-                $busy->consider($object, new Moments($object, $zone->forTheObjectAt($at, $member)));
+                $busy->consider($object, $zone->momentsFor($object, $at, $member));
                 ++$considered;
             }
         }

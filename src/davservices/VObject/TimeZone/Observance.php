@@ -20,6 +20,7 @@ use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
 use DavServices\VObject\Recur\ExpandedSet;
 use DavServices\VObject\Recur\Rule;
+use DavServices\VObject\Recur\TooManyIterations;
 use DavServices\VObject\Value\Date;
 use DavServices\VObject\Value\DateTime;
 use DavServices\VObject\Value\UtcOffset;
@@ -91,6 +92,19 @@ use Generator;
  * The expansion's own hard limit (R-RRULE-04) still holds: a question about a
  * moment far enough away passes it, and that is a refusal rather than an
  * answer from a half-expanded set.
+ *
+ * **And it stays passed.** Keeping what has been read is what makes a walk
+ * cheap, and it is also what would make a second attempt get further than the
+ * first: the expansion counts from where it stopped, so a moment refused once
+ * would be answered the next time it was asked — out of exactly the
+ * half-expanded set the limit is there to refuse. So the refusal is kept, and
+ * what is still answered afterwards is every moment **before the last onset
+ * read**: that onset is the one proving its predecessor was the last in force,
+ * and at or after it the proof would be the onset the expansion never reached.
+ * A moment is then answered the same whether or not the limit was reached
+ * before it was asked, which a zone with two observances needs — §9.9 of RFC
+ * 4791 compares a `DTSTART` with its own `DTEND`, and a half-expanded New York
+ * puts July in `-0500`.
  */
 final class Observance
 {
@@ -107,6 +121,15 @@ final class Observance
      * @var list<DateTimeImmutable>
      */
     private array $read = [];
+
+    /**
+     * The refusal the expansion gave, once it has given one.
+     *
+     * **The same one again**, rather than a fresh attempt: it is the same
+     * expansion that passed the same limit, and the message already names the
+     * figure. The reasoning for keeping it at all is on the class.
+     */
+    private ?TooManyIterations $refused = null;
 
     private function __construct(
         private readonly int $offset,
@@ -206,9 +229,8 @@ final class Observance
      * alone. It is the one question a definition is asked about every moment
      * its observances do not cover, so it should not cost an expansion.
      *
-     * @throws \DavServices\VObject\Recur\TooManyIterations If reaching the
-     *                                                      moment passes the
-     *                                                      expansion's limit
+     * @throws TooManyIterations If reaching the moment passes the expansion's
+     *                           limit, or passed it before
      */
     public function lastOnsetUpTo(DateTimeImmutable $moment): ?DateTimeImmutable
     {
@@ -237,18 +259,40 @@ final class Observance
      * it is still the expansion's current one when a later moment asks for
      * it. That is what makes a walk through later and later moments cost each
      * onset once.
+     *
+     * **Where the limit was passed already, only what was read before it is
+     * still answered**, for the reason the class gives. The edge is the last
+     * onset read, and where none was read it is the first onset there is — a
+     * moment earlier than that one never gets here.
+     *
+     * @throws TooManyIterations If reaching the moment passes the expansion's
+     *                           limit, or passed it before
      */
     private function readUpTo(DateTimeImmutable $moment): void
     {
-        while ($this->onsets->valid()) {
-            $next = self::momentOf($this->onsets->current(), $this->offsetBefore);
-
-            if ($next > $moment) {
+        if ($this->refused !== null) {
+            if ($moment < ($this->read[count($this->read) - 1] ?? $this->first)) {
                 return;
             }
 
-            $this->read[] = $next;
-            $this->onsets->next();
+            throw $this->refused;
+        }
+
+        try {
+            while ($this->onsets->valid()) {
+                $next = self::momentOf($this->onsets->current(), $this->offsetBefore);
+
+                if ($next > $moment) {
+                    return;
+                }
+
+                $this->read[] = $next;
+                $this->onsets->next();
+            }
+        } catch (TooManyIterations $refusal) {
+            $this->refused = $refusal;
+
+            throw $refusal;
         }
     }
 

@@ -49,6 +49,19 @@ final class MomentsTest extends TestCase
         . "END:STANDARD\r\nEND:VTIMEZONE\r\n";
 
     /**
+     * **A zone whose offset comes round again every year, for ever.** RFC 5545
+     * §3.6.5 allows it — it constrains neither an observance's frequency nor
+     * how far its rule runs — so reaching a moment half a century along costs
+     * one onset per year, and a narrow ceiling does not get there.
+     *
+     * Thirty-seven minutes is an offset nothing in the database uses, so the
+     * catalogue cannot match it and the observances are what answer.
+     */
+    private const YEARLY = "BEGIN:VTIMEZONE\r\nTZID:Mars/Yearly\r\nBEGIN:STANDARD\r\n"
+        . "DTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\n"
+        . "TZOFFSETFROM:+0000\r\nTZOFFSETTO:+0037\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n";
+
+    /**
      * **A UTC value is the moment it says.** RFC 5545 §3.3.5's third form —
      * "UTC TIME: The date with UTC time, or absolute time" — needs nobody's
      * help.
@@ -435,6 +448,56 @@ final class MomentsTest extends TestCase
     }
 
     /**
+     * **A zone whose onsets outrun the iteration ceiling names no moment**
+     * (R-CAL-09). „Wird eine Grenze überschritten, MUSS mit der zugehörigen
+     * Precondition abgelehnt werden, **niemals mit Abbruch**" — and an
+     * uncaught `TooManyIterations` out of the observances is that abort: there
+     * is no `catch` for it anywhere between here and the report, so it
+     * becomes a `500` over one object's own time zone.
+     *
+     * **And a refusal is the wrong answer here, which R-CAL-09's own record
+     * settles.** When the `VALARM` `REPEAT` was found unbounded on
+     * 17.11.2026, the fix named no new limit, "weil keine paßt […] eine
+     * erfundene Grenze hätte Daten abgewiesen, die jeder Satz beider Memos
+     * erlaubt". The same holds of a zone: RFC 5545 §3.6.5 constrains neither
+     * an observance's frequency nor how far its rule runs, §5.2 of RFC 4791
+     * bounds no zone's onsets, and refusing the whole report over one object
+     * would be the thing this class already argues against — "a filter that
+     * threw on one unreadable object in a calendar would answer nothing about
+     * the other thousand".
+     *
+     * So the answer is the one an unreadable value gets: **this property
+     * names no moment.** §9.9's tables ask "has the DTSTART property?" of
+     * every row, so absence is an ordinary answer and not an evasion.
+     */
+    public function testAZoneWhoseOnsetsOutrunTheCeilingNamesNoMoment(): void
+    {
+        self::assertNull($this->momentInTheCarriedZone(2));
+    }
+
+    /**
+     * **And the ceiling it spends is the one it was given** (R-CAL-08), not
+     * the figure this library ships with: two hundred iterations reach the
+     * year the value lies in, and two hundred is no default of anybody's.
+     *
+     * Noon in a zone thirty-seven minutes ahead of UTC is 11:23.
+     */
+    public function testTheCeilingItWasGivenIsWhatTheZoneSpends(): void
+    {
+        self::assertSame('2026-01-05T11:23:00+00:00', $this->momentInTheCarriedZone(200)?->format('c'));
+    }
+
+    /**
+     * **And a reader nobody narrowed resolves it too**, without which the
+     * first of these three would pass on a class that answered null for every
+     * carried zone.
+     */
+    public function testTheDefaultCeilingResolvesACarriedZone(): void
+    {
+        self::assertSame('2026-01-05T11:23:00+00:00', $this->momentInTheCarriedZone(null)?->format('c'));
+    }
+
+    /**
      * The moment one instance of a series begins, given the component's own
      * start and where the series put that instance.
      *
@@ -471,6 +534,27 @@ final class MomentsTest extends TestCase
         ) ?? self::fail('The case built a time zone nothing can be resolved with.');
 
         return (new Moments($object, $definition))->of($object->component('VEVENT')?->property('DTSTART'));
+    }
+
+    /**
+     * The moment a value names when its own `TZID` points at a `VTIMEZONE`
+     * the object carries, and that zone's onsets come round every year.
+     *
+     * @param int|null $iterations The ceiling the reader is given, or null to
+     *                             leave it at the figure this library ships
+     *                             with
+     */
+    private function momentInTheCarriedZone(?int $iterations): ?DateTimeImmutable
+    {
+        $object = $this->objectOf(
+            self::YEARLY . "BEGIN:VEVENT\r\nUID:1@example.com\r\n"
+            . "DTSTART;TZID=Mars/Yearly:20260105T120000\r\nEND:VEVENT\r\n",
+        );
+        $moments = $iterations === null
+            ? new Moments($object, new DateTimeZone('UTC'))
+            : new Moments($object, new DateTimeZone('UTC'), $iterations);
+
+        return $moments->of($object->component('VEVENT')?->property('DTSTART'));
     }
 
     private function momentOf(string $line, string $zone = 'UTC', string $carried = ''): ?DateTimeImmutable

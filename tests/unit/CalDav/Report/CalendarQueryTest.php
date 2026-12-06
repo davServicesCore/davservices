@@ -86,6 +86,19 @@ final class CalendarQueryTest extends TestCase
     /** Everything, which is what an empty `comp-filter` for the object is. */
     private const EVERYTHING = '<comp-filter name="VCALENDAR"/>';
 
+    /**
+     * **A zone whose offset comes round again every year, for ever**, which
+     * RFC 5545 §3.6.5 allows: it constrains neither an observance's frequency
+     * nor how far its rule runs. Thirty-seven minutes is an offset nothing in
+     * the database uses, so the catalogue cannot match it and the observances
+     * are what answer.
+     */
+    private const YEARLY = "BEGIN:VCALENDAR\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\nVERSION:2.0\r\n"
+        . "BEGIN:VTIMEZONE\r\nTZID:Mars/Yearly\r\nBEGIN:STANDARD\r\n"
+        . "DTSTART:19700101T000000\r\nRRULE:FREQ=YEARLY\r\n"
+        . "TZOFFSETFROM:+0000\r\nTZOFFSETTO:+0037\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        . "END:VCALENDAR\r\n";
+
     private const BY_SUMMARY = '<comp-filter name="VCALENDAR"><comp-filter name="VEVENT">'
         . '<prop-filter name="SUMMARY"><text-match>a meeting</text-match></prop-filter>'
         . '</comp-filter></comp-filter>';
@@ -689,6 +702,38 @@ final class CalendarQueryTest extends TestCase
     }
 
     /**
+     * **And the same figure is what reading a zone spends** (R-CAL-08). §7.3
+     * has this report rely on the `CALDAV:timezone` of the body or else on
+     * the collection's `CALDAV:calendar-timezone` to read a floating value,
+     * and relying on a `VTIMEZONE` means asking its observances where an
+     * onset lies — work R-RRULE-04's ceiling bounds.
+     *
+     * The zone's offset comes round every year from 1970, so reaching 2026
+     * costs well over a hundred onsets. **Twenty iterations are plenty for
+     * everything else in these two objects** — neither carries a rule — which
+     * is why the hour written in UTC still comes back and the floating one
+     * does not. That second assertion is what makes this case fail on a
+     * report that answered nothing rather than on one that merely lost the
+     * zone.
+     */
+    public function testTheCeilingItWasConfiguredWithIsWhatReadingAZoneSpends(): void
+    {
+        $narrowed = $this->askingInTheYearlyZone(new Limits(iterations: 20));
+
+        self::assertStringNotContainsString('floating.ics', $narrowed, 'the floating hour');
+        self::assertStringContainsString('fixed.ics', $narrowed, 'the hour written in UTC');
+    }
+
+    /**
+     * **And a server nobody narrowed finds the floating hour**, without which
+     * the case above would pass on a report that could read no zone at all.
+     */
+    public function testTheDefaultCeilingReadsTheYearlyZone(): void
+    {
+        self::assertStringContainsString('floating.ics', $this->askingInTheYearlyZone(new Limits()));
+    }
+
+    /**
      * §9.5's DTD has the filter outside the optional group — `((DAV:allprop |
      * DAV:propname | DAV:prop)?, filter, timezone?)` — so there is no query
      * without one.
@@ -961,6 +1006,39 @@ final class CalendarQueryTest extends TestCase
             . '</calendar-data></D:prop>'
             . '<filter><comp-filter name="VCALENDAR"/></filter></calendar-query>',
         );
+    }
+
+    /**
+     * What a report built with those limits answers when asked for an hour
+     * about a calendar that keeps the yearly zone and holds two events: one
+     * floating, one written in UTC. Both overlap the hour asked for, so only
+     * the zone can tell them apart.
+     */
+    private function askingInTheYearlyZone(Limits $limits): string
+    {
+        $store = new MemoryPropertyCollection('work');
+
+        $store->add(new MemoryFile('fixed.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:8@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260105T113000Z\r\nDTEND:20260105T120000Z\r\nSUMMARY:A Fixed Hour\r\nEND:VEVENT\r\n",
+        )));
+        $store->add(new MemoryFile('floating.ics', $this->objectOf(
+            "BEGIN:VEVENT\r\nUID:9@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+            . "DTSTART:20260105T120000\r\nDTEND:20260105T130000\r\nSUMMARY:A Floating Hour\r\nEND:VEVENT\r\n",
+        )));
+        $store->patchProperties(['{urn:ietf:params:xml:ns:caldav}calendar-timezone' => self::YEARLY]);
+
+        $server = new Server(new Tree((new MemoryCollection(''))
+            ->add((new MemoryCollection('calendars'))->add(Calendar::of($store)))));
+        $body = '<calendar-query xmlns="urn:ietf:params:xml:ns:caldav"><filter>'
+            . '<comp-filter name="VCALENDAR"><comp-filter name="VEVENT">'
+            . '<time-range start="20260105T112300Z" end="20260105T122300Z"/>'
+            . '</comp-filter></comp-filter></filter></calendar-query>';
+
+        return (string) (new CalendarQuery($server, $limits))(
+            new Request('REPORT', self::CALENDAR, headers: new Headers(['Depth' => '1']), body: new Body($body)),
+            $server->reader()->parse($body),
+        )->body();
     }
 
     /**
