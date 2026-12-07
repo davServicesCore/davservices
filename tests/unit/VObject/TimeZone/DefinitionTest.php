@@ -664,6 +664,38 @@ final class DefinitionTest extends TestCase
     }
 
     /**
+     * **A question far behind the last one is answered from the onsets, not
+     * from the newest of them.** The onsets read are kept, so a definition
+     * asked about 2030 and then about 1990 holds eighty onsets that lie past
+     * the second question and has to step back over all of them.
+     *
+     * The limit plays no part here — nothing was refused — so this is the
+     * ordinary backward question rather than
+     * {@see self::testAMomentIsAnsweredTheSameWhateverWasAskedBefore()}'s one
+     * about a stopped expansion. A zone with a `STANDARD` and a `DAYLIGHT` is
+     * what makes the answer tell: a reader that took the last onset it had
+     * read would answer both halves of 1990 with whatever 2030 is in.
+     *
+     * **Two moments, six months apart**, because one alone would pass on a
+     * reader that always answered `-0500`: §3.6.5's own New York goes to
+     * `-0400` in March and back in November.
+     *
+     * The definition is the one that reaches back to 1967, so that 1990 lies
+     * **among** the onsets rather than before them all — a moment before the
+     * first onset is answered without any expansion at all
+     * ({@see self::testAMomentBeforeEveryOnsetNeedsNoExpansion()}) and would
+     * therefore not step over anything.
+     */
+    public function testAQuestionFarBehindTheLastOneStillFindsItsOwnOnset(): void
+    {
+        $definition = self::definitionOf(self::newYorkSince1967());
+
+        self::assertSame(-4 * 3600, self::offsetAt($definition, '2030-07-01T12:00:00Z'));
+        self::assertSame(-5 * 3600, self::offsetAt($definition, '1990-01-15T12:00:00Z'));
+        self::assertSame(-4 * 3600, self::offsetAt($definition, '1990-07-15T12:00:00Z'));
+    }
+
+    /**
      * **What the limit takes away, it takes away for good** (R-CAL-09). The
      * onsets are read as a question needs them and what has been read is
      * kept, so an expansion that was stopped short is stopped at a place:
