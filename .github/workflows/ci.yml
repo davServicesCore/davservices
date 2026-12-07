@@ -218,7 +218,15 @@ jobs:
       # test file, and the packing of the next run wants those figures. They
       # have to come from here rather than from a developer's machine, because
       # the budget they feed is this job's. See bin/test-costs.php.
+      #
+      # `always()`, for the same reason the clover report upload has it, and
+      # because without it this job would throw away exactly what the writing
+      # is for: bin/coverage-shard.php writes the figures after **every** file
+      # so that a shard the collector finally falls over in keeps what it had
+      # already measured — and a shard that exhausts its retries exits
+      # nonzero, which would skip this step and lose them with the runner.
       - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
         with:
           name: coverage-shard-${{ matrix.shard }}
           path: |
