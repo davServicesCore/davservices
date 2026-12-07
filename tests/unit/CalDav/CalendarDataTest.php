@@ -84,6 +84,24 @@ final class CalendarDataTest extends TestCase
         . "FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260105T140000Z/20260105T150000Z\r\n"
         . "END:VFREEBUSY\r\n";
 
+    /**
+     * An event whose end falls in the hour New York skips on 8 March 2026: the
+     * start names a moment, the end names none at all.
+     */
+    private const ACROSS_THE_GAP = "BEGIN:VEVENT\r\nUID:11@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T013000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T023000\r\n"
+        . "SUMMARY:Across The Gap\r\nEND:VEVENT\r\n";
+
+    /** The same hour on the near side of the gap, where both ends are moments. */
+    private const BEFORE_THE_GAP = "BEGIN:VEVENT\r\nUID:12@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T003000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T013000\r\n"
+        . "SUMMARY:Before The Gap\r\nEND:VEVENT\r\n";
+
+    /** The day the clocks go forward in New York, as an expansion asks for it. */
+    private const THE_DAY = '<expand start="20260308T000000Z" end="20260309T000000Z"/>';
+
     /** Noon to one on 5.1.2026, as the two limits write a range. */
     private const NOON = 'start="20260105T120000Z" end="20260105T130000Z"';
 
@@ -98,7 +116,8 @@ final class CalendarDataTest extends TestCase
      */
     public function testItWritesTheWholeObjectIntoTheElement(): void
     {
-        $element = $this->data()->elementFor(...$this->object(self::MEETING));
+        $element = $this->data()->elementFor(...$this->object(self::MEETING))
+            ?? self::fail('The case asked for the data and was given none.');
 
         self::assertSame(CalendarData::NAME, $element->name());
         self::assertStringContainsString("BEGIN:VCALENDAR\r\n", $element->text());
@@ -700,6 +719,62 @@ final class CalendarDataTest extends TestCase
     }
 
     /**
+     * **§9.6.5 asks two things of an expansion, and where one cannot be done
+     * neither can**: "The returned calendar components … MUST NOT have
+     * reference to or include VTIMEZONE components. Date and local time with
+     * reference to time zone information MUST be converted into date with UTC
+     * time." The reference is the `TZID` parameter (RFC 5545 §3.2.19), so the
+     * two are one act — the value is resolved and the parameter goes with it.
+     *
+     * Half past two on 8 March 2026 is a wall clock New York never reaches,
+     * RFC 5545 §3.3.10's "nonexistent local time", so an event ending there
+     * has an end that resolves to nothing. The `VTIMEZONE` is gone either way,
+     * this section having asked for it, and what is left would be a `DTEND`
+     * pointing at a component that is not in the answer.
+     *
+     * **So the property is not answered at all**, and
+     * {@see \DavServices\CalDav\Report\WhatToReturn} gives it a status of its
+     * own. Dropping the property instead would shorten the appointment in
+     * silence, RFC 5545 §3.6.1 making `DTEND` optional; dropping the component
+     * would misreport which instances the range meets; and answering it as it
+     * stands would answer a `TZID` whose zone this section just removed.
+     */
+    public function testAnExpansionWithNoUtcEquivalentIsNoElementAtAll(): void
+    {
+        self::assertNull($this->data(self::THE_DAY)->elementFor(...$this->object(self::ACROSS_THE_GAP)));
+    }
+
+    /**
+     * **And the hour before it is answered**, without which the case above
+     * would hold on a property that was never answered for anything. Half past
+     * midnight to half past one is the same zone, the same day and the same
+     * length — only on the near side of the gap.
+     */
+    public function testAnExpansionThatCanBeWrittenInUtcIsAnElement(): void
+    {
+        $written = $this->applied(self::THE_DAY, self::BEFORE_THE_GAP);
+
+        self::assertStringContainsString('DTSTART:20260308T053000Z', $written);
+        self::assertStringContainsString('DTEND:20260308T063000Z', $written);
+        self::assertStringNotContainsString('TZID', $written);
+    }
+
+    /**
+     * **And the duty reaches only an expansion**, which is the sentence's own
+     * subject: "The returned calendar components" of §9.6.5 are the ones
+     * `CALDAV:expand` asked for. A client that asked for the object as it is
+     * gets the object as it is — `TZID`, `VTIMEZONE` and the unreachable wall
+     * clock included, all of it valid iCalendar that §9.6 hands over
+     * untouched.
+     */
+    public function testTheSameObjectWithoutAnExpansionIsAnsweredAsItStands(): void
+    {
+        $written = $this->applied('', self::ACROSS_THE_GAP);
+
+        self::assertStringContainsString('DTEND;TZID=America/New_York:20260308T023000', $written);
+    }
+
+    /**
      * The object as the element leaves it, written out.
      *
      * @param string $children What the `CALDAV:calendar-data` carries
@@ -707,7 +782,8 @@ final class CalendarDataTest extends TestCase
      */
     private function applied(string $children, string $components): string
     {
-        return $this->data($children)->elementFor(...$this->object($components))->text();
+        return $this->data($children)->elementFor(...$this->object($components))?->text()
+            ?? self::fail('The case asked for the data and was given none.');
     }
 
     /**

@@ -61,6 +61,34 @@ final class WhatToReturnTest extends TestCase
         . "DTSTART:20260105T120000Z\r\nSUMMARY:A Meeting\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     private const DATA = '<calendar-data xmlns="urn:ietf:params:xml:ns:caldav"/>';
+    /**
+     * An event whose end falls in the hour New York skips on 8 March 2026, so
+     * that the start names a moment and the end names none at all.
+     */
+    private const ACROSS_THE_GAP = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
+        . "BEGIN:VEVENT\r\nUID:11@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T013000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T023000\r\n"
+        . "SUMMARY:Across The Gap\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /** The same hour on the near side of the gap, where both ends are moments. */
+    private const BEFORE_THE_GAP = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
+        . "BEGIN:VEVENT\r\nUID:12@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T003000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T013000\r\n"
+        . "SUMMARY:Before The Gap\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    /** The day the clocks go forward in New York, as an expansion asks for it. */
+    private const THE_DAY = '<calendar-data xmlns="urn:ietf:params:xml:ns:caldav">'
+        . '<expand xmlns="urn:ietf:params:xml:ns:caldav" start="20260308T000000Z" end="20260309T000000Z"/>'
+        . '</calendar-data>';
+
+    /** The same expansion with a WebDAV property beside it, which fares its own way. */
+    private const THE_DAY_AND_AN_ETAG = '<D:prop xmlns:D="DAV:"><D:getetag/>' . self::THE_DAY . '</D:prop>';
+
+    /** The expansion on its own, where no WebDAV property was asked for. */
+    private const ONLY_THE_DAY = '<D:prop xmlns:D="DAV:">' . self::THE_DAY . '</D:prop>';
+
 
     /**
      * **§7.8: "Calendar data is being returned in the CALDAV:calendar-data XML
@@ -246,6 +274,78 @@ final class WhatToReturnTest extends TestCase
         self::assertStringContainsString('VERSION:2.0', $written);
         self::assertStringNotContainsString('PRODID', $written);
         self::assertStringNotContainsString('SUMMARY', $written);
+    }
+
+    /**
+     * **A property that cannot be answered gets a status of its own**, which
+     * is what a `DAV:propstat` is for: RFC 4918 §9.1 has the response "list
+     * the properties and their values", and §13 groups them by the status each
+     * came to. §7.9 wants an answer for every `DAV:href` the client named, so
+     * the one property that failed may not take the response down with it.
+     *
+     * **409, and argued rather than picked.** RFC 7231 §6.5.8: "the request
+     * could not be completed due to a conflict with the current state of the
+     * target resource" — and the conflict is exactly that, the resource
+     * holding a wall clock that §9.6.5's conversion has no moment for.
+     * RFC 4918 §9.2.1 already spends 409 inside a `propstat` for a value
+     * "whose semantics are not appropriate for the property", so the status is
+     * WebDAV's own and not borrowed. `404` would deny a property §9.6 defines
+     * and this resource has; `403` is about authority (RFC 7231 §6.5.3) and
+     * nothing here is unauthorised; `500` would blame the server, which did
+     * what was asked and found the answer unwritable — and R-CAL-09 forbids
+     * answering a limit with a breakdown.
+     *
+     * **And no `DAV:error`.** §9.6.5 names no precondition and RFC 4918 §16
+     * lists none that fits, so there is nothing to name; RFC 7231 §6.5.8 asks
+     * instead for "enough information for a user to recognize the source of
+     * the conflict", which RFC 4918 §14.25's `DAV:responsedescription`
+     * carries.
+     */
+    public function testAnExpansionWithNoUtcEquivalentGetsAStatusOfItsOwn(): void
+    {
+        $written = $this->describing(self::ONLY_THE_DAY, self::ACROSS_THE_GAP);
+
+        self::assertStringContainsString('HTTP/1.1 409 Conflict', $written);
+        self::assertStringContainsString('calendar-data/>', $written);
+        self::assertStringContainsString('<d:responsedescription>', $written);
+        self::assertStringNotContainsString('SUMMARY', $written);
+        self::assertStringNotContainsString('TZID', $written);
+    }
+
+    /**
+     * **And an expansion that can be written in UTC keeps the ordinary
+     * status**, without which the case above would hold on a report that
+     * answered `409` to everything it was asked.
+     */
+    public function testAnExpansionWrittenInUtcKeepsItsOrdinaryStatus(): void
+    {
+        $written = $this->describing(self::ONLY_THE_DAY, self::BEFORE_THE_GAP);
+
+        self::assertStringContainsString('HTTP/1.1 200 OK', $written);
+        self::assertStringContainsString('DTEND:20260308T063000Z', $written);
+        self::assertStringNotContainsString('409', $written);
+        self::assertStringNotContainsString('<d:responsedescription>', $written);
+    }
+
+    /**
+     * **And the properties that did come back are unaffected**, which is why
+     * the status goes in the `DAV:propstat` and not on the response: RFC 4918
+     * §13 has it that "a 'propstat' XML element MUST contain one 'prop' XML
+     * element and one 'status' XML element", so a resource whose properties
+     * fared two ways comes back as two of them under one `DAV:href`. The etag
+     * is what a client came for in the first place — §7.9's whole purpose is
+     * asking about the objects whose etags changed — and a failure to expand
+     * one of them is no reason to withhold it.
+     */
+    public function testThePropertiesBesideItAreAnsweredAsUsual(): void
+    {
+        $written = $this->describing(self::THE_DAY_AND_AN_ETAG, self::ACROSS_THE_GAP);
+
+        self::assertSame(1, substr_count($written, '<d:response>'));
+        self::assertSame(2, substr_count($written, '<d:propstat>'));
+        self::assertStringContainsString('<d:getetag>', $written);
+        self::assertStringContainsString('HTTP/1.1 200 OK', $written);
+        self::assertStringContainsString('HTTP/1.1 409 Conflict', $written);
     }
 
     /**

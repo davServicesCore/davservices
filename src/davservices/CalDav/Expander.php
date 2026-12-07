@@ -231,6 +231,49 @@ final readonly class Expander
     }
 
     /**
+     * Whether what came back still points at a time zone, which §9.6.5
+     * forbids outright: "The returned calendar components … MUST NOT have
+     * reference to or include VTIMEZONE components."
+     *
+     * **The reference is the `TZID` parameter** (RFC 5545 §3.2.19), and
+     * {@see self::inUtc()} takes it off together with resolving the value,
+     * the two being one act. So a `TZID` that is still here is a value that
+     * could not be resolved — a wall clock in an hour the clocks skip, or a
+     * zone whose onsets outran the iteration ceiling — and the component is
+     * then one §9.6.5 does not admit.
+     *
+     * **Asked of the answer rather than tracked through the expansion**, for
+     * two reasons. The section states it as a property of what comes back, so
+     * reading it off the answer is reading the sentence; and the same
+     * expansion serves `CALDAV:free-busy-query` (§7.10), where §9.6.5 says
+     * nothing at all — a refusal raised inside the walk would refuse a report
+     * this sentence was never about.
+     *
+     * **Only the zone half of the sentence.** The same paragraph forbids the
+     * recurrence properties, and {@see self::keepAsItStands()} returns a
+     * series that reached the ceiling with its `RRULE` — a deviation R-CAL-14
+     * records and argues for, because the alternative is to say nothing about
+     * an object a client can see. A predicate that took that in would reverse
+     * that argument without making it.
+     */
+    public static function referencesAZone(Component $written): bool
+    {
+        foreach ($written->properties() as $property) {
+            if ($property->parameter('TZID') !== null) {
+                return true;
+            }
+        }
+
+        foreach ($written->components() as $inner) {
+            if (self::referencesAZone($inner)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Writes out the series this `UID` names, or the component as it stands
      * where it cannot be expanded.
      */
