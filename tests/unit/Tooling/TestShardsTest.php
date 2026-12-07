@@ -694,4 +694,328 @@ final class TestShardsTest extends TestCase
         self::assertGreaterThan(200, count($files), 'The suite should have more test files than this.');
         self::assertCount(count($files), array_unique($parts));
     }
+
+    /**
+     * **What a shard measured sits beside its report, and is no report.**
+     * That is where it has to be: a CI job hands on one file per shard, and
+     * the measurement travels with the report it was taken alongside.
+     *
+     * And it must not end in `.cov`, because bin/merge-coverage.php counts
+     * the `*.cov` files of that directory against the number of shards —
+     * anything else there that looked like a report would be merged as a
+     * shard of its own, or make up for one that went missing.
+     */
+    public function testWhatAShardMeasuredSitsBesideItsReportAndIsNoReport(): void
+    {
+        $costs = TestShards::costsOf('build/coverage', 9);
+
+        self::assertSame('build/coverage/costs-9.json', $costs);
+        self::assertStringEndsNotWith('.cov', $costs);
+        self::assertSame('build/coverage', dirname($costs));
+    }
+
+    /**
+     * **And two shards write what they measured apart**, because a CI job
+     * measures one shard and never sees another: putting them together is the
+     * fold's work, afterwards and in one place.
+     */
+    public function testTwoShardsWriteWhatTheyMeasuredApart(): void
+    {
+        self::assertNotSame(
+            TestShards::costsOf('build/coverage', 9),
+            TestShards::costsOf('build/coverage', 10),
+        );
+    }
+
+    /**
+     * **What is written comes back keyed by the test file that paid it.**
+     *
+     * A part is named after its test file with the separators flattened, and
+     * that name cannot be turned back into a path: a directory or file
+     * holding a `-` would come back as two. So the measurement carries the
+     * path itself rather than leaving the fold to guess it.
+     */
+    public function testWhatIsWrittenComesBackKeyedByTheTestFile(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 9, [
+                'VObject/TimeZone/DefinitionTest.php' => 13_986,
+                'Acl/GroupResolverTest.php' => 768,
+            ]);
+
+            self::assertSame(
+                [
+                    'Acl/GroupResolverTest.php' => 768,
+                    'VObject/TimeZone/DefinitionTest.php' => 13_986,
+                ],
+                TestShards::costsIn($directory),
+            );
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **Written sorted by path, whatever order the shard ran its files in.**
+     *
+     * This is a file somebody reads and compares with the last one, and the
+     * order a shard runs its files in follows the packing: it moves whenever
+     * any test file changes size. A measurement written in that order would
+     * show a different diff every time the split reshuffled, saying nothing
+     * about what actually got slower.
+     */
+    public function testATableIsSortedByPathWhateverOrderItWasHandedIn(): void
+    {
+        $table = TestShards::asTable(['bTest.php' => 2, 'aTest.php' => 1]);
+
+        self::assertSame(
+            ['{', '    "aTest.php": 1,', '    "bTest.php": 2', '}'],
+            explode("\n", rtrim($table, "\n")),
+        );
+    }
+
+    /**
+     * **A path is printed as a path.** JSON escapes the forward slash by
+     * default, so without a word to the contrary every separator in this
+     * table would arrive with an escape in front of it — in a file whose
+     * whole purpose is to be read and compared with the last one.
+     */
+    public function testATablePrintsAPathAsAPath(): void
+    {
+        self::assertStringContainsString(
+            '"VObject/TimeZone/DefinitionTest.php": 13986',
+            TestShards::asTable(['VObject/TimeZone/DefinitionTest.php' => 13_986]),
+        );
+    }
+
+    /**
+     * **A table of nothing is still a table**, and an object rather than an
+     * empty list: the fold hands on what it found, and the first run after
+     * this was written found nothing.
+     */
+    public function testATableOfNothingMeasuredIsStillATable(): void
+    {
+        self::assertSame("{}\n", TestShards::asTable([]));
+    }
+
+    /**
+     * **Every shard's measurements fold into one**, because the packing needs
+     * the whole suite in front of it and a job only ever sees its own shard.
+     */
+    public function testEveryShardsMeasurementsFoldIntoOne(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 1, ['aTest.php' => 1]);
+            TestShards::writeCosts($directory, 2, ['bTest.php' => 2]);
+
+            self::assertSame(
+                ['aTest.php' => 1, 'bTest.php' => 2],
+                TestShards::costsIn($directory),
+            );
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **The fold sorts what it folded, and not merely what each shard
+     * wrote.**
+     *
+     * A shard writes its own figures in order, but a shard holds the files
+     * the packing gave it — and the packing gives the heaviest file to the
+     * lightest shard, so the first shard can hold the last path of the suite.
+     * Folded in the order the files were found, the table would be sorted
+     * inside each shard and shuffled between them.
+     *
+     * The mutation round found this: with the fold's own sort taken out,
+     * every case here still passed, because each of their shards happened to
+     * hold the earlier path.
+     */
+    public function testTheFoldSortsAcrossShardsAndNotOnlyInsideThem(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 1, ['bTest.php' => 2]);
+            TestShards::writeCosts($directory, 2, ['aTest.php' => 1]);
+
+            self::assertSame(
+                ['aTest.php' => 1, 'bTest.php' => 2],
+                TestShards::costsIn($directory),
+            );
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **A test file two shards both measured is refused.**
+     *
+     * Every test file lands in exactly one shard, so a path that turns up
+     * twice means two measurements of different splits were mixed — and then
+     * neither of the two figures belongs to the split that is being packed.
+     * Keeping one of them quietly would hand the packing a suite that is part
+     * one run and part another.
+     */
+    public function testATestFileTwoShardsBothMeasuredIsRefused(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 1, ['aTest.php' => 1]);
+            TestShards::writeCosts($directory, 2, ['aTest.php' => 2]);
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('aTest.php');
+
+            TestShards::costsIn($directory);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **And a test file one shard measured is taken**, which is the ordinary
+     * case the refusal above has to leave alone.
+     */
+    public function testATestFileOnlyOneShardMeasuredIsTaken(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 1, ['aTest.php' => 1]);
+            TestShards::writeCosts($directory, 2, ['bTest.php' => 1]);
+
+            self::assertSame(['aTest.php' => 1, 'bTest.php' => 1], TestShards::costsIn($directory));
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **A measurement that is no whole number of milliseconds is refused, by
+     * name.**
+     *
+     * The packing adds these figures up and divides by a budget, so a value
+     * that is not a number is not a cheap file but a broken sum. Naming the
+     * file says which shard to measure again; bin/merge-coverage.php refuses
+     * a report that is not a report for the same reason.
+     */
+    public function testAMeasurementThatIsNoNumberOfMillisecondsIsRefused(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            file_put_contents(TestShards::costsOf($directory, 7), '{"aTest.php": "soon"}');
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('costs-7.json');
+
+            TestShards::costsIn($directory);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **A measurement below nothing is refused too.** A clock that ran
+     * backwards would make a file look free and put it on a shard that is
+     * already the slowest.
+     */
+    public function testAMeasurementBelowNothingIsRefused(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            file_put_contents(TestShards::costsOf($directory, 7), '{"aTest.php": -1}');
+
+            $this->expectException(InvalidArgumentException::class);
+
+            TestShards::costsIn($directory);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **But no milliseconds at all is a measurement**, and that is the case
+     * the two refusals above must not swallow: a test file can finish inside
+     * the millisecond the clock is read in, and the smallest ones here do.
+     */
+    public function testAMeasurementOfNoMillisecondsAtAllIsTaken(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 7, ['aTest.php' => 0]);
+
+            self::assertSame(['aTest.php' => 0], TestShards::costsIn($directory));
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **Something that is no measurement at all is refused by name as well.**
+     * A crash part way through the write leaves a file, and handing the
+     * packing half a JSON object would be a suite with a hole in it.
+     */
+    public function testSomethingThatIsNoMeasurementIsRefusedByName(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            file_put_contents(TestShards::costsOf($directory, 7), '{"aTest.php": 1');
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('costs-7.json');
+
+            TestShards::costsIn($directory);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **A directory with nothing measured folds to nothing**, and that is an
+     * answer rather than a failure: the first run after a change like this
+     * has measured nothing yet, and a packing that refused to start would
+     * leave no way to take the first measurement.
+     */
+    public function testADirectoryWithNothingMeasuredFoldsToNothing(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            self::assertSame([], TestShards::costsIn($directory));
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * A directory of this run's own, so two cases cannot read each other's
+     * measurements.
+     */
+    private static function anEmptyDirectory(): string
+    {
+        $directory = sys_get_temp_dir() . '/davservices-costs-' . bin2hex(random_bytes(4));
+
+        mkdir($directory, 0o777, true);
+
+        return $directory;
+    }
+
+    private static function removeDirectory(string $directory): void
+    {
+        foreach ((array) glob($directory . '/*') as $file) {
+            unlink((string) $file);
+        }
+
+        rmdir($directory);
+    }
 }
