@@ -665,6 +665,21 @@ final class ExpanderTest extends TestCase
         self::assertStringNotContainsString('RRULE', $written);
     }
 
+    /**
+     * An event whose end falls in the hour New York skips on 8 March 2026: the
+     * start resolves, the end names no moment at all.
+     */
+    private const ACROSS_THE_GAP = "BEGIN:VEVENT\r\nUID:11@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T013000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T023000\r\n"
+        . "SUMMARY:Across The Gap\r\nEND:VEVENT\r\n";
+
+    /** The same hour on the near side of the gap, where both ends are moments. */
+    private const BEFORE_THE_GAP = "BEGIN:VEVENT\r\nUID:12@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART;TZID=America/New_York:20260308T003000\r\n"
+        . "DTEND;TZID=America/New_York:20260308T013000\r\n"
+        . "SUMMARY:Before The Gap\r\nEND:VEVENT\r\n";
+
     /** An event in New York, with the zone the object carries. */
     private static string $zoned = "BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\n"
         . "DTSTART:19671029T020000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\n"
@@ -679,6 +694,56 @@ final class ExpanderTest extends TestCase
         . "SUMMARY:Moved two hours on\r\nEND:VEVENT\r\n";
 
     /**
+     * **§9.6.5's two halves can come apart, and then the answer is no answer.**
+     * The section asks two things of what comes back: "The returned calendar
+     * components … MUST NOT have reference to or include VTIMEZONE
+     * components. Date and local time with reference to time zone information
+     * MUST be converted into date with UTC time." The reference is the `TZID`
+     * parameter (RFC 5545 §3.2.19), so the two are one act: the value is
+     * resolved and the parameter goes with it.
+     *
+     * **Where the value names no moment, neither half can be done.** On
+     * 8 March 2026 the clocks in New York go forward at two, so half past two
+     * is a wall clock that never comes — RFC 5545 §3.3.10's "nonexistent local
+     * time" — and an event from half past one to half past two has a start
+     * that resolves and an end that does not. The `VTIMEZONE` is gone either
+     * way, this section having asked for it; what is left is a `DTEND` still
+     * pointing at it.
+     *
+     * **That is read off the answer rather than tracked through the
+     * expansion**, because the section states it as a property of what comes
+     * back — and because the same expansion serves `CALDAV:free-busy-query`
+     * (R-CAL-12), where §9.6.5 says nothing and a refusal would be a refusal
+     * of the wrong report.
+     *
+     * The recurrence half of the sentence is deliberately not asked here: a
+     * series that reaches the iteration ceiling comes back "as it stands" with
+     * its `RRULE`, which R-CAL-14 records as a deviation and argues for, and a
+     * predicate that took it in would quietly reverse that.
+     */
+    public function testAValueWithNoUtcEquivalentKeepsItsReference(): void
+    {
+        self::assertTrue(Expander::referencesAZone($this->expandedComponent(
+            'start="20260301T000000Z" end="20260401T000000Z"',
+            self::ACROSS_THE_GAP,
+        )));
+    }
+
+    /**
+     * **And the hour before it answers**, without which the case above would
+     * hold on a predicate that said yes to everything. Half past midnight to
+     * half past one is the same zone, the same day and the same length — only
+     * on the near side of the gap.
+     */
+    public function testAnExpansionWrittenInUtcReferencesNoZone(): void
+    {
+        self::assertFalse(Expander::referencesAZone($this->expandedComponent(
+            'start="20260301T000000Z" end="20260401T000000Z"',
+            self::BEFORE_THE_GAP,
+        )));
+    }
+
+    /**
      * The object as the expansion leaves it, written out.
      *
      * @param string $range What the element's two attributes say
@@ -688,15 +753,26 @@ final class ExpanderTest extends TestCase
      */
     private function expanded(string $range, string $components, ?int $iterations = null): string
     {
+        return (new Serializer())->write($this->expandedComponent($range, $components, $iterations));
+    }
+
+    /**
+     * The same expansion as the component it is, for the one question that
+     * is asked of the shape rather than of the bytes.
+     */
+    private function expandedComponent(
+        string $range,
+        string $components,
+        ?int $iterations = null,
+    ): Component {
         $text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
             . $components . "END:VCALENDAR\r\n";
         $object = CalendarObject::in($text) ?? self::fail('The case built something that is no calendar object.');
         $expander = $iterations === null
             ? Expander::of($this->element($range))
             : Expander::of($this->element($range), $iterations);
-        $expanded = $expander->appliedTo($object, new Moments($object, new DateTimeZone('UTC')));
 
-        return (new Serializer())->write($expanded);
+        return $expander->appliedTo($object, new Moments($object, new DateTimeZone('UTC')));
     }
 
     /**

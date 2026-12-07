@@ -146,8 +146,23 @@ final class WhatToReturn
             ? []
             : Answers::about($this->server->events(), $path, $node, $this->form, $this->names)->byStatus();
 
+        $description = null;
+
         if ($this->data !== null) {
-            $byStatus[200][CalendarData::NAME] = $this->data->elementFor($object, $moments);
+            $element = $this->data->elementFor($object, $moments);
+
+            // **A property that cannot be answered gets a status of its own**,
+            // which is what RFC 4918 §13 groups a `DAV:propstat` by. §7.9
+            // wants an answer for every `DAV:href` the client named, so the
+            // one property that failed may not take the response with it; and
+            // the property comes back named and empty, §9.1 having it that a
+            // failure lists the name without the value.
+            if ($element === null) {
+                $byStatus[CalendarData::NO_UTC_EQUIVALENT][CalendarData::NAME] = null;
+                $description = CalendarData::WHY_NO_UTC_EQUIVALENT;
+            } else {
+                $byStatus[200][CalendarData::NAME] = $element;
+            }
         }
 
         if ($byStatus === []) {
@@ -156,7 +171,7 @@ final class WhatToReturn
             return;
         }
 
-        $report->addProperties($href, $byStatus);
+        $report->addProperties($href, $byStatus, $description);
     }
 
     /**

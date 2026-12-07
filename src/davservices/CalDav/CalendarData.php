@@ -90,6 +90,39 @@ final readonly class CalendarData
 {
     public const NAME = '{urn:ietf:params:xml:ns:caldav}calendar-data';
 
+    /**
+     * The status a `CALDAV:calendar-data` comes to where an expansion was
+     * asked for and §9.6.5 cannot be answered.
+     *
+     * **409, and argued rather than picked.** RFC 7231 §6.5.8: "the request
+     * could not be completed due to a conflict with the current state of the
+     * target resource" — and the conflict is exactly that, the resource
+     * holding a local time this section's conversion has no moment for.
+     * RFC 4918 §9.2.1 already spends 409 inside a `DAV:propstat` for a value
+     * "whose semantics are not appropriate for the property", so the status is
+     * WebDAV's own rather than borrowed from elsewhere.
+     *
+     * The three that were weighed against it. `404` would deny a property
+     * §9.6 defines and this resource has. `403` is about authority
+     * (RFC 7231 §6.5.3: "refuses to authorize it"), and nothing here is
+     * unauthorised. `500` would blame the server, which did what was asked and
+     * found the answer unwritable — and R-CAL-09 has it that a limit is
+     * answered, never walked away from.
+     *
+     * **And no `DAV:error` beside it**, because §9.6.5 names no precondition
+     * and RFC 4918 §16 lists none that fits. What RFC 7231 §6.5.8 asks for
+     * instead — "enough information for a user to recognize the source of the
+     * conflict" — is {@see self::WHY_NO_UTC_EQUIVALENT}, carried as the
+     * `DAV:responsedescription` of RFC 4918 §14.25.
+     */
+    public const NO_UTC_EQUIVALENT = 409;
+
+    /** The words that status says, as {@see self::NO_UTC_EQUIVALENT} explains. */
+    public const WHY_NO_UTC_EQUIVALENT = 'An expanded CALDAV:calendar-data "MUST NOT have reference to or '
+        . 'include VTIMEZONE components" and its local times "MUST be converted into date with UTC time" '
+        . '(RFC 4791 §9.6.5). A value of this resource names no moment that can be written that way, so the '
+        . 'property is reported rather than answered in a shape that section forbids.';
+
     /** §9.6.5: recurrences written out as instances. */
     private const EXPAND = Expander::NAME;
 
@@ -193,15 +226,37 @@ final readonly class CalendarData
      * character […] MAY be omitted in calendar object resources specified in
      * the CALDAV:calendar-data XML element."
      *
+     * **Or no element at all**, where an expansion was asked for and §9.6.5
+     * cannot be answered about this object. {@see self::NO_UTC_EQUIVALENT}
+     * argues what the caller then does with it.
+     *
      * @param Moments $moments What moment each of the object's properties
      *                         names, which is what the two limits are measured
      *                         with (§7.3 settles the zone)
+     *
+     * @return Element|null The data, or null where §9.6.5 forbids the only
+     *                      shape this object could be answered in
      */
-    public function elementFor(Component $object, Moments $moments): Element
+    public function elementFor(Component $object, Moments $moments): ?Element
     {
+        $asked = $this->asked($object, $moments);
+
+        // §9.6.5 asks for the conversion and for the references in one
+        // sentence, and {@see Expander} does the two as one act: a `TZID` that
+        // is still here is a value it found no moment for, and answering it
+        // would answer a reference to a `VTIMEZONE` the same sentence has
+        // already had removed. Asked of what came back rather than tracked
+        // through the expansion, because a `CALDAV:comp` that named neither
+        // property leaves nothing to object to — and because the same
+        // expansion serves `CALDAV:free-busy-query` (§7.10), which §9.6.5 is
+        // not about.
+        if ($this->expands !== null && Expander::referencesAZone($asked)) {
+            return null;
+        }
+
         $element = new Element(self::NAME);
 
-        $element->appendText((new Serializer())->write($this->asked($object, $moments)));
+        $element->appendText((new Serializer())->write($asked));
 
         return $element;
     }
