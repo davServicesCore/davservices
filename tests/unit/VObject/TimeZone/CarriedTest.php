@@ -34,7 +34,7 @@ use PHPUnit\Framework\TestCase;
  * and what costs: §3.6.5 bounds neither an observance's frequency nor how far
  * its rule runs, so one definition's onsets can be expanded up to the whole
  * iteration ceiling of R-CAL-08, and a report asks about the same name once
- * per property of once per instance.
+ * per property and once per instance.
  *
  * Measured on 06.12.2026, one `calendar-multiget` with `expand` over **one**
  * resource whose `DTEND` names a minutely observance since 1970: a ceiling of
