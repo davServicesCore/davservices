@@ -21,6 +21,7 @@ use DavServices\VObject\Property;
 use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Recur\TooManyIterations;
 use DavServices\VObject\Recur\Zone;
+use DavServices\VObject\TimeZone\Carried;
 use DavServices\VObject\TimeZone\Named;
 use DavServices\VObject\TimeZone\Resolver;
 use DavServices\VObject\TimeZone\Zones;
@@ -73,6 +74,23 @@ use DavServices\VObject\Value\DateTime;
 final readonly class Moments
 {
     /**
+     * The object's own zones, each read once.
+     *
+     * **The object itself is not kept**, this being the only thing it was ever
+     * wanted for. {@see Carried} is where the reason for reading one once
+     * lives; in short, a report asks about the same `TZID` once per property
+     * and once per instance, and a definition's onsets can cost the whole
+     * iteration ceiling of R-CAL-08 every time.
+     *
+     * A mutable object behind a `readonly` property is no contradiction:
+     * `readonly` forbids assigning the property again, not asking the zone
+     * store a second question. What this class promises is that the same
+     * property names the same moment whenever it is asked, and reading a zone
+     * once is how that promise is kept rather than how it is broken.
+     */
+    private Carried $carried;
+
+    /**
      * **A zone, or a `VTIMEZONE`'s own observances.** Both are what §7.3's
      * three sources can yield: a name out of a catalogue, and the component a
      * `CALDAV:timezone` element carries, of which §9.8 says the server "MUST
@@ -92,10 +110,11 @@ final readonly class Moments
      *                        hands in with the zone
      */
     public function __construct(
-        private Component $object,
+        Component $object,
         private DateTimeZone|Zone $floating,
-        private int $iterations = Iterator::ITERATIONS,
+        int $iterations = Iterator::ITERATIONS,
     ) {
+        $this->carried = Carried::in($object, $iterations);
     }
 
     /**
@@ -270,43 +289,7 @@ final readonly class Moments
             return Named::of($named);
         }
 
-        return self::carriedBy($this->object, $tzid, $this->iterations);
+        return $this->carried->named($tzid);
     }
 
-    /**
-     * The zone one of the object's own `VTIMEZONE` components defines, or
-     * null.
-     *
-     * The name is matched exactly, as §3.2.19 asks: "The value of the 'TZID'
-     * property parameter will be equal to the value of the 'TZID' property for
-     * the matching time zone definition", and §3.1 makes property values
-     * case-sensitive.
-     *
-     * @param int $iterations The hard limit the observances' expansion is
-     *                        given (R-CAL-08). **A name out of the catalogue
-     *                        spends none of it**: a zone the database has
-     *                        carries every rule it has ever had, and no rule
-     *                        of this library's is expanded for it.
-     */
-    private static function carriedBy(
-        Component $object,
-        string $tzid,
-        int $iterations,
-    ): ?\DavServices\VObject\Recur\Zone {
-        foreach ($object->components('VTIMEZONE') as $zone) {
-            if ($zone->property('TZID')?->value() !== $tzid) {
-                continue;
-            }
-
-            $named = Resolver::resolve($zone);
-
-            if ($named !== null) {
-                return Named::of($named);
-            }
-
-            return \DavServices\VObject\TimeZone\Definition::of($zone, $iterations);
-        }
-
-        return null;
-    }
 }
