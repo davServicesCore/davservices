@@ -401,6 +401,189 @@ final class TestShards
     }
 
     /**
+     * Where a shard writes what each of its test files cost to measure.
+     *
+     * **Beside the shard's report, because that is what travels.** A CI job
+     * hands on an artefact per shard, and a figure that stayed in the job's
+     * log would have to be read out of nineteen logs by hand.
+     *
+     * **And deliberately not a `*.cov`.** bin/merge-coverage.php counts the
+     * reports of this directory against the number of shards, so a second
+     * file per shard that looked like a report would be merged as a shard of
+     * its own — or make up for one whose report went missing, which is the
+     * very thing that count is there to catch.
+     *
+     * ## Why the run has to measure this at all
+     *
+     * What a test file costs under path coverage is neither its size nor its
+     * plain run time. Measured over all 229 files of the suite on
+     * 01.12.2026, its bytes predict its coverage cost at +0.58 and its run
+     * time without coverage at +0.14 — so {@see self::BYTES_PER_SHARD} packs
+     * by a weak proxy, and the plain run time is no proxy at all.
+     *
+     * The one figure that is not a proxy is the one a coverage run takes
+     * while it is making the measurement, and this run already gives every
+     * test file a process of its own. So it writes down what each cost, and
+     * the next run packs by it.
+     */
+    public static function costsOf(string $directory, int $shard): string
+    {
+        return $directory . '/costs-' . $shard . '.json';
+    }
+
+    /**
+     * Writes what a shard measured, keyed by test file and sorted by path.
+     *
+     * **Sorted because this is a file somebody reads and compares with the
+     * last one.** The order a shard runs its files in follows the packing,
+     * which moves whenever any test file changes size — written in that
+     * order, the figures would show a fresh diff on every reshuffle and say
+     * nothing about what actually got slower.
+     *
+     * **Keyed by the path rather than by the part's name.** A part is named
+     * after its test file with the separators flattened
+     * ({@see self::partOf()}), and that name cannot be turned back into a
+     * path: a directory or file holding a `-` would come back as two.
+     *
+     * @param array<string, int> $costs Milliseconds, keyed by each test
+     *                                  file's path below tests/unit
+     */
+    public static function writeCosts(string $directory, int $shard, array $costs): void
+    {
+        file_put_contents(self::costsOf($directory, $shard), self::asTable($costs));
+    }
+
+    /**
+     * The table a shard writes and the fold hands on, as text.
+     *
+     * **Named once, because two commands write it**: a shard writes its own
+     * and bin/test-costs.php writes the whole suite's. Two places encoding
+     * the same thing is two places for the flags below to differ.
+     *
+     * **Sorted by path**, for the reason {@see self::writeCosts()} gives.
+     * **One entry to a line**, so a line of the diff is one test file.
+     * **And the separators unescaped**, because JSON escapes a forward slash
+     * by default and every key here is a path: a table nobody can read is a
+     * table nobody will compare with the last one.
+     *
+     * Nothing measured still gives a table, and an object rather than an
+     * empty list — the shape does not depend on how much was measured.
+     *
+     * @param array<string, int> $costs Milliseconds, keyed by each test
+     *                                  file's path below tests/unit
+     */
+    public static function asTable(array $costs): string
+    {
+        ksort($costs, SORT_STRING);
+
+        $flags = JSON_PRETTY_PRINT | JSON_FORCE_OBJECT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+
+        return json_encode($costs, $flags) . "\n";
+    }
+
+    /**
+     * What every shard of this directory measured, folded into one.
+     *
+     * A job measures one shard and never sees another, so the figures arrive
+     * in as many files as there are shards and the packing needs the whole
+     * suite in front of it.
+     *
+     * **Nothing measured is an answer, not a failure.** The first run after
+     * this was written has measured nothing yet, and a fold that refused to
+     * start would leave no way to take the first measurement.
+     *
+     * @throws InvalidArgumentException If two shards measured one test file,
+     *                                  or a file holds something that is no
+     *                                  measurement
+     *
+     * @return array<string, int>
+     */
+    public static function costsIn(string $directory): array
+    {
+        $costs = [];
+
+        // **`glob` answers `false` where it cannot read the directory**, and
+        // `(array) false` is a list holding `false` rather than an empty one.
+        // It is filtered out rather than asked about: a guard that the branch
+        // floor can never reach is a guard no test can tell from `true`.
+        //
+        // Two mutants of this line escape and are meant to: taking the cast
+        // out and taking the filter out both differ only when `glob` fails,
+        // which no test on this suite can make it do. The long ternary that
+        // would say the same thing costs a branch nothing can reach, and a
+        // suppression is not allowed here — so this is the form the two hard
+        // gates leave, and the two mutants are its price.
+        foreach (array_filter((array) glob($directory . '/costs-*.json'), 'is_string') as $file) {
+            foreach (self::measurementsIn($file) as $path => $milliseconds) {
+                // **Every test file lands in exactly one shard**, so a path
+                // that turns up twice is two measurements of two different
+                // splits. Keeping either quietly would hand the packing a
+                // suite that is part one run and part another.
+                if (array_key_exists($path, $costs)) {
+                    throw new InvalidArgumentException(sprintf(
+                        'Two shards both measured %s, so these are two splits rather than one.',
+                        $path,
+                    ));
+                }
+
+                $costs[$path] = $milliseconds;
+            }
+        }
+
+        ksort($costs, SORT_STRING);
+
+        return $costs;
+    }
+
+    /**
+     * What one shard wrote, read back and taken at its word only if it is a
+     * measurement.
+     *
+     * The packing adds these figures up and divides by a budget, so a value
+     * that is no number of milliseconds is not a cheap test file but a broken
+     * sum — and a crash part way through the write leaves a file that holds
+     * half an object. The file is named in the refusal, because that says
+     * which shard to measure again; bin/merge-coverage.php refuses a report
+     * that is no report for the same reason.
+     *
+     * **A cost of nothing is a measurement.** A test file can finish inside
+     * the millisecond the clock is read in, and the smallest ones here do.
+     *
+     * Two further mutants escape here, both casts the analyser asks for and
+     * no behaviour can tell apart: `file_get_contents` answers `false` only
+     * for a file `glob` found and cannot read, and an array key of `'123'` is
+     * normalised back to `123` whether it was cast or not.
+     *
+     * @throws InvalidArgumentException If it holds anything else
+     *
+     * @return array<string, int>
+     */
+    private static function measurementsIn(string $file): array
+    {
+        $read = json_decode((string) file_get_contents($file), true);
+
+        if (!is_array($read)) {
+            throw new InvalidArgumentException(sprintf('%s holds no measurements.', $file));
+        }
+
+        $measurements = [];
+
+        foreach ($read as $path => $milliseconds) {
+            if (!is_int($milliseconds) || $milliseconds < 0) {
+                throw new InvalidArgumentException(sprintf(
+                    '%s gives %s no whole number of milliseconds.',
+                    $file,
+                    $path,
+                ));
+            }
+
+            $measurements[(string) $path] = $milliseconds;
+        }
+
+        return $measurements;
+    }
+
+    /**
      * The test files a target names: a whole shard, a slice of one, or paths.
      *
      * **This is where a place becomes a name, and it is here because it once

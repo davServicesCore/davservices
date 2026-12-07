@@ -213,10 +213,17 @@ jobs:
       - name: Unit tests with coverage
         run: php bin/coverage-shard.php ${{ matrix.shard }}
 
+      # The measurement travels with the report it was taken alongside: this
+      # job gave every test file a process of its own, so it also timed every
+      # test file, and the packing of the next run wants those figures. They
+      # have to come from here rather than from a developer's machine, because
+      # the budget they feed is this job's. See bin/test-costs.php.
       - uses: actions/upload-artifact@v7
         with:
           name: coverage-shard-${{ matrix.shard }}
-          path: build/coverage/shard-${{ matrix.shard }}.cov
+          path: |
+            build/coverage/shard-${{ matrix.shard }}.cov
+            build/coverage/costs-${{ matrix.shard }}.json
           retention-days: 1
 
   coverage:
@@ -243,8 +250,26 @@ jobs:
       - name: Merge the shards
         run: php bin/merge-coverage.php build/coverage build/logs/clover.xml
 
+      # What each test file cost this run to measure, folded from the shards
+      # into one table. It is printed as well as written, so the figures can
+      # be read off this job's log without downloading anything.
+      #
+      # **Before the floor, not after it.** A run that fell below the floor is
+      # the one somebody will measure again, and a step after a red one does
+      # not run at all.
+      - name: Fold what each test file cost to measure
+        run: php bin/test-costs.php build/coverage build/logs/coverage-cost.json
+
       - name: Enforce coverage floor
         run: php bin/check-coverage.php build/logs/clover.xml 100
+
+      - name: Upload what each test file cost
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-cost
+          path: build/logs/coverage-cost.json
+          retention-days: 7
 
       # `always()`, because the one run whose report anybody wants to look at
       # is the one that fell below the floor. On 24.09.2026 this job went red

@@ -22,7 +22,20 @@
  *
  * So each file writes a part below build/coverage/parts/, the shard folds its
  * own parts into build/coverage/shard-<n>.cov, and bin/merge-coverage.php puts
- * those together as before — the artefact a CI job hands on is unchanged.
+ * those together as before.
+ *
+ * ## And it writes down what each file cost
+ *
+ * A process to a test file is also a clock on a test file, so this run can say
+ * what the next one needs in order to pack the shards by what they actually
+ * cost rather than by how many bytes of test code they hold. The figures go to
+ * build/coverage/costs-<n>.json beside the shard's report, so a CI job hands
+ * them on with it; bin/test-costs.php folds them into one table.
+ *
+ * **Measured rather than assumed, because the proxy is weak.** Over all 229
+ * test files on 01.12.2026 the size of a file predicted what it costs to
+ * measure at +0.58, and its run time without coverage at +0.14.
+ * TestShards::costsOf() carries that measurement.
  *
  * **The fold applies the same rules as the merge across shards**, because a
  * part of a shard is in the same position as a shard of the suite: eleven of
@@ -106,11 +119,17 @@ if (!is_dir('build/coverage')) {
 }
 
 // A report left over from an earlier split would be merged as a shard of its
-// own, or make up for one that is missing.
-$stale = glob('build/coverage/*.cov');
+// own, or make up for one that is missing — and a measurement left over would
+// be folded as though this run had taken it.
+$stale = array_merge(
+    (array) glob('build/coverage/*.cov'),
+    (array) glob('build/coverage/costs-*.json'),
+);
 
-if ($wanted === 'all' && $stale !== false) {
-    array_map('unlink', $stale);
+// `glob` answers `false` where it cannot read the directory, and `(array)
+// false` is a list holding `false` rather than an empty one.
+if ($wanted === 'all') {
+    array_map('unlink', array_filter($stale, 'is_string'));
 }
 
 foreach (TestShards::split($sizes, $count) as $index => $shard) {
@@ -135,6 +154,7 @@ foreach (TestShards::split($sizes, $count) as $index => $shard) {
     fwrite(STDOUT, "== Shard {$number} of {$count}: " . count($shard) . " test files, a process each\n");
 
     $place = 0;
+    $costs = [];
 
     foreach ($shard as $file) {
         ++$place;
@@ -152,11 +172,18 @@ foreach (TestShards::split($sizes, $count) as $index => $shard) {
         fwrite(STDOUT, sprintf("-- %d of %d: %s\n", $place, count($shard), $file));
 
         $status = 0;
+        $spent = 0;
 
         for ($attempt = 1; $attempt <= TestShards::ATTEMPTS; $attempt++) {
             $startedAt = time();
+            $began = hrtime(true);
 
             passthru($command, $status);
+
+            // The attempt that gets out of this loop is the one that measured
+            // the file, so this is the cost of measuring it once — a retry is
+            // the collector's fault and not the file's.
+            $spent = (int) ((hrtime(true) - $began) / 1_000_000);
 
             if (!TestShards::crashed($status)) {
                 break;
@@ -189,6 +216,13 @@ foreach (TestShards::split($sizes, $count) as $index => $shard) {
             fwrite(STDERR, "::error::{$file} failed with exit code {$status}.\n");
             exit($status);
         }
+
+        // **Written after every file rather than once at the end**, so a shard
+        // the collector finally falls over in keeps what it had measured.
+        $costs[$file] = $spent;
+        TestShards::writeCosts('build/coverage', $number, $costs);
+
+        fwrite(STDOUT, sprintf("   %s cost %d ms to measure\n", $file, $spent));
     }
 
     $reports = [];
@@ -249,9 +283,10 @@ foreach (TestShards::split($sizes, $count) as $index => $shard) {
     (new PHP())->process($merged, "build/coverage/shard-{$number}.cov");
 
     fwrite(STDOUT, sprintf(
-        "== Shard %d: folded %d reports into build/coverage/shard-%d.cov\n",
+        "== Shard %d: folded %d reports into build/coverage/shard-%d.cov, %.1f s measured\n",
         $number,
         count($reports),
         $number,
+        array_sum($costs) / 1000,
     ));
 }
