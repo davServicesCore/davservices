@@ -285,8 +285,8 @@ final class TestShardsTest extends TestCase
      */
     public function testTheFileThatUsedToBeKeptApartHasCompanyNow(): void
     {
-        $sizes = TestShards::testFiles(__DIR__ . '/../../../tests/unit');
-        $shards = TestShards::split($sizes, TestShards::countFor($sizes));
+        $weights = TestShards::weightsOf(__DIR__ . '/../../..');
+        $shards = TestShards::split($weights, TestShards::countFor($weights));
 
         self::assertNotContains(
             ['CalDav/Report/FreeBusyQueryTest.php'],
@@ -556,15 +556,18 @@ final class TestShardsTest extends TestCase
      * Four files that pack into two shards of two, so that a range has
      * something to slice and a refusal something to count.
      *
+     * In milliseconds, like the budget: 34 000 of them over
+     * {@see TestShards::MILLISECONDS_PER_SHARD} is two shards.
+     *
      * @return array<string, int>
      */
     private static function fourFiles(): array
     {
         return [
-            'aTest.php' => 100_000,
-            'bTest.php' => 90_000,
-            'cTest.php' => 80_000,
-            'dTest.php' => 70_000,
+            'aTest.php' => 10_000,
+            'bTest.php' => 9_000,
+            'cTest.php' => 8_000,
+            'dTest.php' => 7_000,
         ];
     }
 
@@ -942,6 +945,48 @@ final class TestShardsTest extends TestCase
     }
 
     /**
+     * **A measurement longer than a whole CI run is refused, by name.**
+     *
+     * {@see TestShards::MILLISECONDS_PER_RUN} carries the clock that made this
+     * case necessary. What matters here is that the refusal names the file, so
+     * that the shard to measure again can be found.
+     */
+    public function testAMeasurementLongerThanAWholeRunIsRefused(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            TestShards::writeCosts($directory, 7, ['aTest.php' => TestShards::MILLISECONDS_PER_RUN]);
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('costs-7.json');
+
+            TestShards::costsIn($directory);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **And one millisecond under it is still a measurement.** R-QS-32 holds a
+     * run to *under* fifteen minutes, so that is where the refusal starts and
+     * not a millisecond earlier.
+     */
+    public function testAMeasurementJustUnderAWholeRunIsTaken(): void
+    {
+        $directory = self::anEmptyDirectory();
+
+        try {
+            $spent = TestShards::MILLISECONDS_PER_RUN - 1;
+            TestShards::writeCosts($directory, 7, ['aTest.php' => $spent]);
+
+            self::assertSame(['aTest.php' => $spent], TestShards::costsIn($directory));
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
      * **But no milliseconds at all is a measurement**, and that is the case
      * the two refusals above must not swallow: a test file can finish inside
      * the millisecond the clock is read in, and the smallest ones here do.
@@ -995,6 +1040,215 @@ final class TestShardsTest extends TestCase
         } finally {
             self::removeDirectory($directory);
         }
+    }
+
+    /**
+     * **A test file weighs what it was measured at.** That is the whole point
+     * of the table: the packing gives the heaviest file to the lightest
+     * shard, and until now "heavy" meant bytes of test code — a proxy that
+     * predicts the real cost at +0.61 and is wrong by up to a factor of 66.
+     */
+    public function testAMeasuredTestFileWeighsWhatItWasMeasuredAt(): void
+    {
+        $weights = TestShards::weightsFor(
+            ['aTest.php' => 10_000, 'bTest.php' => 20_000],
+            ['aTest.php' => 4_000, 'bTest.php' => 500],
+        );
+
+        self::assertSame(['aTest.php' => 4_000, 'bTest.php' => 500], $weights);
+    }
+
+    /**
+     * **A test file nobody has measured weighs what the dearest tenth
+     * weighs**, and the asymmetry is the argument rather than the typical
+     * case.
+     *
+     * Guessing low puts an expensive newcomer onto a shard that is already
+     * the slowest — which is the very failure this packing exists to fix.
+     * Guessing high costs only that one shard a little other work. So the
+     * guess is the figure nine files in ten come in under, and not the
+     * median.
+     *
+     * **Not the dearest file either**: that is 17.7 s on this suite, and one
+     * unmeasured file would then fill a shard on its own. The table is
+     * rewritten by every coverage run, so a guess is temporary by
+     * construction.
+     */
+    public function testATestFileNobodyMeasuredWeighsWhatTheDearestTenthWeighs(): void
+    {
+        // A tenth of nineteen files is one, so exactly one measured file is
+        // dearer than the guess — and of twenty-one it is two.
+        self::assertSame(1_800, self::guessAmong(19));
+        self::assertSame(1_900, self::guessAmong(21));
+    }
+
+    /**
+     * **With nothing measured at all the weights come from the sizes**, and
+     * that is not a second packing but a worse estimate of the same quantity:
+     * bytes times the measured median of 81 ms per 1000 bytes.
+     *
+     * It is here for the one case that would otherwise have no way out. The
+     * table is written **by** a coverage run, so a tree whose table has gone
+     * missing has to be able to run one in order to get it back — a split
+     * that refused to start would be a deadlock.
+     */
+    public function testWithNothingMeasuredTheWeightsComeFromTheSizes(): void
+    {
+        $weights = TestShards::weightsFor(['aTest.php' => 1_000, 'bTest.php' => 100_000], []);
+
+        // A thousand bytes weigh the rate itself, and a hundred thousand weigh
+        // it a hundred times — which is what says the rate is per thousand.
+        self::assertSame(['aTest.php' => 81, 'bTest.php' => 8_100], $weights);
+        self::assertSame(81, TestShards::MILLISECONDS_PER_KILOBYTE);
+    }
+
+    /**
+     * **Every test file of the suite gets a weight, measured or not**, which
+     * is what keeps a new test out of the hands of chance: it lands in a
+     * shard on the day it is written, before anybody has timed it.
+     */
+    public function testEveryTestFileGetsAWeightWhetherItWasMeasuredOrNot(): void
+    {
+        $weights = TestShards::weightsFor(
+            ['aTest.php' => 1_000, 'bTest.php' => 1_000, 'cTest.php' => 1_000, 'dTest.php' => 1_000],
+            ['bTest.php' => 2_000, 'dTest.php' => 5_000],
+        );
+
+        // The two that were measured weigh their measurement, the two that
+        // were not weigh the guess, and all four are there.
+        self::assertSame(
+            ['aTest.php' => 5_000, 'bTest.php' => 2_000, 'cTest.php' => 5_000, 'dTest.php' => 5_000],
+            $weights,
+        );
+    }
+
+    /**
+     * **A measurement for a test file the suite no longer holds is ignored.**
+     * It is this suite that decides what there is, not a table written on an
+     * older tree — a weight for a file no shard runs would buy a shard a
+     * budget it never spends.
+     */
+    public function testAMeasurementForATestFileTheSuiteNoLongerHasIsIgnored(): void
+    {
+        $weights = TestShards::weightsFor(
+            ['aTest.php' => 1_000],
+            ['aTest.php' => 2_000, 'goneTest.php' => 9_000],
+        );
+
+        self::assertSame(['aTest.php' => 2_000], $weights);
+    }
+
+    /**
+     * **A table that is not there is no measurement**, rather than a
+     * failure: see {@see TestShards::weightsFor()} for why that case has to
+     * stay open.
+     */
+    public function testATableThatIsNotThereIsNoMeasurement(): void
+    {
+        $nowhere = sys_get_temp_dir() . '/davservices-nowhere-' . bin2hex(random_bytes(4)) . '.json';
+
+        self::assertSame([], TestShards::costsRecorded($nowhere));
+    }
+
+    /**
+     * **And a table that is there is read**, which is the case the answer
+     * above must not swallow.
+     */
+    public function testATableThatIsThereIsRead(): void
+    {
+        $directory = self::anEmptyDirectory();
+        $table = $directory . '/costs-1.json';
+
+        try {
+            file_put_contents($table, TestShards::asTable(['aTest.php' => 7]));
+
+            self::assertSame(['aTest.php' => 7], TestShards::costsRecorded($table));
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **A table that holds something else is refused by name**, by the same
+     * rule that refuses a shard's own figures: the packing adds these up and
+     * divides by a budget, so a value that is no number of milliseconds is a
+     * broken sum rather than a cheap test file.
+     */
+    public function testATableThatHoldsSomethingElseIsRefusedByName(): void
+    {
+        $directory = self::anEmptyDirectory();
+        $table = $directory . '/costs-1.json';
+
+        try {
+            file_put_contents($table, '{"aTest.php": "soon"}');
+
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('costs-1.json');
+
+            TestShards::costsRecorded($table);
+        } finally {
+            self::removeDirectory($directory);
+        }
+    }
+
+    /**
+     * **The budget is milliseconds now, and it is a target rather than a
+     * bound.** A test file cannot be split, so where one costs more than the
+     * budget the shard holding it costs more than the budget — on this suite
+     * `VObject/TimeZone/DefinitionTest.php` alone was measured at 17.7 s in
+     * CI against a budget of 17 s.
+     *
+     * The floor of any packing whatever is therefore
+     * `max(dearest file, sum / shards)`, and no arrangement can beat it.
+     */
+    public function testADearTestFileOutweighsTheBudgetAndStillGetsAShard(): void
+    {
+        $weights = ['dearTest.php' => 30_000, 'aTest.php' => 1_000, 'bTest.php' => 1_000];
+
+        self::assertSame(2, TestShards::countFor($weights, 17_000));
+
+        $shards = TestShards::split($weights, TestShards::countFor($weights, 17_000));
+
+        self::assertSame([['dearTest.php'], ['aTest.php', 'bTest.php']], $shards);
+    }
+
+    /**
+     * **And the weights of this suite come from the table this project
+     * commits**, which is the seam the whole packing hangs on: a shard works
+     * the split out for itself, so every job has to read the same figures.
+     */
+    public function testTheSuiteIsWeighedByTheCommittedTable(): void
+    {
+        $weights = TestShards::weightsOf(__DIR__ . '/../../..');
+
+        self::assertGreaterThan(200, count($weights));
+
+        // The dearest file of the suite, and the reason the slowest shard is
+        // the slowest. If this ever stops being true, the figure to look at
+        // is in the table rather than here.
+        arsort($weights);
+
+        self::assertSame('VObject/TimeZone/DefinitionTest.php', (string) array_key_first($weights));
+        self::assertGreaterThan(10_000, reset($weights));
+    }
+
+    /**
+     * What a test file nobody measured weighs beside `$count` measured ones.
+     *
+     * The measured files cost 100 ms, 200 ms and so on, so the figure that
+     * comes back says which of them the guess landed on.
+     */
+    private static function guessAmong(int $count): int
+    {
+        $sizes = ['zTest.php' => 1];
+        $costs = [];
+
+        for ($at = 1; $at <= $count; $at++) {
+            $sizes['file' . $at . 'Test.php'] = 1;
+            $costs['file' . $at . 'Test.php'] = $at * 100;
+        }
+
+        return TestShards::weightsFor($sizes, $costs)['zTest.php'] ?? 0;
     }
 
     /**

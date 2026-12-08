@@ -30,11 +30,20 @@
  * Over the whole suite the slowest shard fell from 108 s to 58 s and the
  * twenty together from 672 s to 533 s.
  *
- * So a shard is what one CI job takes on, and the file size of a test stands
- * in for its cost in order to balance those jobs. It is not exact, but it
- * needs nothing but the checkout, and it grows with the suite on its own. A
- * shard's cost is now the sum of its files and nothing besides, so a slow job
- * is a job with slow files in it.
+ * So a shard is what one CI job takes on, and a shard's cost is the sum of its
+ * files and nothing besides — measured on the run of 07.12.2026, a place costs
+ * what its files cost to within +0.995 over nineteen places, with the totals
+ * 1.6% apart. A slow job is therefore a job with slow files in it.
+ *
+ * **And what a file costs is measured rather than guessed at.** The file size
+ * of a test used to stand in for it, on the grounds that it needs nothing but
+ * the checkout. It needed nothing and said little: it predicts the real cost
+ * at +0.61 and is wrong by up to a factor of 66. Every coverage run now writes
+ * down what each test file cost it ({@see self::costsOf()}), those figures are
+ * kept in tests/.config/coverage-cost.json, and {@see self::weightsFor()}
+ * packs by them. Measured on the CI table of 07.12.2026, the slowest place
+ * falls from 29.1 s to 17.7 s and the spread of the nineteen from 2.4-fold to
+ * 1.1-fold.
  *
  * ## And the collector's crash had company for a trigger
  *
@@ -66,20 +75,65 @@ declare(strict_types=1);
 final class TestShards
 {
     /**
-     * How many bytes of test code one shard takes on.
+     * How many milliseconds of measuring one shard takes on.
      *
-     * Measured on 05.10.2026: a shard of this size runs in well under a minute
-     * with path coverage, where the whole suite of 1.3 MB in one process took
-     * nine. Raising it makes fewer, longer jobs and lowering it makes more,
-     * shorter ones.
+     * This is the trade between how many CI jobs there are and how long the
+     * slowest one takes, and since 07.12.2026 it is stated in the unit it is
+     * about. It used to be 200 000 bytes of test code, which was the same
+     * trade through a proxy: measured over all 230 files, a file's size
+     * predicts what it costs to measure at +0.61, and the conversion spans a
+     * factor of 66 — from 27.5 to 1801.3 ms per 1000 bytes.
      *
-     * **It no longer decides how much a process accumulates**, which it used
-     * to: a shard was a process, so halving the budget halved the squaring as
-     * well as the work. A shard's cost is the sum of its files now, so what is
-     * left to this number is the trade between how many CI jobs there are and
-     * how long the slowest one takes.
+     * **It is a target and not a bound.** A test file cannot be split, so a
+     * shard holding one that costs more than this costs more than this: in CI
+     * on 07.12.2026 `VObject/TimeZone/DefinitionTest.php` alone measured
+     * 17.679 s. The floor of any packing whatever is
+     * `max(dearest file, sum / shards)`, and 17 000 is chosen so that the
+     * suite of that day falls into nineteen shards, which is where it was.
      */
-    public const BYTES_PER_SHARD = 200_000;
+    public const MILLISECONDS_PER_SHARD = 17_000;
+
+    /**
+     * What a kilobyte of test code costs to measure, for want of a
+     * measurement.
+     *
+     * The median over all 230 test files of the coverage run of 07.12.2026 was
+     * 81 ms per 1000 bytes. It is used only where there is no table at all —
+     * {@see self::weightsFor()} says why that case has to stay open — and it
+     * is a poor estimate by construction: the same measurement puts the tenth
+     * percentile at 48.6 and the ninetieth at 182.7.
+     */
+    public const MILLISECONDS_PER_KILOBYTE = 81;
+
+    /**
+     * How many milliseconds a whole CI run may take, as R-QS-32 holds it.
+     *
+     * **A single test file recorded at this or more was not measured, it was
+     * mis-timed.** On 08.12.2026 `hrtime()` on a Windows machine put
+     * `CardDav/Filter/PropFilterTest.php` at 61 122 259 ms — seventeen hours —
+     * for a process the run visibly left behind within seconds, and PHPUnit's
+     * own clock agreed with it, so the jump is the platform counter's and not
+     * one reader's.
+     *
+     * **Such a figure cannot be packed by.** {@see self::countFor()} asks for
+     * `ceil(sum / budget)` shards, so that one entry turned nineteen CI jobs
+     * into two hundred and thirty: as many as there are test files, which is
+     * where the count is capped. The number of jobs is not the kind of thing
+     * that may go wrong quietly.
+     *
+     * **The bound is R-QS-32's own rather than a guess at a slow file.** That
+     * requirement holds a whole run to *under* fifteen minutes, so this much
+     * for one test file is refused whichever way it came about: a broken clock
+     * is not a measurement, and a test file that honestly cost this much would
+     * break the requirement on its own and has to be read about rather than
+     * packed around.
+     *
+     * It is checked where the table is read rather than where it is written,
+     * because the committed table is pasted in by hand from a run's artefact,
+     * and because bin/coverage-shard.php lies outside both the coverage floor
+     * and the mutation scope, where a guard is a guard nobody has tested.
+     */
+    public const MILLISECONDS_PER_RUN = 900_000;
 
     /**
      * How many times a shard whose collector crashed is tried.
@@ -322,15 +376,135 @@ final class TestShards
     }
 
     /**
-     * @param array<string, int> $sizes
+     * What this project's suite weighs, file by file, as every job must see it.
+     *
+     * **Named in one place, because every job has to agree.** A shard works
+     * the split out for itself from the checkout alone, so where the suite is
+     * and where its measurements are kept are facts about this project rather
+     * than about a caller — five commands used to repeat the first of them.
+     *
+     * @param string $root The project's own directory
+     *
+     * @return array<string, int> Milliseconds, keyed by each test file's path
+     *                            below tests/unit, sorted
      */
-    public static function countFor(array $sizes, int $bytesPerShard = self::BYTES_PER_SHARD): int
+    public static function weightsOf(string $root): array
     {
-        if ($bytesPerShard < 1) {
-            throw new InvalidArgumentException('A shard has to take on at least one byte.');
+        return self::weightsFor(
+            self::testFiles($root . '/tests/unit'),
+            self::costsRecorded($root . '/tests/.config/coverage-cost.json'),
+        );
+    }
+
+    /**
+     * What each test file weighs: what it was measured at, where that is known.
+     *
+     * **This is the whole of the packing's knowledge.** {@see self::split()}
+     * gives the heaviest file to the lightest shard, and until 07.12.2026
+     * "heaviest" meant bytes of test code. Measured on the run of that day,
+     * that proxy predicts the real cost at +0.61 and is wrong by up to a
+     * factor of 66 — and the error is structural rather than noise:
+     * `Backend/MemoryPropertyStorageTest.php` is 604 bytes and costs 1.088 s,
+     * because it inherits twenty cases from a contract, and a file's size
+     * cannot see an inherited case.
+     *
+     * **A test file nobody has measured weighs what all but the dearest tenth
+     * come in under**, and the asymmetry is the argument rather than the
+     * typical case: guessing low puts an expensive newcomer onto the shard
+     * that is already the slowest, which is the failure this packing exists to
+     * fix, while guessing high costs that one shard a little other work. Not
+     * the dearest file either — that is 17.7 s here, and one unmeasured file
+     * would fill a shard on its own. Every coverage run rewrites the table, so
+     * a guess is temporary by construction.
+     *
+     * **With no table at all the sizes are used**, at
+     * {@see self::MILLISECONDS_PER_KILOBYTE}. That is not a second packing but
+     * a worse estimate of the same quantity, and it is here for the one case
+     * that would otherwise have no way out: the table is written **by** a
+     * coverage run, so a tree that has lost it has to be able to run one in
+     * order to get it back. A split that refused to start would be a deadlock.
+     *
+     * **And it is this suite that decides what there is.** A measurement for a
+     * file the suite no longer holds is passed over: a weight for a file no
+     * shard runs would buy a shard a budget it never spends.
+     *
+     * @param array<string, int> $sizes Bytes, keyed by path
+     * @param array<string, int> $costs Milliseconds, keyed by path
+     *
+     * @return array<string, int>
+     */
+    public static function weightsFor(array $sizes, array $costs): array
+    {
+        $weights = [];
+
+        if ($costs === []) {
+            foreach ($sizes as $file => $size) {
+                $weights[$file] = intdiv($size * self::MILLISECONDS_PER_KILOBYTE, 1000);
+            }
+
+            return $weights;
         }
 
-        return max(1, min((int) ceil(array_sum($sizes) / $bytesPerShard), count($sizes)));
+        $guess = self::dearerThanATenth($costs);
+
+        foreach (array_keys($sizes) as $file) {
+            $weights[$file] = $costs[$file] ?? $guess;
+        }
+
+        return $weights;
+    }
+
+    /**
+     * The figure that all but the dearest tenth of the measured files come in
+     * under.
+     *
+     * @param non-empty-array<string, int> $costs
+     */
+    private static function dearerThanATenth(array $costs): int
+    {
+        // `rsort` discards the keys itself, so there is nothing to take the
+        // values of first.
+        rsort($costs);
+
+        // **A slice of one, summed, is that one** — and a sum needs no proof
+        // that the slice is not empty, where an index would need one that no
+        // test could tell from `true`. As many files are dearer than this
+        // figure as a tenth of the suite, and there is always at least one
+        // left to take, because a tenth of a list is shorter than the list.
+        return array_sum(array_slice($costs, intdiv(count($costs), 10), 1));
+    }
+
+    /**
+     * The measurements this project has recorded, where it has recorded any.
+     *
+     * **Nothing recorded is an answer rather than a failure**, for the reason
+     * {@see self::weightsFor()} gives. Anything else in the file is refused by
+     * the rule that refuses a shard's own figures, and by name.
+     *
+     * @throws InvalidArgumentException If the file holds something that is no
+     *                                  measurement
+     *
+     * @return array<string, int>
+     */
+    public static function costsRecorded(string $file): array
+    {
+        if (!is_file($file)) {
+            return [];
+        }
+
+        return self::measurementsIn($file);
+    }
+
+    /**
+     * @param array<string, int> $weights
+     */
+    public static function countFor(array $weights, int $millisecondsPerShard = self::MILLISECONDS_PER_SHARD): int
+    {
+        if ($millisecondsPerShard < 1) {
+            throw new InvalidArgumentException('A shard has to take on at least one millisecond.');
+        }
+
+        return max(1, min((int) ceil(array_sum($weights) / $millisecondsPerShard), count($weights)));
     }
 
     /**
@@ -339,11 +513,11 @@ final class TestShards
      * Ties are broken by path and by shard number, so every machine arrives at
      * the same split — each shard works it out for itself.
      *
-     * @param array<string, int> $sizes
+     * @param array<string, int> $weights
      *
      * @return list<list<string>>
      */
-    public static function split(array $sizes, int $count): array
+    public static function split(array $weights, int $count): array
     {
         if ($count < 1) {
             throw new InvalidArgumentException('There has to be at least one shard.');
@@ -351,19 +525,19 @@ final class TestShards
 
         $files = [];
 
-        foreach ($sizes as $file => $size) {
-            $files[] = ['file' => $file, 'size' => $size];
+        foreach ($weights as $file => $weight) {
+            $files[] = ['file' => $file, 'weight' => $weight];
         }
 
-        usort($files, static fn (array $a, array $b): int => [$b['size'], $a['file']] <=> [$a['size'], $b['file']]);
+        usort($files, static fn (array $a, array $b): int => [$b['weight'], $a['file']] <=> [$a['weight'], $b['file']]);
 
         $shards = array_fill(0, $count, []);
-        $weights = array_fill(0, $count, 0);
+        $carried = array_fill(0, $count, 0);
 
         foreach ($files as $file) {
-            $lightest = self::lightest($weights);
+            $lightest = self::lightest($carried);
             $shards[$lightest][] = $file['file'];
-            $weights[$lightest] = ($weights[$lightest] ?? 0) + $file['size'];
+            $carried[$lightest] = ($carried[$lightest] ?? 0) + $file['weight'];
         }
 
         return $shards;
@@ -387,9 +561,13 @@ final class TestShards
      * Where the report of one test file of a shard goes.
      *
      * **Named after the test file rather than after its place in the shard.**
-     * Packing is by file size, so a place moves whenever any test file grows —
-     * {@see self::filesFor()} carries the afternoon that cost — and a part
-     * that says which file wrote it is a part somebody can read.
+     * A place moves whenever the packing changes — {@see self::filesFor()}
+     * carries the afternoon that cost — and a part that says which file wrote
+     * it is a part somebody can read.
+     *
+     * Since 07.12.2026 the packing is by measured cost rather than by file
+     * size, so a DocBlock no longer moves anything; what moves a place now is
+     * a fresh table of measurements, which is rarer and visible in a diff.
      *
      * Only the forward slash is flattened, because that is the only separator
      * a name here can carry: {@see self::testFiles()} turns the walk's
@@ -418,13 +596,13 @@ final class TestShards
      * What a test file costs under path coverage is neither its size nor its
      * plain run time. Measured over all 229 files of the suite on
      * 01.12.2026, its bytes predict its coverage cost at +0.58 and its run
-     * time without coverage at +0.14 — so {@see self::BYTES_PER_SHARD} packs
-     * by a weak proxy, and the plain run time is no proxy at all.
+     * time without coverage at +0.14 — so packing by size packed by a weak
+     * proxy, and the plain run time is no proxy at all.
      *
      * The one figure that is not a proxy is the one a coverage run takes
      * while it is making the measurement, and this run already gives every
      * test file a process of its own. So it writes down what each cost, and
-     * the next run packs by it.
+     * {@see self::weightsFor()} has packed by it since 07.12.2026.
      */
     public static function costsOf(string $directory, int $shard): string
     {
@@ -577,6 +755,15 @@ final class TestShards
                 ));
             }
 
+            if ($milliseconds >= self::MILLISECONDS_PER_RUN) {
+                throw new InvalidArgumentException(sprintf(
+                    '%s gives %s %d ms, longer than a whole CI run may take.',
+                    $file,
+                    $path,
+                    $milliseconds,
+                ));
+            }
+
             $measurements[(string) $path] = $milliseconds;
         }
 
@@ -589,10 +776,14 @@ final class TestShards
      * **This is where a place becomes a name, and it is here because it once
      * was not.** On 24.11.2026 a crash was narrowed to `4:2-3` and then
      * written down by reading those two places off a working tree whose own
-     * test files had grown in the meantime. Packing is by file size, so any
-     * such change reshuffles every shard: the names that went on record were
-     * two files that had never crashed together, and the mitigation built from
-     * them moved a file that was never in the way.
+     * test files had grown in the meantime. Packing was by file size then, so
+     * any such change reshuffled every shard: the names that went on record
+     * were two files that had never crashed together, and the mitigation built
+     * from them moved a file that was never in the way.
+     *
+     * Packing is by measured cost since 07.12.2026, so a place is steadier
+     * than it was — but it still moves with every fresh table, and a number is
+     * still a name only together with the tree it was counted in.
      *
      * **A number is a name only together with the tree it was counted in**, so
      * the resolution belongs beside the split rather than inside whatever is
@@ -607,14 +798,14 @@ final class TestShards
      * file that exists but is no `*Test.php` is in no shard either, so
      * measuring it would measure something no shard ever runs.
      *
-     * @param array<string, int> $sizes
+     * @param array<string, int> $weights
      *
      * @throws InvalidArgumentException If the target names nothing this suite
      *                                  holds
      *
      * @return list<string>
      */
-    public static function filesFor(string $target, array $sizes): array
+    public static function filesFor(string $target, array $weights): array
     {
         if (trim($target) === '') {
             throw new InvalidArgumentException(
@@ -626,12 +817,12 @@ final class TestShards
         // path: `4:2` names no slice this could take, and refusing it by name
         // says so more plainly than guessing which half was meant.
         if (preg_match('/^(\d+)(?::(\d+)-(\d+))?$/', $target, $asked) !== 1) {
-            return self::pathsIn($target, $sizes);
+            return self::pathsIn($target, $weights);
         }
 
-        $count = self::countFor($sizes);
+        $count = self::countFor($weights);
         $number = (int) $asked[1];
-        $shard = self::split($sizes, $count)[$number - 1]
+        $shard = self::split($weights, $count)[$number - 1]
             ?? throw new InvalidArgumentException(sprintf('There are %d shards.', $count));
 
         $from = (int) ($asked[2] ?? 1);
@@ -655,13 +846,13 @@ final class TestShards
      * what is being measured: two files crash in one process, and a report
      * that reordered them would not be the measurement that was made.
      *
-     * @param array<string, int> $sizes
+     * @param array<string, int> $weights
      *
      * @throws InvalidArgumentException If one of them is in no shard
      *
      * @return list<string>
      */
-    private static function pathsIn(string $target, array $sizes): array
+    private static function pathsIn(string $target, array $weights): array
     {
         $files = [];
 
@@ -670,7 +861,7 @@ final class TestShards
             // the next out of a URL, and neither is a different file.
             $file = ltrim(trim($path), '/');
 
-            if (!array_key_exists($file, $sizes)) {
+            if (!array_key_exists($file, $weights)) {
                 throw new InvalidArgumentException(sprintf('There is no %s under tests/unit.', $file));
             }
 

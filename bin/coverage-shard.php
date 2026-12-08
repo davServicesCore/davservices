@@ -103,8 +103,8 @@ require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/lib/ShardedCoverage.php';
 require __DIR__ . '/lib/TestShards.php';
 
-$sizes = TestShards::testFiles(__DIR__ . '/../tests/unit');
-$count = TestShards::countFor($sizes);
+$weights = TestShards::weightsOf(__DIR__ . '/..');
+$count = TestShards::countFor($weights);
 
 $wanted = $argv[1] ?? '';
 $number = (int) $wanted;
@@ -132,7 +132,7 @@ if ($wanted === 'all') {
     array_map('unlink', array_filter($stale, 'is_string'));
 }
 
-foreach (TestShards::split($sizes, $count) as $index => $shard) {
+foreach (TestShards::split($weights, $count) as $index => $shard) {
     $number = $index + 1;
 
     if ($wanted !== 'all' && $wanted !== (string) $number) {

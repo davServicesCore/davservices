@@ -49,7 +49,7 @@ if ($directory === '' || $clover === '') {
     exit(1);
 }
 
-$expected = TestShards::countFor(TestShards::testFiles(__DIR__ . '/../tests/unit'));
+$expected = TestShards::countFor(TestShards::weightsOf(__DIR__ . '/..'));
 $reports = glob($directory . '/*.cov');
 
 if ($reports === false) {
