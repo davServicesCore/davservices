@@ -337,14 +337,43 @@ final class Server
      */
     private function answer(Request $request): Response
     {
-        // Before anything acts on the request, because a condition the client
-        // put on it is about the request rather than about any one write
-        // inside it — and because this way the order does not depend on which
-        // plugins happen to be registered.
-        $this->conditions->refuseWhatDoesNotHold($request);
-
         $before = $this->events->emit(new BeforeMethod($request));
-        $response = $before->response() ?? $this->invoke($request);
+        $response = $before->response();
+
+        if ($response === null) {
+            // **RFC 4918 §8.5: "The server MUST do authorization checks
+            // before checking any HTTP conditional header."** The `If` header
+            // of §10.4 is one of those, and every authorisation check in this
+            // library hangs on the event above — so the place for the check is
+            // here: after the listeners have had the request, before the
+            // method acts on it.
+            //
+            // §8.1 says what is at stake. "Servers MUST return authorization
+            // errors in preference to other errors. This avoids leaking
+            // information about protected resources (e.g., a client that
+            // finds that a hidden resource exists by seeing a 423 Locked
+            // response to an anonymous request to the resource)." A `412` for
+            // an entity tag that did not match names the resource to a
+            // stranger as surely as that `423` does.
+            //
+            // The order does now depend on which plugins are registered, and
+            // that is the price the sentence sets: a check placed ahead of
+            // them to be independent of them would be placed ahead of the
+            // authorisation as well.
+            //
+            // **A listener that has answered is left with its answer.** The
+            // condition guards a request this server is about to carry out,
+            // and where a plugin took the method over there is nothing left
+            // for it to guard; overruling that answer with a precondition
+            // failure would put §8.1 the wrong way round again for every
+            // plugin that refuses by answering rather than by raising. What
+            // it costs is that an `If` header on such a request goes
+            // unevaluated — {@see \DavServices\Plugin\Browser}, listing a
+            // collection it answers itself, is the one shipped example.
+            $this->conditions->refuseWhatDoesNotHold($request);
+
+            $response = $this->invoke($request);
+        }
 
         return $this->events->emit(new AfterMethod($request, $response))->response();
     }
