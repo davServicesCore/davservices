@@ -16,6 +16,7 @@ namespace DavServices\Tests\Unit\Dav;
 use DavServices\Dav\Event\AfterMethod;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\ExceptionRaised;
+use DavServices\Dav\Event\StateTokensRequested;
 use DavServices\Dav\Server;
 use DavServices\Dav\Tree;
 use DavServices\Event\EventEmitter;
@@ -165,6 +166,131 @@ final class ServerTest extends TestCase
         $server->onMethod('GET', static fn (): Response => new Response(200, body: 'sent after all'));
 
         self::assertSame('sent after all', $server->handle(new Request('GET', '/x'))->body());
+    }
+
+    /**
+     * **RFC 4918 §8.5: "The server MUST do authorization checks before
+     * checking any HTTP conditional header."** The one conditional header
+     * this server checks itself is the WebDAV `If` of §10.4, and the seam
+     * every authorisation check hangs on is {@see BeforeMethod} — so the
+     * header has to be read after that event and not before it.
+     *
+     * §8.1 says why in the same breath: "Servers MUST return authorization
+     * errors in preference to other errors. This avoids leaking information
+     * about protected resources (e.g., a client that finds that a hidden
+     * resource exists by seeing a 423 Locked response to an anonymous request
+     * to the resource)." A `412` for an entity tag that did not match is the
+     * same leak by another route: it tells a stranger the resource is there,
+     * and even what state it is not in.
+     */
+    public function testAnAuthorisationRefusalIsAnsweredInPreferenceToAConditionThatFailed(): void
+    {
+        $events = new EventEmitter();
+        $events->on(BeforeMethod::class, static function (): void {
+            throw new Forbidden('You may not read this.');
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => new Response(200));
+
+        $response = $server->handle(new Request(
+            'GET',
+            '/hidden.txt',
+            headers: new Headers(['If' => '(["a tag nothing here has ever had"])']),
+        ));
+
+        self::assertSame(403, $response->status());
+    }
+
+    /**
+     * And the other way round: with nobody refusing, the condition is still
+     * the condition. §8.5 moves the check; it does not drop it.
+     */
+    public function testAConditionThatFailedStillRefusesTheRequestWhereNobodyElseDoes(): void
+    {
+        $server = $this->server();
+        $server->onMethod('GET', static fn (): Response => new Response(200));
+
+        $response = $server->handle(new Request(
+            'GET',
+            '/hidden.txt',
+            headers: new Headers(['If' => '(["a tag nothing here has ever had"])']),
+        ));
+
+        self::assertSame(412, $response->status());
+    }
+
+    /**
+     * The whole order in one case: every listener, then the conditions, then
+     * the method. The conditions announce themselves by asking what state
+     * tokens the path is in — {@see \DavServices\Dav\Precondition\RequestConditions}
+     * does that through an event, so a test can watch it happen without
+     * reaching inside.
+     *
+     * The token is contributed, so the condition holds and the handler runs.
+     * A failing one would end the request here and prove only half of the
+     * order.
+     */
+    public function testTheConditionsAreCheckedAfterTheListenersAndBeforeTheMethod(): void
+    {
+        $order = [];
+        $events = new EventEmitter();
+        $events->on(BeforeMethod::class, static function () use (&$order): void {
+            $order[] = 'listener';
+        });
+        $events->on(StateTokensRequested::class, static function (StateTokensRequested $event) use (&$order): void {
+            $order[] = 'conditions';
+            $event->add('opaquelocktoken:held-here');
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static function () use (&$order): Response {
+            $order[] = 'method';
+
+            return new Response(200);
+        });
+
+        $server->handle(new Request(
+            'GET',
+            '/file.txt',
+            headers: new Headers(['If' => '(<opaquelocktoken:held-here>)']),
+        ));
+
+        self::assertSame(['listener', 'conditions', 'method'], $order);
+    }
+
+    /**
+     * **A listener that has answered has answered.** The condition exists to
+     * guard a request this server is about to carry out; where a listener
+     * took the method over, there is nothing left for it to guard, and
+     * overruling that answer with a `412` would be §8.1 the wrong way round
+     * for every plugin that refuses by answering rather than by raising.
+     *
+     * What it costs is honest to state: an `If` header on a request a plugin
+     * answers itself — {@see \DavServices\Plugin\Browser} and its listing of
+     * a collection is the one shipped example — goes unevaluated. §8.5 asks
+     * for the check to come after authorisation, and a server cannot both
+     * place it there and still run it ahead of an answer that arrived at the
+     * same seam.
+     */
+    public function testAListenerThatAnswersLeavesTheConditionUnchecked(): void
+    {
+        $events = new EventEmitter();
+        $events->on(BeforeMethod::class, static function (BeforeMethod $event): void {
+            $event->answerWith(new Response(200, body: 'a listing this plugin built itself'));
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => new Response(500));
+
+        $response = $server->handle(new Request(
+            'GET',
+            '/collection/',
+            headers: new Headers(['If' => '(["a tag nothing here has ever had"])']),
+        ));
+
+        self::assertSame(200, $response->status());
+        self::assertSame('a listing this plugin built itself', $response->body());
     }
 
     public function testAListenerAfterTheMethodSeesTheAnswer(): void
