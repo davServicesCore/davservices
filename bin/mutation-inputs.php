@@ -63,7 +63,7 @@ if ($shards === false || $shards === []) {
 // A missing shard would leave Infection believing that nothing covers the
 // lines it held, and every mutant there would be "not covered" rather than
 // killed — the same silence this script exists to end.
-$wanted = TestShards::countFor(TestShards::testFiles(__DIR__ . '/../tests/unit'));
+$wanted = TestShards::countFor(TestShards::weightsOf(__DIR__ . '/..'));
 
 if (count($shards) !== $wanted) {
     fwrite(STDERR, sprintf(

@@ -46,13 +46,13 @@ if ($what === '' || $runs < 1) {
     exit(1);
 }
 
-$sizes = TestShards::testFiles(__DIR__ . '/../tests/unit');
+$weights = TestShards::weightsOf(__DIR__ . '/..');
 
 // **A place is resolved to names before anything is measured**, and
 // {@see TestShards::filesFor()} is where that happens so that it can have
 // cases. What is printed below is what was actually run.
 try {
-    $files = TestShards::filesFor($what, $sizes);
+    $files = TestShards::filesFor($what, $weights);
 } catch (InvalidArgumentException $refused) {
     fwrite(STDERR, $refused->getMessage() . "\n");
 

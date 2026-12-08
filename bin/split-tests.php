@@ -30,6 +30,6 @@ if (($argv[1] ?? '') !== 'matrix') {
     exit(1);
 }
 
-$count = TestShards::countFor(TestShards::testFiles(__DIR__ . '/../tests/unit'));
+$count = TestShards::countFor(TestShards::weightsOf(__DIR__ . '/..'));
 
 echo json_encode(range(1, $count), JSON_THROW_ON_ERROR), "\n";
