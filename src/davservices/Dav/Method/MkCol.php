@@ -85,11 +85,31 @@ final class MkCol
         }
 
         [$parentPath, $name] = Path::split($path);
+
+        // **RFC 4918 §8.1 before §9.3.1.** "Servers MUST return
+        // authorization errors in preference to other errors", and the
+        // conflict below is one of those others. The two answers together
+        // were the leak: a request into a collection that is there and may
+        // not be bound into is refused `403`, and the same request into a
+        // collection that is not there was answered `409` — **so comparing
+        // them told a stranger which of the two it was.** That is §8.1's own
+        // example with a different pair of codes.
+        //
+        // Each sentence keeps its own case. Whoever may not bind hears `403`
+        // either way; whoever may bind and finds nothing there still hears
+        // §9.3.1's `409`, which is the honest answer to the request they
+        // were allowed to make.
+        //
+        // It comes before the body is read, too, and that is the same
+        // sentence again: a malformed `MKCOL` body from somebody who may not
+        // create anything here is an authorisation error first and a bad
+        // request second.
+        $this->server->events()->emit(new BeforeBind($path));
+
         $parent = $this->server->tree()->collectionAt($parentPath);
 
         [$resourceTypes, $properties] = $this->whatWasAskedFor($request);
 
-        $this->server->events()->emit(new BeforeBind($path));
         $this->server->events()->emit(new BeforeCreateCollection($path, $resourceTypes));
 
         $refusal = $this->create($parent, $name, $resourceTypes, $properties);

@@ -112,9 +112,23 @@ final class Put
     private function create(string $path, Request $request): Response
     {
         [$parentPath, $name] = Path::split($path);
-        $parent = $this->server->tree()->collectionAt($parentPath);
 
+        // **RFC 4918 §8.1 before §9.7.1.** "Servers MUST return
+        // authorization errors in preference to other errors", and the
+        // conflict below is one of those others. The two answers together
+        // were the leak: a request into a collection that is there and may
+        // not be bound into is refused `403`, and the same request into a
+        // collection that is not there was answered `409` — **so comparing
+        // them told a stranger which of the two it was.** That is §8.1's own
+        // example with a different pair of codes.
+        //
+        // Each sentence keeps its own case. Whoever may not bind hears `403`
+        // either way; whoever may bind and finds nothing there still hears
+        // §9.7.1's `409`, which is the honest answer to the request they
+        // were allowed to make.
         $this->server->events()->emit(new BeforeBind($path));
+
+        $parent = $this->server->tree()->collectionAt($parentPath);
 
         $event = $this->server->events()->emit(new BeforeCreateFile($path, $request->body()->stream()));
         $etag = $parent->createFile($name, $event->content());
