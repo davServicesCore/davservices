@@ -32,13 +32,14 @@ require __DIR__ . '/lib/Scanner.php';
 /**
  * The memos the matrix speaks for, keyed by RFC number.
  *
- * Six more are still to come — RFC 4918, 3744, 4791, 6352, 6578 and 5545 —
- * and each is a chunk of its own, because a row is a claim and a claim has to
- * be checked against the code before it is written down.
+ * Five more are still to come — RFC 3744, 4791, 6352, 6578 and 5545 — and each
+ * is a chunk of its own, because a row is a claim and a claim has to be checked
+ * against the code before it is written down.
  *
  * @var array<string, string>
  */
 const COVERED = [
+    '4918' => 'HTTP Extensions for Web Distributed Authoring and Versioning',
     '6638' => 'CalDAV Scheduling',
 ];
 
