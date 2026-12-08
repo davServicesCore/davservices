@@ -38,6 +38,7 @@ use DavServices\Dav\INode;
 use DavServices\Dav\Method\Report;
 use DavServices\Dav\Report\ExpandProperty;
 use DavServices\Dav\Server;
+use DavServices\Event\EventEmitter;
 use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\NotFound;
@@ -100,6 +101,35 @@ use DavServices\Xml\Element;
  */
 final class Acl
 {
+    /**
+     * **RFC 4918 §8.1: "Servers MUST return authorization errors in
+     * preference to other errors."** The memo gives the reason and the
+     * example in the same breath: "This avoids leaking information about
+     * protected resources (e.g., a client that finds that a hidden resource
+     * exists by seeing a 423 Locked response to an anonymous request to the
+     * resource)."
+     *
+     * That example is this library's own arrangement. {@see \DavServices\Plugin\Locks}
+     * listens to the same write seams as the guards below, and until
+     * 08.12.2026 both took {@see EventEmitter::DEFAULT_PRIORITY}: measured on
+     * an anonymous `PUT` to a path somebody else held, registering the lock
+     * plugin first answered `423` and registering this one first answered
+     * `403`. **An answer RFC 4918 settles was decided by the order two lines
+     * happened to be written in** — and the leaking order was the one this
+     * repository wrote down itself.
+     *
+     * So the order is set here rather than by whoever wires the application
+     * together, for the reason {@see \DavServices\Dav\Method\Report} gives
+     * for its own: it decides an answer rather than a convenience.
+     *
+     * **What it does not promise.** A listener that names a lower number
+     * still runs earlier. That is deliberate: a deployment which has said
+     * out loud that something comes first is making a choice, and silently
+     * outranking it would be this library deciding what a deployment already
+     * decided. What is closed is the case where nobody chose anything.
+     */
+    private const BEFORE_EVERY_OTHER_GUARD = EventEmitter::DEFAULT_PRIORITY - 1;
+
     private const SUPPORTED = '{DAV:}supported-privilege-set';
 
     private const CURRENT_USER = '{DAV:}current-user-privilege-set';
@@ -191,7 +221,7 @@ final class Acl
     {
         $events = $this->server->events();
 
-        $events->on(BeforeMethod::class, $this->guardTheRequest(...));
+        $events->on(BeforeMethod::class, $this->guardTheRequest(...), self::BEFORE_EVERY_OTHER_GUARD);
         $events->on(OptionsRequested::class, $this->announce(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
 
@@ -199,11 +229,25 @@ final class Acl
         // Nothing here reaches into a method class — the same as the lock
         // enforcement of P3-04, and for the same reason: a write that could
         // not be caught would mean a missing seam, not a special case.
-        $events->on(BeforeWriteContent::class, $this->guardWritingContent(...));
-        $events->on(BeforeBind::class, $this->guardBinding(...));
-        $events->on(BeforeUnbind::class, $this->guardUnbinding(...));
-        $events->on(BeforeMove::class, $this->guardMoving(...));
-        $events->on(PropertiesChanging::class, $this->guardChangingProperties(...));
+        //
+        // **Each of them ahead of every other guard on the same seam**, for
+        // the reason {@see self::BEFORE_EVERY_OTHER_GUARD} gives. The refusal
+        // a client is owed is the one about its rights, and a `423` reaching
+        // it first would have told it the resource is there.
+        // Written out one by one rather than walked over a map of seam to
+        // guard: the emitter's `on()` is generic in the event class, and a
+        // loop hands it the union of five, which pairs every seam with every
+        // guard and is a type error in all but five of the twenty-five.
+        $events->on(BeforeWriteContent::class, $this->guardWritingContent(...), self::BEFORE_EVERY_OTHER_GUARD);
+        $events->on(BeforeBind::class, $this->guardBinding(...), self::BEFORE_EVERY_OTHER_GUARD);
+        $events->on(BeforeUnbind::class, $this->guardUnbinding(...), self::BEFORE_EVERY_OTHER_GUARD);
+        $events->on(BeforeMove::class, $this->guardMoving(...), self::BEFORE_EVERY_OTHER_GUARD);
+        $events->on(PropertiesChanging::class, $this->guardChangingProperties(...), self::BEFORE_EVERY_OTHER_GUARD);
+
+        // **Not this one**, and the difference is what the priority is for.
+        // Concealing a member is not a refusal competing with another
+        // refusal; it is a narrowing of an answer, and whoever else narrows
+        // the same listing has as much right to be heard first.
         $events->on(ListingMembers::class, $this->concealWhatMayNotBeRead(...));
 
         // And the one check that hangs on no seam of its own, because the
