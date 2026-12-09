@@ -390,9 +390,22 @@ final class Locks
         }
 
         [$parentPath, $name] = Path::split($path);
-        $parent = $this->server->tree()->collectionAt($parentPath);
 
+        // **RFC 4918 §8.1 before §9.10.6.** Asking the tree for the collection
+        // first answered `409` for a client that may not bind here at all, and
+        // said in doing so that the collection is missing: §8.1's own pair, in
+        // the plugin that reserves a name rather than in a method.
+        //
+        // Nothing is displaced. §9.10.6 only *lists* the `409`, and the one
+        // MUST in that entry — "The server MUST NOT create those intermediate
+        // collections automatically" — is untouched, because no ancestor is
+        // created here either way. §9.10.4 and §7.3 both put their MUST behind
+        // "a **successful** LOCK", which a request refused for want of
+        // `DAV:bind` (RFC 3744 §3.9) is not — the reading #194 gave §9.7.1's
+        // "would result in the creation of a resource".
         $this->server->events()->emit(new BeforeBind($path));
+
+        $parent = $this->server->tree()->collectionAt($parentPath);
 
         $parent->createFile($name);
 
