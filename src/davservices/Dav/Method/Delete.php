@@ -180,6 +180,51 @@ final class Delete
     private function remove(string $path, INode $node): array
     {
         try {
+            // **The question cannot wait for the seam, and only a collection
+            // has anything to lose by waiting.** The walk goes deepest first,
+            // so by the time {@see BeforeUnbind} is raised for this
+            // collection — where `Plugin\Acl` asks whether it may be taken
+            // out of the collection above it — its members have gone. A
+            // request answered `403` had emptied it first: measured on
+            // 09.12.2026 with `DAV:unbind` granted on `coll` and not on the
+            // root, `DELETE /coll` answered `403` and `coll/inside.ics` was
+            // destroyed.
+            //
+            // **§9.6.1 permits that `403` only for a request that got
+            // nowhere**: "The server MAY return a 4xx status response, rather
+            // than a 207, if the request failed completely." Where the
+            // members are gone the request did not fail completely, and the
+            // `403` said nothing of the sort — while the section's own form
+            // for a partial failure, a `207` naming "which internal resources
+            // could NOT be deleted", was not what came back either. It also
+            // asks the end state to hold together: "When the DELETE method
+            // has completed processing, it MUST result in a consistent URL
+            // namespace."
+            //
+            // `Dav\Method\Transfer` writes the same argument for its own end
+            // of the problem: "Asked before anything is removed … a request
+            // that was never going to work would have taken it with it."
+            //
+            // **The seam itself does not move.** Deepest first is its own
+            // decision, with its own reason — a refusal further down is met
+            // while everything above it is still there to keep that member
+            // reachable — and every listener on it sees each node immediately
+            // before it goes. What moves ahead of the descent is the
+            // question, asked through the helper #196 added for the `404`,
+            // which answers `null` for the root because the root is a member
+            // of nothing.
+            //
+            // A file is asked nothing here: it has no members to lose, so the
+            // seam's own answer is still in time, and asking twice where once
+            // is enough would charge a deployment's resolver for nothing.
+            if ($node instanceof ICollection) {
+                $refusal = $this->refusalOfRemovingFrom($path);
+
+                if ($refusal !== null) {
+                    throw $refusal;
+                }
+            }
+
             $failures = $this->removeMembersOf($path, $node);
 
             if ($failures !== []) {
