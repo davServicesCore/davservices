@@ -156,8 +156,14 @@ in — the file would simply be somewhere else.
 
 Two things are worth knowing before switching it on. **`DAV:bind` and
 `DAV:unbind` belong to the collection**, not to the member (§3.9, §3.10):
-creating a file is a change to the collection it appears in. And **hiding is
-two things** — refusing to read a resource is half of it, the other half is
+creating a file is a change to the collection it appears in. The root is asked
+about **itself** for `DAV:unbind`, because there is nothing above it to ask
+about and §3's first sentence leaves no room for an ability that no privilege
+controls — "Ability to perform a given method on a resource MUST be controlled
+by one or more privileges." So a `DELETE /` is refused `403` unless a
+deployment grants `DAV:unbind` on the root, and whether the root can then
+actually go is the backend's answer, as it is for any other node. And **hiding
+is two things** — refusing to read a resource is half of it, the other half is
 that the listing of its parent must not name it, or the client has been told
 it exists:
 
