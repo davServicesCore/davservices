@@ -23,6 +23,7 @@ use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\BeforeWriteContent;
+use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
@@ -217,6 +218,13 @@ final class Locks
             $asked->isDeep(),
             $asked->owner(),
             $this->endOf($now, $asked->seconds()),
+            // **Written down here or nowhere** (RFC 4918 §6.4). The identity
+            // of whoever is asking is a property of *this* request, and by the
+            // time the lock is used again that request is over — so the
+            // comparison the section's MUST asks for is only possible if the
+            // lock carries it. What the client wrote about itself goes in
+            // `DAV:owner` one line above and decides nothing.
+            $this->whoIsAsking(),
         );
 
         $this->locks->set($lock);
@@ -266,6 +274,8 @@ final class Locks
             // released where it was taken, because that is the resource the
             // client was told it holds.
             if ($lock->token() === $wanted && $lock->root() === $path) {
+                $this->refuseBreakingSomebodyElsesLock($lock, $path);
+
                 $this->locks->remove($lock);
 
                 return new Response(204);
@@ -273,6 +283,58 @@ final class Locks
         }
 
         throw new Conflict(sprintf('No lock of "%s" is held here.', $wanted), '{DAV:}lock-token-matches-request-uri');
+    }
+
+    /**
+     * **RFC 3744 §3.5 decides this one in so many words**, and it is the
+     * sentence this library used to read the other way round.
+     *
+     * > The DAV:unlock privilege controls the use of the UNLOCK method by a
+     * > principal other than the lock owner (the principal that created a lock
+     * > can always perform an UNLOCK). … A lock owner can always remove a lock
+     * > by issuing an UNLOCK with the correct lock token and authentication
+     * > credentials. That is, even if a principal does not have DAV:unlock
+     * > privilege, they can still remove locks they own. Principals other than
+     * > the lock owner can remove a lock **only if** they have DAV:unlock
+     * > privilege **and** they issue an UNLOCK with the correct lock token.
+     *
+     * **Both, not either.** `LockingUnderAclTest` recorded the opposite —
+     * "this server only ever removes a lock whose token was submitted, so the
+     * token is the proof and the privilege has nothing left to guard" — and
+     * the measurement of 09.12.2026 is that sentence from the other side: a
+     * second principal holding no privilege at all removed the first one's
+     * lock with nothing but its token, and heard `204`. RFC 4918 §6.4's second
+     * paragraph permits breaking a lock only as a privileged act, "for example,
+     * the resource owner or an administrator", and names this same privilege
+     * for it.
+     *
+     * So the question goes through the seam every other privilege question
+     * here goes through, which is also what makes the refusal a `403` carrying
+     * RFC 3744 §7.1.1's `DAV:need-privileges`: a client learns that it lacked
+     * `DAV:unlock` rather than that something is or is not there.
+     *
+     * **The creator is asked nothing**, because §3.5 says it may always
+     * remove its own lock — asking would refuse exactly the principal the
+     * sentence exempts. And a lock that names no creator is removed by
+     * whoever holds its token, for the reason {@see LockInfo::createdBy()}
+     * gives.
+     *
+     * @throws IHttpFailure Whatever the access control layer refuses breaking
+     *                      somebody else's lock with
+     */
+    private function refuseBreakingSomebodyElsesLock(LockInfo $lock, string $path): void
+    {
+        $creator = $lock->createdBy();
+
+        if ($creator === null || $creator === $this->whoIsAsking()) {
+            return;
+        }
+
+        $refusal = $this->server->events()->emit(new PrivilegeNeeded($path, '{DAV:}unlock'))->refusal();
+
+        if ($refusal !== null) {
+            throw $refusal;
+        }
     }
 
     /**
@@ -371,7 +433,71 @@ final class Locks
                     '{DAV:}lock-token-submitted',
                 );
             }
+
+            $this->refuseUnlessTakenByWhoeverIsAsking($lock);
         }
+    }
+
+    /**
+     * **RFC 4918 §6.4: the token is not the proof.**
+     *
+     * > The creator of a lock has special privileges to use the lock to modify
+     * > the resource. When a locked resource is modified, a server MUST check
+     * > that the authenticated principal matches the lock creator (in addition
+     * > to checking for valid lock token submission).
+     *
+     * "In addition to" is why this stands beside the token check rather than
+     * instead of it, and the section's last paragraph says what a server that
+     * only checked the token would be relying on: "Write access and other
+     * privileges MUST be enforced through normal privilege or authentication
+     * mechanisms, **not based on the possible obscurity of lock token
+     * values**". Measured on 09.12.2026 before this guard, with two principals
+     * both holding `DAV:all`: a `PUT` carrying the other one's token answered
+     * `204` and wrote the file.
+     *
+     * **A lock that names no creator is used by whoever holds its token**,
+     * which is the same rule rather than an exception to it — see
+     * {@see LockInfo::createdBy()} for why a server that guessed would be
+     * refusing its own clients.
+     *
+     * **The refusal names no precondition.** RFC 4918 §16 defines
+     * `DAV:lock-token-submitted` for a request where "a lock token should have
+     * been submitted", and this one submitted one: naming it would tell the
+     * client to do the thing it had just done. Nor is this a `403` — RFC 3744
+     * §3 ties that code to privileges, "Ability to perform a given method on a
+     * resource MUST be controlled by one or more privileges", and §3's list
+     * has none for being a lock's creator, so a `403` would send a client
+     * looking for a grant that cannot be given. What is true is that the
+     * resource is locked against this principal, which is what `423` says.
+     *
+     * @throws Locked If somebody else took the lock whose token was submitted
+     */
+    private function refuseUnlessTakenByWhoeverIsAsking(LockInfo $lock): void
+    {
+        $creator = $lock->createdBy();
+
+        if ($creator === null || $creator === $this->whoIsAsking()) {
+            return;
+        }
+
+        throw new Locked(sprintf('"%s" is held by somebody else, and a lock is not transferable.', $lock->root()));
+    }
+
+    /**
+     * Whoever the server says is asking, or null where it says nobody.
+     *
+     * The same question `Plugin\Acl` asks, through the same event, so that the
+     * identity a lock is compared against is the identity every other check
+     * uses — {@see \DavServices\Dav\Event\CurrentPrincipalRequested} says why
+     * there is one question and one place to answer it.
+     */
+    private function whoIsAsking(): ?string
+    {
+        if ($this->request === null) {
+            return null;
+        }
+
+        return $this->server->events()->emit(new CurrentPrincipalRequested($this->request))->principal();
     }
 
     /**
@@ -386,6 +512,18 @@ final class Locks
 
         foreach ($this->locks->locksOn($path, $now) as $held) {
             if (in_array($held->token(), $tokens, true)) {
+                // **A refresh is using the lock, and §6.4's first sentence is
+                // about using it**: "The creator of a lock has special
+                // privileges to use the lock to modify the resource."
+                // §9.10.2 says who may refresh one nothing at all, so the
+                // sentence that does speak to it decides, rather than a second
+                // rule invented for the same lock. Measured on 09.12.2026
+                // before this guard: a second principal refreshed the first
+                // one's lock and heard `200` — which would have let it hold a
+                // resource locked for as long as it liked against the very
+                // principal that took the lock.
+                $this->refuseUnlessTakenByWhoeverIsAsking($held);
+
                 $refreshed = $held->until($this->endOf($now, LockRequest::secondsAsked($request->headers())));
 
                 $this->locks->set($refreshed);

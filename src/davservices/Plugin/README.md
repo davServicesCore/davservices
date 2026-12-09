@@ -143,10 +143,19 @@ that may not change a file could still take a lock on it and stop everybody
 who may — a denial of service in three lines of curl. What it needs depends
 on what is there: `DAV:write-content` for a resource that exists,
 `DAV:bind` for one it would create (RFC 4918 §9.10.4), which the bind seam
-asks for anyway. **`UNLOCK` needs nothing:** RFC 3744 §3.5 gives
-`DAV:unlock` for breaking somebody else's lock, and this server has no way
-to break one — it only ever removes a lock whose token was submitted, so the
-token is the proof.
+asks for anyway.
+
+**An `UNLOCK` by somebody other than the principal that took the lock needs
+`DAV:unlock`** (RFC 3744 §3.5), and until 09.12.2026 this said the opposite:
+"`UNLOCK` needs nothing … this server has no way to break one — it only ever
+removes a lock whose token was submitted, so the token is the proof." §3.5
+says the token is **not** the proof — "Principals other than the lock owner
+can remove a lock only if they have DAV:unlock privilege **and** they issue an
+UNLOCK with the correct lock token" — and measured that day, a second
+principal holding nothing removed the first one's lock with its token alone.
+Whoever took the lock still needs no privilege for it, which is the other
+sentence of the same paragraph. A lock taken where the server knew of no
+principal names nobody and is released by whoever holds its token, as before.
 
 **A `MOVE` needs `DAV:unbind` where it came from**, and it needs a rule of
 its own to get it: a move is deliberately neither a removal nor a creation
