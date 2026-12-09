@@ -17,11 +17,13 @@ use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\AfterCreateCollection;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\BeforeCreateCollection;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IExtendedCollection;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\MethodNotAllowed;
 use DavServices\Exception\UnsupportedMediaType;
 use DavServices\Http\Request;
@@ -71,6 +73,7 @@ final class MkCol
     /**
      * Creates the collection the request names.
      *
+     * @throws IHttpFailure If whoever is asking may not bind here
      * @throws MethodNotAllowed If something is at that path already
      * @throws Conflict If the collection it would go in is not there
      * @throws UnsupportedMediaType If the body is not an extended `MKCOL`
@@ -80,11 +83,29 @@ final class MkCol
     {
         $path = $this->server->path($request);
 
-        if ($this->server->tree()->exists($path)) {
-            throw new MethodNotAllowed('There is something at that path already.');
-        }
-
         [$parentPath, $name] = Path::split($path);
+
+        if ($this->server->tree()->exists($path)) {
+            // **RFC 4918 §8.1 before §9.3.1.** §9.3 asks for a failure and
+            // names no code — "If the Request-URI is already mapped to a
+            // resource, then the MKCOL MUST fail" — and a `403` is a failure.
+            // The `405` is §9.3.1 describing a status code, not a sentence
+            // about which error wins, so the MUST is kept either way.
+            //
+            // **The pair was the leak.** Where the path is free, whoever may
+            // not bind is refused `403` at the seam below; where something is
+            // there already it was `405`, and the two together said so.
+            //
+            // The same question the seam asks, on the same collection: RFC
+            // 3744 §3.9 puts `DAV:bind` on the collection the new member
+            // would go into. Asked as {@see PrivilegeNeeded} because nothing
+            // is being bound here, and a seam says that it is.
+            $refusal = $this->server->events()->emit(
+                new PrivilegeNeeded($parentPath, '{DAV:}bind'),
+            )->refusal();
+
+            throw $refusal ?? new MethodNotAllowed('There is something at that path already.');
+        }
 
         // **RFC 4918 §8.1 before §9.3.1.** "Servers MUST return
         // authorization errors in preference to other errors", and the
