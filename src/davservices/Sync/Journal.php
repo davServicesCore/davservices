@@ -161,7 +161,9 @@ final class Journal implements IRevisions
      *
      * **An overwriting `MOVE` or `COPY` is a change and not a removal**, and
      * that falls out rather than being arranged: what was at the destination
-     * is removed through the node itself, which raises nothing, and then
+     * is removed through the node itself, which raises none of these four
+     * events — `Dav\Method\Transfer` asks after the privilege that removal
+     * costs, and a question is not a seam this journal listens on — and then
      * {@see AfterBind} records the new mapping. §3.5.1 asks for precisely that
      * answer — "In the case where a mapping between a member URL and the
      * target collection was removed, then a new mapping with the same URI was
