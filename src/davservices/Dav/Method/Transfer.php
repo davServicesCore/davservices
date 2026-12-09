@@ -15,6 +15,7 @@ namespace DavServices\Dav\Method;
 
 use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\BeforeBind;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Server;
 use DavServices\Event\IEvent;
 use DavServices\Exception\BadGateway;
@@ -25,6 +26,7 @@ use DavServices\Exception\NotFound;
 use DavServices\Exception\PreconditionFailed;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
+use DavServices\Uri\Path;
 use DavServices\Xml\MultiStatus;
 
 /**
@@ -275,10 +277,53 @@ abstract class Transfer
      * RFC 4918 §9.8.4: what is at the destination is removed first, as a
      * `DELETE` of infinite depth would remove it.
      *
-     * @throws IHttpFailure If it will not go
+     * @throws IHttpFailure If whoever is asking may not take it away, or it
+     *                      will not go
      */
     private function makeRoom(string $to): void
     {
+        // **§9.8.4 does not say "removed", it says `DELETE`**: "If a resource
+        // exists at the destination and the Overwrite header is 'T', then
+        // prior to performing the copy, the server MUST perform a DELETE with
+        // 'Depth: infinity' on the destination resource." §9.9.3 hands a
+        // `MOVE` the same sentence — "the destination resource will be
+        // DELETEd as a side-effect of the MOVE operation".
+        //
+        // A `DELETE` asks RFC 3744 §3.10's `DAV:unbind` of the collection the
+        // member is taken out of, so an overwrite that asks for less is not
+        // performing a `DELETE`: it is doing what a `DELETE` does without
+        // being one. Measured anonymously on 09.12.2026, one resource and two
+        // ways to destroy it — `DELETE /coll/taken.ics` answered `403`, and a
+        // `COPY` naming that path in its `Destination` answered `204`
+        // (R-ACL-05).
+        //
+        // **The question and not the seam.** {@see
+        // \DavServices\Dav\Event\BeforeUnbind} is where `Plugin\Acl` asks it,
+        // and raising that here would promise more than this keeps: a
+        // transfer names its destination once at each seam, never a member
+        // below it, because {@see \DavServices\Dav\Tree::copy()} does the
+        // walking — while a `DELETE` raises one for every member, deepest
+        // first. It would also be half a seam, as `Plugin\Scheduling` listens
+        // on it to remember the cancellations {@see
+        // \DavServices\Dav\Event\AfterUnbind} is to send. What an overwrite
+        // ought to mean to RFC 6638 §3.2.1.3 is a question of its own, and
+        // not one to settle by accident.
+        //
+        // The lock question was never the missing one: `Plugin\Locks` guards
+        // the bind seam above, which an overwrite has always raised, and a
+        // lock anywhere below the destination answers `423` there.
+        //
+        // The destination is never the root — {@see
+        // self::refuseAnImpossibleDestination()} has refused that already —
+        // so there is always a collection above it to ask about.
+        $refusal = $this->server->events()->emit(
+            new PrivilegeNeeded(Path::split($to)[0], '{DAV:}unbind'),
+        )->refusal();
+
+        if ($refusal !== null) {
+            throw $refusal;
+        }
+
         // What the tree kept about it is forgotten by the copy that follows:
         // it forgets the collection the destination lies in, and everything
         // below that with it.
