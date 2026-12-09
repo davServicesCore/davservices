@@ -17,6 +17,7 @@ use DavServices\Dav\Event\AfterCopy;
 use DavServices\Dav\Event\BeforeCopy;
 use DavServices\Event\IEvent;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Http\Request;
 
 /**
@@ -48,6 +49,19 @@ final class Copy extends Transfer
         if ($depth !== '0' && $depth !== 'infinity') {
             throw new BadRequest('A COPY goes 0 or infinity deep.');
         }
+    }
+
+    /**
+     * **Nothing, and this time the reason holds.** A `COPY` reads its source,
+     * that source is its request target, and `Plugin\Acl::READING` asks
+     * `DAV:read` on the request target before the method runs at all —
+     * measured `403` for a source that is not there. #195 corrected the same
+     * claim made about the **destination**, which that table does not cover,
+     * and the difference is which path the method names.
+     */
+    protected function refusalForASourceThatIsNotThere(string $from): ?IHttpFailure
+    {
+        return null;
     }
 
     protected function before(string $from, string $to): IEvent

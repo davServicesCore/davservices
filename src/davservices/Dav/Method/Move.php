@@ -15,9 +15,12 @@ namespace DavServices\Dav\Method;
 
 use DavServices\Dav\Event\AfterMove;
 use DavServices\Dav\Event\BeforeMove;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Event\IEvent;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Http\Request;
+use DavServices\Uri\Path;
 
 /**
  * Answers `MOVE`: the resource ends up somewhere else and is no longer where
@@ -54,6 +57,19 @@ final class Move extends Transfer
         if (self::depthOf($request) !== 'infinity') {
             throw new BadRequest('A MOVE takes what is below it with it.');
         }
+    }
+
+    /**
+     * A `MOVE` takes the resource out of the collection it is in, so RFC 3744
+     * §3.10's `DAV:unbind` on that collection is what it needs — the question
+     * `Plugin\Acl` asks at the move seam, and one that can be answered for a
+     * path holding nothing because it is about the collection above it.
+     */
+    protected function refusalForASourceThatIsNotThere(string $from): ?IHttpFailure
+    {
+        return $this->server->events()->emit(
+            new PrivilegeNeeded(Path::split($from)[0], '{DAV:}unbind'),
+        )->refusal();
     }
 
     protected function before(string $from, string $to): IEvent

@@ -77,7 +77,33 @@ abstract class Transfer
 
         // Asked for before anything else, so that a request naming nothing is
         // answered with a `404` rather than with a complaint about a header.
-        $this->server->tree()->node($from);
+        try {
+            $this->server->tree()->node($from);
+        } catch (NotFound $nothingThere) {
+            // **RFC 4918 §8.1 before HTTP's `404`.** "Servers MUST
+            // return authorization errors in preference to other
+            // errors. This avoids leaking information about protected
+            // resources." **Nothing asks for that `404`**: the status
+            // codes of this method list none, and RFC 9110 §15.5.5
+            // words the general case so as to permit the opposite
+            // outright — a `404` "indicates that the origin server did
+            // not find a current representation for the target resource
+            // **or is not willing to disclose that one exists**". So
+            // there is no sentence to weigh §8.1 against, not even a
+            // MAY.
+            //
+            // **The pair was the leak.** The same anonymous request
+            // against a path that holds nothing answered `404` and
+            // against one it may not touch `403`, so comparing the two
+            // said whether anything is there. Asked only here, where
+            // the path holds nothing: everywhere else the seam below
+            // asks, and asking twice would be two answers to one
+            // question.
+            //
+            // Which question that is differs between the two methods, so each
+            // answers it for itself — {@see self::refusalForASourceThatIsNotThere()}.
+            throw $this->refusalForASourceThatIsNotThere($from) ?? $nothingThere;
+        }
 
         $to = $this->destination($request);
 
@@ -141,6 +167,18 @@ abstract class Transfer
      * @throws BadRequest If the `Depth` is not one this method has
      */
     abstract protected function refuseADepthThisMethodDoesNotTake(Request $request): void;
+
+    /**
+     * Whatever the access control layer refuses this method's use of a source
+     * that is not there with, or null where nothing refuses it.
+     *
+     * **Only asked where the source holds nothing**, because that is the one
+     * case the seams cannot answer: they are given the node. What each method
+     * needs there is different — a `MOVE` takes the resource out of the
+     * collection it is in, a `COPY` only reads it — and a base class that
+     * guessed for both would be guessing about privileges.
+     */
+    abstract protected function refusalForASourceThatIsNotThere(string $from): ?IHttpFailure;
 
     /**
      * Raised before anything is carried over; a listener refuses by throwing.
