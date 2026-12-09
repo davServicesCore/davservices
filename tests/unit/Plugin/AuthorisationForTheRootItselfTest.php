@@ -15,9 +15,13 @@ namespace DavServices\Tests\Unit\Plugin;
 
 use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Method\Delete;
+use DavServices\Dav\Method\MkCol;
+use DavServices\Dav\Method\Move;
+use DavServices\Dav\Method\Put;
 use DavServices\Dav\Method\Report;
 use DavServices\Dav\Server;
 use DavServices\Dav\Tree;
+use DavServices\Http\Headers;
 use DavServices\Http\Request;
 use DavServices\Plugin\Acl;
 use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
@@ -60,9 +64,16 @@ use PHPUnit\Framework\TestCase;
  * each of which needed `DAV:unbind` on the root. **That reading is shut out by
  * an unqualified MUST**: an ability controlled by no privilege at all is
  * exactly what this sentence forbids. The same paragraph says what denial looks
- * like, twice over: "A principal with no privileges to a resource MUST be
- * denied any HTTP access to that resource", and "Servers MUST report a 403
- * 'Forbidden' error if access is denied".
+ * like, twice over — and each sentence has a clause that has to come with it:
+ * "A principal with no privileges to a resource MUST be denied any HTTP access
+ * to that resource, unless the principal matches an ACE constructed using the
+ * DAV:all, DAV:authenticated, or DAV:unauthenticated pseudo-principals", and
+ * "Servers MUST report a 403 'Forbidden' error if access is denied, except in
+ * the case where the privilege restricts the ability to know the resource
+ * exists, in which case 404 'Not Found' may be returned". The first widens who
+ * may be allowed, which is the resolver's answer and not this plugin's; the
+ * second puts a `404` in the `403`'s place where existence itself is the
+ * secret, which is R-ACL-06's question. **Neither of them is a `400`.**
  *
  * ## So the root is asked about itself
  *
@@ -188,6 +199,45 @@ final class AuthorisationForTheRootItselfTest extends TestCase
     }
 
     /**
+     * **The other two guards never see the root, and that is the method's
+     * doing rather than this plugin's.** {@see Acl::guardMoving()} splits
+     * `BeforeMove`'s source and {@see Acl::guardBinding()} splits
+     * `BeforeBind`'s path, both still unguarded against a root that cannot be
+     * split — so what keeps them from the `400` this case is about is that
+     * every request which would reach them with the root is refused before any
+     * seam is raised.
+     *
+     * Asserted as a parity rather than as a status, because a `403` from
+     * `Dav\Method\Transfer` and a `403` from this plugin look the same from
+     * outside: the same request answers the same way with access control
+     * switched off, so the refusal is not this plugin's.
+     */
+    public function testTheRootNeverReachesTheGuardsThatCannotSplitIt(): void
+    {
+        $granted = [self::ALICE => ['' => ['{DAV:}all'], 'notes.txt' => ['{DAV:}all']]];
+
+        foreach ([
+            ['MOVE', '/', ['Host' => 'dav.example', 'Destination' => 'http://dav.example/moved']],
+            ['MOVE', '/notes.txt', ['Host' => 'dav.example', 'Destination' => 'http://dav.example/']],
+            ['MKCOL', '/', []],
+            ['PUT', '/', []],
+        ] as [$method, $path, $headers]) {
+            [$guarded] = $this->server($granted, empty: false);
+            [$bare] = $this->bareServer(empty: false);
+
+            $withAcl = $guarded->handle(new Request($method, $path, new Headers($headers)));
+            $without = $bare->handle(new Request($method, $path, new Headers($headers)));
+
+            self::assertSame(
+                $without->status(),
+                $withAcl->status(),
+                sprintf('%s %s is answered by the method, not by the plugin', $method, $path),
+            );
+            self::assertNotSame(400, $withAcl->status());
+        }
+    }
+
+    /**
      * A deployment that guards nothing is charged nothing (R-ARC-02).
      */
     public function testWithoutAccessControlTheRootGoesAsItDid(): void
@@ -235,6 +285,9 @@ final class AuthorisationForTheRootItselfTest extends TestCase
 
         $server = new Server(new Tree($root));
         $server->onMethod('DELETE', (new Delete($server))(...));
+        $server->onMethod('MOVE', (new Move($server))(...));
+        $server->onMethod('MKCOL', (new MkCol($server))(...));
+        $server->onMethod('PUT', (new Put($server))(...));
 
         return [$server, $root];
     }

@@ -399,9 +399,17 @@ final class Acl
      * nothing to ask should step aside: "Ability to perform a given method on
      * a resource MUST be controlled by one or more privileges." An ability
      * controlled by no privilege at all is what that forbids. The same
-     * paragraph says what denial looks like — "A principal with no privileges
-     * to a resource MUST be denied any HTTP access to that resource", and
-     * "Servers MUST report a 403 'Forbidden' error if access is denied".
+     * paragraph says what denial looks like, and both of its sentences carry a
+     * clause that has to come with them: "A principal with no privileges to a
+     * resource MUST be denied any HTTP access to that resource, unless the
+     * principal matches an ACE constructed using the DAV:all,
+     * DAV:authenticated, or DAV:unauthenticated pseudo-principals" — which
+     * widens who may be allowed, and is the resolver's answer rather than this
+     * plugin's — and "Servers MUST report a 403 'Forbidden' error if access
+     * is denied, except in the case where the privilege restricts the ability
+     * to know the resource exists, in which case 404 'Not Found' may be
+     * returned", whose exception is R-ACL-06's open question. **Neither clause
+     * leaves room for a `400`.**
      *
      * And §3.10 is about a collection's membership: it "allows a method to
      * remove a member URL from the specified collection (for example via
