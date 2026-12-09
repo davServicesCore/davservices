@@ -19,10 +19,12 @@ use DavServices\Dav\Event\AfterWriteContent;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeWriteContent;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\IFile;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\MethodNotAllowed;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
@@ -89,6 +91,7 @@ final class Put
     /**
      * The file that is already at the path, or null where there is none.
      *
+     * @throws IHttpFailure If whoever is asking may not write that content
      * @throws MethodNotAllowed If something is there that is no file
      */
     private function existing(string $path): ?IFile
@@ -103,7 +106,27 @@ final class Put
             return $node;
         }
 
-        throw new MethodNotAllowed('A collection cannot be written over.');
+        // **RFC 4918 §8.1 before §9.7.2.** "Servers MUST return authorization
+        // errors in preference to other errors", and this `405` is one of
+        // those others — a weaker one than most, because §9.7.2 only permits
+        // it: "A PUT request to an existing collection MAY be treated as an
+        // error (405 Method Not Allowed)." A permission does not outrank a
+        // MUST, so what §8.1 settles is when the choice may be shown.
+        //
+        // **The pair was the leak.** A `PUT` to a path holding a file the
+        // asker may not write is refused `403` at the write seam below; the
+        // same `PUT` to a path holding a collection answered `405`, and
+        // comparing the two told a stranger which kind of thing is there.
+        //
+        // Asked as {@see PrivilegeNeeded} rather than at the write seam,
+        // because the seam is where content is written: a listener there
+        // validates the body, and one of them delivers scheduling messages.
+        // Nothing is written here, so nothing is told that it will be.
+        $refusal = $this->server->events()->emit(
+            new PrivilegeNeeded($path, '{DAV:}write-content'),
+        )->refusal();
+
+        throw $refusal ?? new MethodNotAllowed('A collection cannot be written over.');
     }
 
     /**
