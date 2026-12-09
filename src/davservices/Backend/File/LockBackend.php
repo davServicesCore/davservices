@@ -192,16 +192,27 @@ final class LockBackend implements ILockBackend
             $lock->attribute('deep') === 'yes',
             self::ownerIn($lock),
             $until === null ? null : new DateTimeImmutable($until),
+            // **A record written before this attribute existed answers null**,
+            // which is what it knows: nothing about who took the lock. See
+            // {@see LockInfo::createdBy()} for why that is read as "do not
+            // compare" rather than as "nobody".
+            $lock->attribute('created-by'),
         );
     }
 
     /**
      * What a lock looks like on a disc: one element a person can read, with
      * the owner as the XML the client sent.
+     *
+     * **Who took it is an attribute, not a child**, for two reasons. It is one
+     * name the server wrote rather than a document a client sent, and
+     * {@see self::ownerIn()} reads the owner as the element's only child —
+     * which a second child would quietly turn into a lie.
      */
     private static function document(LockInfo $lock): Element
     {
         $expires = $lock->expiresAt();
+        $createdBy = $lock->createdBy();
         $attributes = [
             'root' => $lock->root(),
             'token' => $lock->token(),
@@ -211,6 +222,10 @@ final class LockBackend implements ILockBackend
 
         if ($expires !== null) {
             $attributes['expires'] = $expires->format(DateTimeImmutable::ATOM);
+        }
+
+        if ($createdBy !== null) {
+            $attributes['created-by'] = $createdBy;
         }
 
         $document = new Element(self::LOCK . 'lock', $attributes);

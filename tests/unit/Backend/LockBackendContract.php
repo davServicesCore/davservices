@@ -273,6 +273,40 @@ abstract class LockBackendContract extends TestCase
         self::assertCount(1, $backend->locksOn('calendars/work.ics', $this->now()));
     }
 
+    /**
+     * **RFC 4918 §6.4 is only keepable if the store keeps it.** The MUST — "a
+     * server MUST check that the authenticated principal matches the lock
+     * creator" — compares a lock against the request that *uses* it, and by
+     * then the request that took it is over. Every store therefore hands back
+     * what it was given, or the check compares a lock against nothing.
+     */
+    public function testHandsBackWhoTookTheLock(): void
+    {
+        $backend = $this->backend();
+
+        $backend->set($this->lock('calendars/work.ics', createdBy: 'principals/alice'));
+
+        self::assertSame(
+            'principals/alice',
+            $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->createdBy(),
+        );
+    }
+
+    /**
+     * **And a lock that names nobody keeps naming nobody**, which is what a
+     * server without authentication writes and what a record from before this
+     * field looks like. A store that turned the one into the other would
+     * decide §6.4's comparison for it.
+     */
+    public function testALockThatNamesNobodyStaysThatWay(): void
+    {
+        $backend = $this->backend();
+
+        $backend->set($this->lock('calendars/work.ics'));
+
+        self::assertNull($this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->createdBy());
+    }
+
     public function testDropsALock(): void
     {
         $backend = $this->backend();
@@ -321,6 +355,7 @@ abstract class LockBackendContract extends TestCase
         LockScope $scope = LockScope::Exclusive,
         string $token = 'opaquelocktoken:one',
         ?string $until = null,
+        ?string $createdBy = null,
     ): LockInfo {
         return new LockInfo(
             $root,
@@ -329,6 +364,7 @@ abstract class LockBackendContract extends TestCase
             $deep,
             null,
             $until === null ? null : new DateTimeImmutable($until),
+            $createdBy,
         );
     }
 

@@ -55,18 +55,28 @@ use PHPUnit\Framework\TestCase;
  * So the check here is only for what exists. The other case is not an
  * oversight; it is the seam that was already right.
  *
- * ## Why `UNLOCK` needs no check at all
+ * ## ⚠ Why `UNLOCK` needs no check at all — **and why that was wrong**
  *
- * This was the open question, and the answer turned out to be short.
- * RFC 3744 §3.5 gives `DAV:unlock` for removing a lock **held by another
- * principal** — breaking a lock. **This server has no way to break one:**
- * `UNLOCK` only ever removes a lock whose token was submitted, so holding the
- * token is the proof of ownership, and the privilege has nothing left to
- * guard. A server that offered lock-breaking would need it; this one would be
- * adding a check for a door it has not built.
+ * This was the open question, and the answer here used to read: "RFC 3744
+ * §3.5 gives `DAV:unlock` for removing a lock held by another principal —
+ * breaking a lock. **This server has no way to break one:** `UNLOCK` only ever
+ * removes a lock whose token was submitted, so holding the token is the proof
+ * of ownership, and the privilege has nothing left to guard."
  *
- * That is written down rather than left as silence, because the next person
- * to read RFC 3744 §3.5 will wonder where `DAV:unlock` went.
+ * **The token is not the proof, and §3.5 says so in the same paragraph it was
+ * read from**: "Principals other than the lock owner can remove a lock **only
+ * if** they have DAV:unlock privilege **and** they issue an UNLOCK with the
+ * correct lock token." Both, not either — and the door this server was said
+ * not to have built was wide open: measured on 09.12.2026, a second principal
+ * holding no privilege at all removed the first one's lock with nothing but
+ * its token, and heard `204`.
+ *
+ * What is true is the other sentence of §3.5, and that is what the case below
+ * now holds: "even if a principal does not have DAV:unlock privilege, they can
+ * still remove locks they own." The case asks about **the principal that took
+ * the lock**, which is why it was green either way and why its name had to
+ * change to say which of the two it proves.
+ * {@see ALockOnlyItsCreatorMayUseTest} carries the other half.
  */
 // Named because asking this backend which locks hold a path runs
 // `LockInfo::covers()`: coverage is attributed by `CoversClass`, and
@@ -159,13 +169,14 @@ final class LockingUnderAclTest extends TestCase
     }
 
     /**
-     * **`UNLOCK` needs no privilege, and that is the finding rather than an
-     * omission.** RFC 3744 §3.5 gives `DAV:unlock` for breaking somebody
-     * else's lock; this server only ever removes a lock whose token was
-     * submitted, so the token is the proof and the privilege has nothing left
-     * to guard.
+     * **Whoever took the lock needs no privilege to release it**, which is
+     * RFC 3744 §3.5 in its own words: "even if a principal does not have
+     * DAV:unlock privilege, they can still remove locks they own." The lock
+     * here is taken and released by the same principal, which is what makes
+     * this the sentence it proves — somebody **else** needs `DAV:unlock`
+     * since 09.12.2026, and {@see ALockOnlyItsCreatorMayUseTest} holds that.
      */
-    public function testWhoeverHoldsTheTokenMayUnlockWithoutAnyPrivilege(): void
+    public function testWhoeverTookTheLockMayUnlockWithoutAnyPrivilege(): void
     {
         $server = $this->server($this->tree(), [
             'calendars/work.ics' => ['{DAV:}read', '{DAV:}write-content'],

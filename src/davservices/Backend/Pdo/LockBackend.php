@@ -138,7 +138,8 @@ final class LockBackend implements ILockBackend
             $this->run(sprintf('DELETE FROM %s WHERE token = ?', $this->table), [$lock->token()]);
             $this->run(
                 sprintf(
-                    'INSERT INTO %s (token, root, scope, deep, expires_at, owner) VALUES (?, ?, ?, ?, ?, ?)',
+                    'INSERT INTO %s (token, root, scope, deep, expires_at, owner, created_by)'
+                        . ' VALUES (?, ?, ?, ?, ?, ?, ?)',
                     $this->table,
                 ),
                 [
@@ -148,6 +149,7 @@ final class LockBackend implements ILockBackend
                     $lock->isDeep() ? 1 : 0,
                     $expires?->getTimestamp(),
                     $this->ownerAsText($lock->owner()),
+                    $lock->createdBy(),
                 ],
             );
 
@@ -248,6 +250,13 @@ final class LockBackend implements ILockBackend
     {
         $expires = $row['expires_at'] ?? null;
         $owner = $row['owner'] ?? null;
+        // **A row written before the column existed answers null**, and so
+        // does a table that has not been altered yet: this reads the key
+        // rather than the schema, so an un-migrated deployment keeps the
+        // answers it had instead of raising on every read. What null means is
+        // in {@see LockInfo::createdBy()} — not "nobody", but "nothing is
+        // known, so nothing is compared".
+        $createdBy = $row['created_by'] ?? null;
 
         return new LockInfo(
             (string) ($row['root'] ?? ''),
@@ -256,6 +265,7 @@ final class LockBackend implements ILockBackend
             (int) ($row['deep'] ?? 0) === 1,
             $owner === null ? null : $this->ownerFromText((string) $owner),
             $expires === null ? null : new DateTimeImmutable('@' . $expires),
+            $createdBy === null ? null : (string) $createdBy,
         );
     }
 

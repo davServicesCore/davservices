@@ -49,6 +49,10 @@ final class LockInfo
      *                                   itself, kept as it arrived
      * @param DateTimeImmutable|null $expiresAt When it ends; null for one
      *                                          taken with `Timeout: Infinite`
+     * @param string|null $createdBy The principal that took it, as the server
+     *                               authenticated it; null where the server
+     *                               knew of none. **Not `$owner`** — see
+     *                               {@see self::createdBy()}
      */
     public function __construct(
         private readonly string $root,
@@ -57,6 +61,7 @@ final class LockInfo
         private readonly bool $deep,
         private readonly Element|string|null $owner,
         private readonly ?DateTimeImmutable $expiresAt,
+        private readonly ?string $createdBy = null,
     ) {
     }
 
@@ -109,16 +114,42 @@ final class LockInfo
     }
 
     /**
+     * **Who took it, as the server authenticated them** (RFC 4918 §6.4).
+     *
+     * Not {@see self::owner()}, and the difference is the whole reason this
+     * exists. `DAV:owner` is "a description of the principal taking out a
+     * lock" that the **client** supplies (§14.17), kept here as it arrived: a
+     * client may write anything in it, so nothing may be decided by it. This
+     * is the identity the server established for the request the lock was
+     * taken in, which is what §6.4's MUST compares against — "a server MUST
+     * check that the authenticated principal matches the lock creator".
+     *
+     * **Null means the server knew of none**, and then nothing is compared:
+     * a deployment without authentication answers no principal at all
+     * (R-ARC-02 keeps locking working there), and §6.4's third paragraph
+     * leaves that case to the deployment — "There is no requirement for
+     * servers to accept LOCK requests from all users or from anonymous
+     * users". A record kept before this field existed reads the same way, and
+     * says as much as it knows: nothing.
+     */
+    public function createdBy(): ?string
+    {
+        return $this->createdBy;
+    }
+
+    /**
      * The same lock, held until later (RFC 4918 §9.10.2).
      *
-     * What a refresh is: the same token, the same reach, the same owner. A
-     * server that handed out a **new** lock would leave the old one standing,
-     * held by nobody, and the client would find its own resource locked
-     * against it until that one ran out.
+     * What a refresh is: the same token, the same reach, the same owner, and
+     * **the same creator** — a refresh does not change who took it, and one
+     * that forgot would hand a lock to whoever refreshed it. A server that
+     * handed out a **new** lock would leave the old one standing, held by
+     * nobody, and the client would find its own resource locked against it
+     * until that one ran out.
      */
     public function until(?DateTimeImmutable $expiresAt): self
     {
-        return new self($this->root, $this->token, $this->scope, $this->deep, $this->owner, $expiresAt);
+        return new self($this->root, $this->token, $this->scope, $this->deep, $this->owner, $expiresAt, $this->createdBy);
     }
 
     /**
