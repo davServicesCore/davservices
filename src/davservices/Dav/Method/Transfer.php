@@ -92,12 +92,31 @@ abstract class Transfer
         $mayOverwrite = self::mayOverwrite($request);
         $wasThereAlready = $this->server->tree()->exists($to);
 
+        // **RFC 4918 §10.6 settles its own order**, in the paragraph that asks
+        // for the `412`: "If a COPY or MOVE is not performed due to the value
+        // of the Overwrite header, the method MUST fail with a 412
+        // (Precondition Failed) status code. **The server MUST do
+        // authorization checks before checking this or any conditional
+        // header.**" It counts `Overwrite` among the conditional headers,
+        // which is §8.5's sentence about the `If` header a second time.
+        //
+        // **And the pair was the leak** §8.1 names: a client that may not
+        // write here heard `412` where the destination was taken and `403`
+        // where it was free, so the two together said what is there.
+        //
+        // Everything above this point is refused out of the request alone —
+        // a destination this server does not serve, one that lies inside the
+        // source, a `Depth` or an `Overwrite` this protocol does not have.
+        // None of those can leak what §8.1's own reason names, "information
+        // about protected resources", because none of them reads the tree;
+        // and the seams could not be reached without the destination the
+        // first of them works out.
+        $this->server->events()->emit($this->before($from, $to));
+        $this->server->events()->emit(new BeforeBind($to));
+
         if ($wasThereAlready && !$mayOverwrite) {
             throw new PreconditionFailed('Something is there already, and this request said not to replace it.');
         }
-
-        $this->server->events()->emit($this->before($from, $to));
-        $this->server->events()->emit(new BeforeBind($to));
 
         if ($wasThereAlready) {
             $this->makeRoom($to);
