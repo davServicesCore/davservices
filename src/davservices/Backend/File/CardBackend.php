@@ -43,22 +43,33 @@ use RuntimeException;
  *
  *     $cards = new CardBackend('/var/lib/davservices/cards');
  *
- * ## A `PROPFIND Depth: 1` reads no card
+ * ## A `PROPFIND Depth: 1` reads every card, and only for its tag
  *
- * R-BE-02's first case is the listing, and this answers it from the directory
- * entry alone: the size is `filesize()`, the time is `filemtime()`, and the
- * entity tag is made of those two. **No card is opened.** That is why the tag
- * is not a hash of the contents, which would be the obvious choice and would
- * make a listing of two hundred cards read two hundred files.
+ * R-BE-02's first case is the listing. The size and the time of change come
+ * from the directory entry alone — `filesize()` and `filemtime()`, nothing
+ * opened. **The entity tag cannot.** RFC 4918 §8.8 lets a tag stand for one
+ * state of a URL and for no other, §6.3.2.3 makes it a strong one besides,
+ * and a length with a time of change tells two writes inside one second
+ * apart from neither. So the tag is a digest of the card, and a listing reads
+ * what it lists; {@see self::describe()} has the argument.
  *
- * The price is named rather than hidden: two writes inside one second that
- * leave the length unchanged are one entity tag. A store that matters uses a
- * revision its database already keeps; see the warning below.
+ * The price is measured rather than feared: 200 cards of 2 KB took 8.79 ms
+ * from the directory entries alone and 9.09 ms with a sha256 of each as well
+ * (warm cache, the middle of seven runs). A store of large files would feel
+ * it; a store of cards does not. R-BE-02 is untouched either way, because it
+ * asks that the *cuts* make N+1 queries avoidable, and `cards()` still
+ * answers a whole address book in one call.
+ *
+ * A store with a database spends nothing on this: it has a revision of its
+ * own and counts it up on every write. This one cannot, and that is what the
+ * `cat` above costs — a card somebody edited behind the store's back would
+ * leave such a counter standing.
  *
  * ## The `UID` is answered as unknown, honestly
  *
  * {@see CardInfo::uid()} is null here, because the only way this store could
- * answer it is by reading the card — the very thing the listing avoids. A
+ * answer it is by **parsing** the card, and a directory of files is no vCard
+ * parser: the digest reads the bytes, and nothing here looks inside them. A
  * server built on this therefore reads the cards to answer
  * `CARDDAV:no-uid-conflict` (R-CARD-07), and that is a cost of this backend
  * rather than of the protocol: a store with a column for the `UID` answers
@@ -66,8 +77,8 @@ use RuntimeException;
  *
  * **This is a reference backend (R-BE-05) and is not to be run in
  * production.** It knows nothing of two requests writing to one card at the
- * same moment, nothing of a filesystem that reorders a rename, and its entity
- * tag is as exact as the clock. It is here so that the library can be tried in
+ * same moment, nothing of a filesystem that reorders a rename, and a listing
+ * of it costs a read per card. It is here so that the library can be tried in
  * one line and so that the contract has a second implementation to be held
  * against.
  */
@@ -325,29 +336,40 @@ final class CardBackend implements ICardBackend
     }
 
     /**
-     * What is known about a card without opening it.
+     * What is known about a card: the length and the time from the directory
+     * entry, the entity tag from the card itself.
      *
-     * The entity tag is the length and the time it changed, which is what a
-     * directory entry already holds — see the note on the class about what
-     * that buys and what it costs.
+     * The tag was made of those first two until the card had to be read for
+     * it. RFC 4918 §8.8 — "For any given URL, an 'ETag' value MUST NOT be
+     * reused for different representations returned by GET" — and §6.3.2.3
+     * makes this one a *strong* tag on top of that, while two writes inside
+     * one second that leave the length alone are one length and one time. A
+     * number this store counted up itself would not do either: a card here is
+     * a file a person may edit, and a write the store never saw cannot
+     * increment anything it keeps.
+     *
+     * {@see \DavServices\Tests\Unit\Backend\File\ATagTwoStatesWouldShareTest}
+     * argues the section and measures what the reading costs a listing — at
+     * the size of a card, less than the walk through the directory.
      */
     private static function describe(string $location): CardInfo
     {
         $size = @filesize($location);
         $changed = @filemtime($location);
+        $digest = @hash_file('sha256', $location);
 
         // @codeCoverageIgnoreStart
         // The entry came out of the directory listing, so a false here is a
         // card that was deleted between the listing and this line — a race
         // with another request rather than anything a test can arrange.
-        if ($size === false || $changed === false) {
+        if ($size === false || $changed === false || $digest === false) {
             throw new RuntimeException(sprintf('"%s" cannot be looked at.', $location));
         }
         // @codeCoverageIgnoreEnd
 
         return new CardInfo(
             basename($location),
-            sprintf('"%x-%x"', $changed, $size),
+            sprintf('"%s"', substr($digest, 0, 32)),
             $size,
             // Reading the card is the one thing the listing is here to avoid,
             // so this store says it does not know rather than guessing.

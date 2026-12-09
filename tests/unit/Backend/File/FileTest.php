@@ -32,9 +32,13 @@ use RuntimeException;
  * hand it over would fall over on the first large one rather than the tenth,
  * and every backend written after this one will copy what this one does.
  *
- * **The entity tag is made without reading the file.** Size and time of change
- * are what a filesystem can answer at no cost; hashing the content would mean
- * reading every byte of every file in a listing to answer a `PROPFIND`.
+ * **The entity tag is made out of the content.** Size and time of change are
+ * what a filesystem answers at no cost, and they were what this store used to
+ * answer with — but RFC 4918 §8.8 lets a tag stand for one state of a URL and
+ * for no other, and that pair cannot keep the promise: two writes inside one
+ * second that leave the length alone are one pair. The section, what the
+ * digest costs a listing, and what it buys besides are argued and measured in
+ * {@see ATagTwoStatesWouldShareTest}.
  */
 #[CoversClass(File::class)]
 final class FileTest extends TestCase
@@ -119,12 +123,23 @@ final class FileTest extends TestCase
     /**
      * A write says what the file is tagged as now, so that the `PUT` that made
      * it can answer with it and the client need not ask again.
+     *
+     * **This case was green for the wrong reason until §8.8 was taken
+     * seriously**, and it is worth keeping the reason here. It was written
+     * `assertSame($file->etag(), $file->put('the new one'))` — and PHP
+     * evaluates the left argument first, so the tag it compared was the tag
+     * of the *old* content. It matched because "the old one" and "the new
+     * one" are of one length and the write fell inside one second: the very
+     * collision RFC 4918 §8.8 forbids was holding one of this suite's own
+     * assertions up.
      */
     public function testSaysWhatItIsTaggedAsAfterAWrite(): void
     {
         $file = $this->file('work.ics', 'the old one');
 
-        self::assertSame($file->etag(), $file->put('the new one'));
+        $answered = $file->put('the new one');
+
+        self::assertSame($file->etag(), $answered);
     }
 
     /**
@@ -172,13 +187,16 @@ final class FileTest extends TestCase
     }
 
     /**
-     * RFC 9110 §8.8.3: an entity tag is quoted, and this one is weak. Size and
-     * time of change cannot tell two changes within the same second apart, and
-     * saying so is better than letting a client believe a strong comparison.
+     * RFC 9110 §8.8.3: an entity tag is quoted, and this one is **strong** —
+     * no `W/`, because there is nothing left to warn a client about. A digest
+     * of the content answers exactly the question `If-Match` asks, and RFC
+     * 4918 §8.6 notes that weak tags "cannot be used in If-Match headers" at
+     * all, which is the header §7.2 sends a client to in order to avoid the
+     * lost update.
      */
-    public function testIsTaggedWeaklyAndInQuotes(): void
+    public function testIsTaggedStronglyAndInQuotes(): void
     {
-        self::assertMatchesRegularExpression('/^W\/"[0-9a-f-]+"$/', (string) $this->file('work.ics', 'a meeting')->etag());
+        self::assertMatchesRegularExpression('/^"[0-9a-f]{32}"$/', (string) $this->file('work.ics', 'a meeting')->etag());
     }
 
     /**

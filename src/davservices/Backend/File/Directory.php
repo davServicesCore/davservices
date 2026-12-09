@@ -164,9 +164,11 @@ final class Directory implements ICollection, ICopyTarget, IMoveTarget
     {
         $file = new File($this->free($name), $name);
 
-        $file->put($content ?? '');
-
-        return $file->etag();
+        // The write's own answer, not a second look at the file: the two are
+        // the same string, and since the tag is a digest of the content
+        // ({@see File::etag()}) asking twice would read what was just written
+        // a second time.
+        return $file->put($content ?? '');
     }
 
     /**

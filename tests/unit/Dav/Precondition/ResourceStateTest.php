@@ -31,9 +31,10 @@ use PHPUnit\Framework\TestCase;
  * the question it asks decides it. `If` asks "is this still the state I saw",
  * which is what a weak tag answers at the granularity a server has; a byte
  * range asks whether two responses may be spliced, which it cannot answer.
- * That is why the file backend marks its own tags weak, and why comparing
- * them strongly here would make every conditional write against such a server
- * impossible.
+ * Any backend may answer a weak tag — the stores shipped here did until RFC
+ * 4918 §8.8 had them read the content — and a client hands back what it was
+ * given, so comparing strongly here would make every conditional write
+ * against such a backend impossible.
  *
  * **A resource with no entity tag satisfies no condition about one.** Not
  * every backend has a tag for every node, and a comparison against nothing is
@@ -102,10 +103,10 @@ final class ResourceStateTest extends TestCase
      * `If` asks "is this resource still in the state I saw", which is exactly
      * what a weak tag answers at the granularity the server has. A byte range
      * asks something else — whether two responses may be spliced — and that
-     * is why the file backend marks its tags weak. Comparing them strongly
+     * is the distinction the two comparisons are for. Comparing them strongly
      * here would mean **no conditional write could ever succeed** against a
-     * server whose tags are weak, which is every server backed by a
-     * filesystem.
+     * backend whose tags are weak, and the interface lets any backend answer
+     * one.
      */
     public function testAWeakTagMatchesTheTagItNames(): void
     {
@@ -114,7 +115,10 @@ final class ResourceStateTest extends TestCase
 
     /**
      * And a server whose own tag is weak is answered by a client echoing it
-     * back, which is the whole of what `litmus cond_put` does.
+     * back, which is the whole of what `litmus cond_put` does. The value is
+     * the shape the file stores here answered until RFC 4918 §8.8 had them
+     * read the content — a length and a time of change — because that is what
+     * a filesystem offers a backend that will not open the file.
      */
     public function testATagThisServerHandedOutWeakComesBackAndMatches(): void
     {

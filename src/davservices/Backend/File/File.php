@@ -33,11 +33,13 @@ use RuntimeException;
  * read a recording into memory to hand it over would be deciding, on behalf of
  * every server built on it, how large a file may be.
  *
- * **The entity tag is made without reading the file.** Size and time of change
- * are what a filesystem answers at no cost; hashing the content would mean
- * reading every byte of every file in a collection to answer one `PROPFIND`.
- * The tag is weak because that is the truth about it: two changes within the
- * same second that leave the length alone look the same from outside.
+ * **The entity tag is read out of the file**, and that is the one place where
+ * this store spends what it could have saved. Size and time of change are
+ * free, and a listing made of them opens nothing — but RFC 4918 §8.8 lets a
+ * tag stand for one state of a URL and for no other, and that pair cannot
+ * keep the promise for two writes inside one second. {@see self::etag()} has
+ * the argument; what it costs is measured in
+ * {@see \DavServices\Tests\Unit\Backend\File\ATagTwoStatesWouldShareTest}.
  */
 final class File implements IFile
 {
@@ -205,18 +207,33 @@ final class File implements IFile
     }
 
     /**
-     * Size and time of change, and nothing read.
+     * A digest of the content: 128 bits of a sha256 of it, quoted, and
+     * **strong**.
      *
-     * Weak, and marked as such (RFC 9110 §8.8.3): two changes within the same
-     * second that leave the length alone look the same from here, and a client
-     * that was told it was strong would use it to piece together a byte range
-     * from two different files.
+     * RFC 4918 §8.8: "For any given URL, an 'ETag' value MUST NOT be reused
+     * for different representations returned by GET." The size and the time
+     * of change are what a filesystem answers at no cost, and they were what
+     * this answered — but two writes inside one second that leave the length
+     * alone are one pair, and the bullet above that one in §8.8 is the only
+     * one allowed "the limits of timestamp resolution". A number this store
+     * counted up itself would be no better: a card here is a file a person
+     * may edit, and a write this store never saw cannot increment anything it
+     * keeps.
+     *
+     * Strong is what the reading buys besides. §8.6 prefers strong tags and
+     * notes that weak ones "cannot be used in If-Match headers" — the header
+     * §7.2 sends a client to in order not to overwrite what it never saw.
+     *
+     * {@see \DavServices\Tests\Unit\Backend\File\ATagTwoStatesWouldShareTest}
+     * argues the section and measures what the reading costs a listing.
+     *
+     * Nothing where the file has gone away under the request.
      */
     public function etag(): ?string
     {
-        $stat = $this->stat();
+        $digest = @hash_file('sha256', $this->location);
 
-        return $stat === null ? null : sprintf('W/"%x-%x"', $stat['mtime'], $stat['size']);
+        return $digest === false ? null : sprintf('"%s"', substr($digest, 0, 32));
     }
 
     /**
@@ -226,7 +243,7 @@ final class File implements IFile
      * path and a write through this very object does not change its mind**: a
      * file written a moment ago is reported with the length it had before,
      * which a client then stores as the truth. One call answers both questions
-     * at once, so the two halves of an entity tag can never disagree either.
+     * at once, so a length and a time reported together are of one moment.
      *
      * @return array{mtime: int, size: int}|null
      */

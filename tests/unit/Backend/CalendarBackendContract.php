@@ -382,6 +382,32 @@ abstract class CalendarBackendContract extends TestCase
     }
 
     /**
+     * **And it changes when nothing about the object but its content has.**
+     * RFC 4918 §8.8: "For any given URL, an 'ETag' value MUST NOT be reused
+     * for different representations returned by GET." The bullet above that
+     * one gives the clock a clause — "within the limits of timestamp
+     * resolution" — and this one is written without it, so a store whose tag
+     * is the time of change and the length has two objects here and one tag.
+     */
+    public function testTwoObjectsOfOneLengthNeverShareATag(): void
+    {
+        $backend = $this->backend();
+        $first = self::object('meeting', 'Meeting');
+        $second = self::object('meeting', 'Mooting');
+
+        self::assertSame(strlen($first), strlen($second));
+
+        $backend->put($this->principal(), 'work', 'meeting.ics', $first);
+        $before = $backend->object($this->principal(), 'work', 'meeting.ics')?->etag();
+
+        $backend->put($this->principal(), 'work', 'meeting.ics', $second);
+        $after = $backend->object($this->principal(), 'work', 'meeting.ics')?->etag();
+
+        self::assertNotNull($before);
+        self::assertNotSame($before, $after);
+    }
+
+    /**
      * And it is the same tag whoever asks, because a client that got one from
      * a listing and another from the resource itself could never make an
      * `If-Match` work.

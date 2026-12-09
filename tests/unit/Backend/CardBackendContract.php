@@ -252,6 +252,28 @@ abstract class CardBackendContract extends TestCase
     }
 
     /**
+     * **And it changes when nothing about the card but its content has.**
+     * RFC 4918 §8.8: "For any given URL, an 'ETag' value MUST NOT be reused
+     * for different representations returned by GET." The bullet above that
+     * one gives the clock a clause — "within the limits of timestamp
+     * resolution" — and this one is written without it, so a store whose tag
+     * is the time of change and the length has two cards here and one tag.
+     */
+    public function testTwoCardsOfOneLengthNeverShareATag(): void
+    {
+        $backend = $this->backend();
+        $first = self::card('tim', 'Tim Howes');
+        $second = self::card('tim', 'Jim Howes');
+
+        self::assertSame(strlen($first), strlen($second));
+
+        $before = $backend->put($this->principal(), 'work', 'tim.vcf', $first);
+        $after = $backend->put($this->principal(), 'work', 'tim.vcf', $second);
+
+        self::assertNotSame($before, $after);
+    }
+
+    /**
      * And it is the same tag whoever asks, because a client comparing the one
      * from a `PROPFIND` with the one from a `GET` has to find them equal.
      */
