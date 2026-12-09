@@ -15,6 +15,7 @@ namespace DavServices\Dav\Method;
 
 use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeUnbind;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\INode;
 use DavServices\Dav\Server;
@@ -69,9 +70,34 @@ final class Delete
     public function __invoke(Request $request): Response
     {
         $path = $this->server->path($request);
-        $node = $this->server->tree()->node($path);
 
-        $this->refuseAnyDepthButInfinity($request, $node);
+        try {
+            $node = $this->server->tree()->node($path);
+        } catch (NotFound $nothingThere) {
+            // **RFC 4918 §8.1 before HTTP's `404`.** "Servers MUST
+            // return authorization errors in preference to other
+            // errors. This avoids leaking information about protected
+            // resources." **Nothing asks for that `404`**: the status
+            // codes of this method list none, and RFC 9110 §15.5.5
+            // words the general case so as to permit the opposite
+            // outright — a `404` "indicates that the origin server did
+            // not find a current representation for the target resource
+            // **or is not willing to disclose that one exists**". So
+            // there is no sentence to weigh §8.1 against, not even a
+            // MAY.
+            //
+            // **The pair was the leak.** The same anonymous request
+            // against a path that holds nothing answered `404` and
+            // against one it may not touch `403`, so comparing the two
+            // said whether anything is there. Asked only here, where
+            // the path holds nothing: everywhere else the seam below
+            // asks, and asking twice would be two answers to one
+            // question.
+            //
+            throw $this->refusalOfRemovingFrom($path) ?? $nothingThere;
+        }
+
+        $this->refuseAnyDepthButInfinity($request, $path, $node);
 
         $failures = $this->remove($path, $node);
 
@@ -95,9 +121,11 @@ final class Delete
      * about one. Refusing a header that cannot mean anything else would break
      * clients for nothing.
      *
+     * @throws IHttpFailure If whoever is asking may not remove a member
+     *                      from the collection this one is in
      * @throws BadRequest If a collection is asked for at any other depth
      */
-    private function refuseAnyDepthButInfinity(Request $request, INode $node): void
+    private function refuseAnyDepthButInfinity(Request $request, string $path, INode $node): void
     {
         $depth = $request->headers()->first('Depth');
 
@@ -108,8 +136,40 @@ final class Delete
         // RFC 5234 §2.3: what a grammar spells out in letters is matched
         // without regard to case.
         if (strtolower($depth) !== 'infinity') {
-            throw new BadRequest('A collection is only ever deleted whole.');
+            // **§8.1 again, and the same pair.** This is the one refusal in
+            // this method worked out from the **node** rather than from the
+            // request: it is only ever answered where the path holds a
+            // collection. Measured anonymously with `Depth: 0` before this
+            // chunk — a collection answered `400`, a file and a path holding
+            // nothing answered `403` — so the odd one out said what is there.
+            throw $this->refusalOfRemovingFrom($path)
+                ?? new BadRequest('A collection is only ever deleted whole.');
         }
+    }
+
+    /**
+     * Whatever the access control layer refuses a removal from this path's
+     * collection with, or null where nothing refuses it.
+     *
+     * RFC 3744 §3.10 gives `DAV:unbind` to the collection a member is removed
+     * from, which is the question {@see \DavServices\Plugin\Acl} asks at the
+     * unbind seam — and one that can be answered for a path holding nothing,
+     * because it is about the collection above it.
+     *
+     * **The root is removed from nothing**, so there is no collection to ask
+     * about and {@see Path::split()} says so by refusing to split it. Nothing
+     * leaks by answering the root the same way to everybody: a server's own
+     * mount point is not a secret it keeps from its clients.
+     */
+    private function refusalOfRemovingFrom(string $path): ?IHttpFailure
+    {
+        if ($path === '') {
+            return null;
+        }
+
+        return $this->server->events()->emit(
+            new PrivilegeNeeded(Path::split($path)[0], '{DAV:}unbind'),
+        )->refusal();
     }
 
     /**

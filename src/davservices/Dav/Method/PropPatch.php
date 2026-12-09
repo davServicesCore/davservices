@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Dav\Method;
 
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\INode;
 use DavServices\Dav\IProperties;
@@ -67,7 +68,39 @@ final class PropPatch
     public function __invoke(Request $request): Response
     {
         $path = $this->server->path($request);
-        $node = $this->server->tree()->node($path);
+
+        try {
+            $node = $this->server->tree()->node($path);
+        } catch (NotFound $nothingThere) {
+            // **RFC 4918 §8.1 before HTTP's `404`.** "Servers MUST
+            // return authorization errors in preference to other
+            // errors. This avoids leaking information about protected
+            // resources." **Nothing asks for that `404`**: the status
+            // codes of this method list none, and RFC 9110 §15.5.5
+            // words the general case so as to permit the opposite
+            // outright — a `404` "indicates that the origin server did
+            // not find a current representation for the target resource
+            // **or is not willing to disclose that one exists**". So
+            // there is no sentence to weigh §8.1 against, not even a
+            // MAY.
+            //
+            // **The pair was the leak.** The same anonymous request
+            // against a path that holds nothing answered `404` and
+            // against one it may not touch `403`, so comparing the two
+            // said whether anything is there. Asked only here, where
+            // the path holds nothing: everywhere else the seam below
+            // asks, and asking twice would be two answers to one
+            // question.
+            //
+            // RFC 3744 §3.3 puts `DAV:write-properties` on the resource whose
+            // properties are written, which is the path itself — the same
+            // question {@see \DavServices\Plugin\Acl} asks at the seam below.
+            $refusal = $this->server->events()->emit(
+                new PrivilegeNeeded($path, '{DAV:}write-properties'),
+            )->refusal();
+
+            throw $refusal ?? $nothingThere;
+        }
 
         $result = new PropPatchResult($path, $this->whatWasAskedFor($request));
 
