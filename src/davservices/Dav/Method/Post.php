@@ -64,9 +64,28 @@ use DavServices\Xml\Element;
  * handler parses the request twice: two readings are two chances to disagree
  * about what the client asked for.
  *
- * It **looks for the target first**, because every `POST` of this family acts
- * on the resource at the request target, and a handler that forgot to look
- * would change something for a resource nobody has.
+ * It **looks for the target once it knows what answers the body**, and not
+ * before. The lookup itself stays: every `POST` of this family acts on the
+ * resource at the request target, and a handler that forgot to look would
+ * change something for a resource nobody has — so it sits immediately ahead
+ * of the handler, both levels of the dispatch. What it may not do is come
+ * first. A body this server answers for nobody performs nothing on the
+ * resource, so there is no privilege to require for it and none to refuse it
+ * with — and yet answering `404` rather than `415` told whoever asked
+ * whether the path holds something. **RFC 3744 §3 is what that breaks**: "A
+ * principal with no privileges to a resource MUST be denied any HTTP access to
+ * that resource, unless the principal matches an ACE constructed using the
+ * DAV:all, DAV:authenticated, or DAV:unauthenticated pseudo-principals", and
+ * looking a resource up to report whether it is there is access to it. RFC
+ * 4918 §8.1 is the reason rather than the command, its MUST being about
+ * preferring an authorisation error that does not exist here: "This avoids
+ * leaking information about protected resources". Measured on 09.12.2026 with
+ * access control on and nothing granted, the pair was `415` at a path holding
+ * a file against `404` at one holding nothing — unchanged by `DAV:read`, by
+ * `DAV:all` and by switching access control off, so it was a namespace probe
+ * any client could run. {@see self::mustHaveATarget()} is where the rest of
+ * the reason lives, and {@see \DavServices\Tests\Unit\Dav\Method\PostSaysNothingOfWhatIsThereTest}
+ * carries the design that was rejected with it.
  *
  * And it **refuses a root element nobody answers with `415`**. RFC 9110
  * §15.5.16 has that status for a server "refusing to service the request
@@ -149,15 +168,11 @@ final class Post
      */
     public function __invoke(Request $request): Response
     {
-        // Before the body, for the reason `REPORT` does the same: a client
-        // that posted to something that is not there has that wrong with its
-        // request whatever it sent, and the more specific answer is the
-        // useful one.
-        $this->server->tree()->node($this->server->path($request));
-
         $claimed = $this->byMediaType[self::mediaTypeOf($request)] ?? null;
 
         if ($claimed !== null) {
+            $this->mustHaveATarget($request);
+
             return $claimed($request);
         }
 
@@ -174,7 +189,35 @@ final class Post
             );
         }
 
+        $this->mustHaveATarget($request);
+
         return $handler($request, $sent);
+    }
+
+    /**
+     * **There has to be something at the path, and this is asked of both
+     * levels of the dispatch** — immediately before the handler runs, and
+     * never before this method knows that one will.
+     *
+     * A handler acts on the resource at the request target, so a `POST` that
+     * reached one for a path holding nothing would change something for a
+     * resource nobody has. RFC 6638 §5.1 keeps the status for exactly that:
+     * "404 (Not Found) - The URL in the Request-URI was not present".
+     *
+     * **And it is asked here rather than first**, because what this server
+     * says about a body it does not answer must not depend on what the path
+     * holds; see the class above for RFC 3744 §3's sentence and the
+     * measurement. Whoever hears this `404` is whoever sent a body a handler
+     * would have taken, which is as far as order alone reaches: §6.2's
+     * privileges are "ignored if applied to a resource other than a scheduling
+     * Outbox collection", so nothing can be required of a client that posted
+     * at something else.
+     *
+     * @throws NotFound If there is nothing at the path
+     */
+    private function mustHaveATarget(Request $request): void
+    {
+        $this->server->tree()->node($this->server->path($request));
     }
 
     /**
