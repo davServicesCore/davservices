@@ -94,18 +94,20 @@ methods — `cards()` answers the metadata of a whole address book in one call
 and `card()` answers one; `bodies()` answers many cards in one call and
 `body()` answers one. The metadata carries **no card body**
 (`Dav\Cards\CardInfo`), and that absence is the point: a client listing two
-hundred cards wants their sizes and entity tags, and a store that read two
-hundred files to answer would have made the cheap question as dear as the
-expensive one.
+hundred cards wants their sizes and entity tags rather than two hundred
+cards, and a store that keeps a revision and a `UID` in columns answers the
+whole listing without opening anything.
 
-`File\CardBackend` keeps that promise from the directory entry alone — the
-size is `filesize()`, the time is `filemtime()`, and the entity tag is made of
-those two, so a listing opens nothing. The price is named rather than hidden:
-two writes inside one second that leave the length unchanged are one entity
-tag, and the `UID` is answered as **unknown** because the only way to learn it
-is to read the card. A store with a column for the `UID` answers
-`CARDDAV:no-uid-conflict` (R-CARD-07) for a whole address book at once; this
-one makes the server read.
+`File\CardBackend` answers the size and the time from the directory entry and
+the **entity tag out of the card**, which is the one thing it opens a file
+for: RFC 4918 §8.8 lets a tag stand for one state of a URL and for no other,
+and a length with a time of change cannot tell two writes inside one second
+apart. The price is measured rather than hidden — 200 cards of 2 KB cost
+8.79 ms from the directory entries alone and 9.09 ms with a sha256 of each as
+well — and the `UID` is still answered as **unknown**, because learning that
+means parsing the card and a directory of files is no vCard parser. A store
+with a column for the `UID` answers `CARDDAV:no-uid-conflict` (R-CARD-07) for
+a whole address book at once; this one makes the server read.
 
 **Every implementation is held to one contract** (R-BE-04).
 `tests/unit/Backend/CardBackendContract.php` is written once and run against

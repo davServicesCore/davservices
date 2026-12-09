@@ -28,9 +28,13 @@ use DavServices\Http\IfCondition;
  * and the question it asks decides it. `If` asks "is this resource still in
  * the state I saw", and a weak tag answers that question at exactly the
  * granularity the server has. A byte range asks something a weak tag cannot
- * answer — whether two responses may be spliced — which is why the file
- * backend marks its own tags weak, and why comparing them strongly here would
- * mean **no** conditional write could ever succeed against this server.
+ * answer — whether two responses may be spliced — and telling those two
+ * questions apart is the whole purpose of the two comparisons. A backend is
+ * free to answer a weak tag ({@see \DavServices\Dav\IFile::etag()} says so,
+ * and the stores shipped here did until RFC 4918 §8.8 had them read the
+ * content), and a client hands back what it was given: comparing strongly
+ * here would mean **no** conditional write could ever succeed against such a
+ * backend.
  *
  * **A resource with no entity tag satisfies no condition about one.** Not
  * every backend has a tag for every node, and a comparison against nothing is

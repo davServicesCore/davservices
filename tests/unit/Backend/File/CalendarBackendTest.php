@@ -228,6 +228,14 @@ final class CalendarBackendTest extends CalendarBackendContract
      * A write that cannot be made is said out loud rather than passed off as
      * done: a `PUT` over the name of a directory is what a client produces,
      * and `rename` refuses it rather than emptying it.
+     *
+     * **The message is part of the case**, as it has been in the card store's
+     * twin of it, and a mutation run is what asked for it here: the refusal
+     * the move raises and the one `describe()` raises for a path it cannot
+     * look at are both a `RuntimeException`, so a case naming only the class
+     * went green with the move's `throw` taken out — once the tag came out of
+     * the content, because `hash_file` on a directory answers false where
+     * `filemtime` answers a time.
      */
     public function testAWriteThatCannotBeMadeIsSaidOutLoud(): void
     {
@@ -238,6 +246,7 @@ final class CalendarBackendTest extends CalendarBackendContract
         }
 
         $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/cannot be written/');
 
         $backend->put($this->principal(), 'work', 'folder', self::object('folder'));
     }
