@@ -24,6 +24,7 @@ use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\BeforeWriteContent;
 use DavServices\Dav\Event\OptionsRequested;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\Event\StateTokensRequested;
@@ -35,6 +36,7 @@ use DavServices\Dav\Locks\LockToken;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\Locked;
 use DavServices\Exception\PreconditionFailed;
 use DavServices\Http\IfHeader;
@@ -355,6 +357,7 @@ final class Locks
     /**
      * RFC 4918 §9.10.2: the lock named in the `If` header, held until later.
      *
+     * @throws IHttpFailure If whoever is asking may not write this path
      * @throws PreconditionFailed If no lock held here is named
      */
     private function refreshed(string $path, Request $request, DateTimeImmutable $now): LockInfo
@@ -371,7 +374,33 @@ final class Locks
             }
         }
 
-        throw new PreconditionFailed('A refresh names the lock it refreshes, and no lock of that name is held here.');
+        // **RFC 4918 §8.1 before §9.10.2's `412`**, and §8.5 for the same case
+        // in so many words: "The server MUST do authorization checks before
+        // checking any HTTP conditional header." The `If` header is one, and
+        // this is the one place where this library evaluates it inside a
+        // plugin rather than at the server (#192).
+        //
+        // **The pair was the leak.** `Plugin\Acl::guardTakingALock()` asks for
+        // `DAV:write-content` only where the path exists — right for a lock
+        // being taken, since one on an unmapped URL creates a resource (§7.3)
+        // and the bind seam asks about that instead. A refresh creates
+        // nothing and so reaches no seam, so a path holding nothing was asked
+        // nothing at all and heard `412`, against `403` for a path holding
+        // something it may not write.
+        //
+        // The same privilege the existing path is asked for (RFC 3744 §3.4),
+        // because anything else re-opens the pair from the other side: asked
+        // about `DAV:bind` instead, a client holding that and not
+        // `DAV:write-content` would hear `412` here and `403` there. And
+        // asked only where no lock was found, because a refresh that
+        // succeeds is on a path that holds something, which
+        // `guardTakingALock()` has asked about already.
+        $refusal = $this->server->events()->emit(
+            new PrivilegeNeeded($path, '{DAV:}write-content'),
+        )->refusal();
+
+        throw $refusal
+            ?? new PreconditionFailed('A refresh names the lock it refreshes, and no lock of that name is held here.');
     }
 
     /**
