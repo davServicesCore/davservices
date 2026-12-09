@@ -19,11 +19,13 @@ use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\AfterCreateCollection;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\BeforeCreateCollection;
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IExtendedCollection;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
+use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\MethodNotAllowed;
 use DavServices\Exception\UnsupportedMediaType;
 use DavServices\Http\Request;
@@ -121,21 +123,47 @@ final class MkCalendar
         $path = $this->server->path($request);
 
         if ($this->server->tree()->exists($path)) {
-            throw new MethodNotAllowed('There is something at that path already.', self::MUST_BE_NULL);
+            // **RFC 4918 §8.1 before `DAV:resource-must-be-null`.** §5.3.1 names
+            // the privilege among this method's own preconditions — "The
+            // DAV:bind privilege MUST be granted to the current user on the
+            // parent collection of the Request-URI" — and §8.1 orders the two:
+            // "Servers MUST return authorization errors in preference to other
+            // errors." Against that stands no sentence at all: the `405` is
+            // this library's answer to a precondition that names no code, and
+            // §5.3.1.1's list of codes is introduced as "examples" that are "by
+            // no means exhaustive".
+            //
+            // **The pair was the leak**: `403` where the path is free against
+            // `405` where it is taken said which of the two a stranger had
+            // found. Asked as {@see PrivilegeNeeded} rather than at the bind
+            // seam, because nothing is being bound here — the same reading
+            // {@see \DavServices\Dav\Method\MkCol} is written with.
+            throw $this->refusalOfBindingInto($path)
+                ?? new MethodNotAllowed('There is something at that path already.', self::MUST_BE_NULL);
         }
 
         [$parentPath, $name] = Path::split($path);
 
-        // A parent that is not there is RFC 4791 §5.3.1.1's `409`: "A
-        // collection cannot be made at the Request-URI until one or more
-        // intermediate collections have been created." The tree says so.
+        // **§8.1 again, and before two more answers.** A parent that is not
+        // there is §5.3.1.1's `409` — "A collection cannot be made at the
+        // Request-URI until one or more intermediate collections have been
+        // created" — and the body is §5.3.1's `415` and
+        // `CALDAV:valid-calendar-data`. The seam below is where the privilege
+        // §5.3.1 requires is asked for, so it comes first: the `409` reads the
+        // tree and would say whether the collection above is there, and a
+        // malformed body from somebody who may not create anything here is an
+        // authorisation error first and a bad request second.
+        //
+        // Each sentence keeps its own case. Whoever may bind still hears the
+        // `409`, still hears the `415`, and still gets the `201`.
+        $this->server->events()->emit(new BeforeBind($path));
+
         $parent = $this->server->tree()->collectionAt($parentPath);
 
         $properties = $this->propertiesIn($request);
 
         self::mustBeAValidTimeZone($properties);
 
-        $this->server->events()->emit(new BeforeBind($path));
         $this->server->events()->emit(new BeforeCreateCollection($path, self::KINDS));
 
         $this->make($parent, $name, $properties);
@@ -145,6 +173,31 @@ final class MkCalendar
         $this->server->events()->emit(new AfterBind($path));
 
         return (new Response(201))->withHeader('Cache-Control', 'no-cache');
+    }
+
+    /**
+     * What a listener says about binding a new member into the collection
+     * above this path, or nothing if nobody objects.
+     *
+     * RFC 4791 §5.3.1 puts the privilege "on the parent collection of the
+     * Request-URI", which is where RFC 3744 §3.9 puts `DAV:bind` as well, so
+     * the two agree and no reading is needed.
+     *
+     * **The root is asked about nothing**, because it is in no collection:
+     * `Uri\Path::split('')` refuses to split it, and there is no parent for
+     * the precondition to name. `MKCALENDAR /` therefore keeps its `405`. That
+     * the root answers everybody alike gives nothing away — a server's own
+     * mount point is no secret it keeps from its clients.
+     */
+    private function refusalOfBindingInto(string $path): ?IHttpFailure
+    {
+        if ($path === '') {
+            return null;
+        }
+
+        return $this->server->events()->emit(
+            new PrivilegeNeeded(Path::split($path)[0], '{DAV:}bind'),
+        )->refusal();
     }
 
     /**
