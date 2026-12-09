@@ -40,6 +40,7 @@ use DavServices\Exception\Conflict;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\Locked;
 use DavServices\Exception\PreconditionFailed;
+use DavServices\Exception\UnsupportedMediaType;
 use DavServices\Http\IfHeader;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
@@ -235,11 +236,30 @@ final class Locks
     /**
      * Releases the lock the `Lock-Token` header names.
      *
+     * **A body is refused before the token is read** (RFC 4918 §8.4). "Servers
+     * MUST examine all requests for a body, even when a body was not expected.
+     * In cases where a request body is present but would be ignored by a
+     * server, the server MUST reject the request with 415 (Unsupported Media
+     * Type)." `UNLOCK` is one of the methods §9 adds and §9.11 gives it no
+     * body, so this MUST reaches it in so many words — and the `400` below is
+     * this library's own reading of a header §9.11 asks for without naming a
+     * code for its absence. Where one status is named by a MUST and the other
+     * by nobody, the named one answers first. Nothing is leaked by it either:
+     * the lock is still held, which is what
+     * {@see \DavServices\Tests\Unit\Dav\Method\ABodyNobodyWouldReadTest} holds
+     * as the measured case — refusing after the lock had gone would be the
+     * worse half of the same fault.
+     *
+     * @throws UnsupportedMediaType If anything was sent as a body
      * @throws BadRequest If the request names no token
      * @throws Conflict If the token names no lock held at this path
      */
     public function unlock(Request $request): Response
     {
+        if (!$request->body()->isEmpty()) {
+            throw new UnsupportedMediaType('An UNLOCK takes no body, and this one would have been ignored.');
+        }
+
         $token = $request->headers()->first('Lock-Token');
 
         if ($token === null) {
