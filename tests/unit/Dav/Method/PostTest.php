@@ -303,16 +303,26 @@ final class PostTest extends TestCase
     }
 
     /**
-     * **The target is looked for first.** A client that posted to something
-     * that is not there has that wrong with its request whatever the body
-     * says, and being told the body was unreadable would send it looking in
-     * the wrong place.
+     * **The body is read first, and until 09.12.2026 it was the other way
+     * round.** This case used to expect a `NotFound` here, arguing that a
+     * client which posted to something that is not there has that wrong with
+     * its request whatever the body says. **RFC 3744 §3 overrules it**: "A
+     * principal with no privileges to a resource MUST be denied any HTTP
+     * access to that resource", and no privilege is required to be told a body
+     * is unreadable — so a `404` here reported what the path holds to
+     * anybody who asked. RFC 4918 §8.1's purpose says why that matters, its
+     * own MUST being about preferring an authorisation error there is none of
+     * here. Measured: the pair was `400` at a path holding a file against `404`
+     * at one holding nothing, under every grant alike.
+     *
+     * {@see PostSaysNothingOfWhatIsThereTest} carries the argument and the
+     * measurement; what is held here is the order itself.
      */
-    public function testTheTargetIsLookedForBeforeTheBodyIsRead(): void
+    public function testTheBodyIsReadBeforeTheTargetIsLookedFor(): void
     {
         $post = new Post(new Server(new Tree($this->tree())));
 
-        $this->expectException(NotFound::class);
+        $this->expectException(BadRequest::class);
 
         $post(new Request('POST', '/calendars/missing', body: new Body('this is no XML')));
     }
