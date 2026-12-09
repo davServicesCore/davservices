@@ -389,11 +389,40 @@ final class Acl
      * RFC 3744 §3.10: and removing one is `DAV:unbind` on the collection,
      * for the same reason.
      *
+     * **The root is asked about itself**, because there is nothing above it to
+     * ask about and {@see Path::split()} refuses to pretend otherwise — the
+     * `MalformedPath` that came of trying reached the client as a `400`, which
+     * made a `DELETE /` impossible for every principal, `DAV:all` included,
+     * and called the request malformed while it was not.
+     *
+     * §3's first sentence shuts out the other reading, that a plugin with
+     * nothing to ask should step aside: "Ability to perform a given method on
+     * a resource MUST be controlled by one or more privileges." An ability
+     * controlled by no privilege at all is what that forbids. The same
+     * paragraph says what denial looks like — "A principal with no privileges
+     * to a resource MUST be denied any HTTP access to that resource", and
+     * "Servers MUST report a 403 'Forbidden' error if access is denied".
+     *
+     * And §3.10 is about a collection's membership: it "allows a method to
+     * remove a member URL from the specified collection (for example via
+     * DELETE or MOVE)", and "It is ignored for resources that are not
+     * collections". A `DELETE` of the root takes every member URL out of it
+     * and the collection with them, and the root is a collection — so this is
+     * the privilege in that memo which comes nearest to naming the ability,
+     * and unlike one on a parent that does not exist, a deployment can grant
+     * it.
+     *
+     * Whether the root **can** go stays the backend's answer, where
+     * `Dav\Method\Delete` already left it: this plugin decides whether the
+     * client may ask.
+     *
      * @throws Forbidden If the asker may not
      */
     public function guardUnbinding(BeforeUnbind $event): void
     {
-        $this->refuseUnlessAllowed(self::collectionOf($event->path()), '{DAV:}unbind');
+        $path = $event->path();
+
+        $this->refuseUnlessAllowed($path === '' ? $path : self::collectionOf($path), '{DAV:}unbind');
     }
 
     /**
