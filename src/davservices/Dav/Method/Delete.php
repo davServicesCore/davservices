@@ -22,6 +22,7 @@ use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\NotFound;
+use DavServices\Exception\UnsupportedMediaType;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\Path;
@@ -65,10 +66,13 @@ final class Delete
      *
      * @throws NotFound If there is nothing at the path
      * @throws BadRequest If a collection is asked for at any depth but infinity
+     * @throws UnsupportedMediaType If anything was sent as a body
      * @throws IHttpFailure Whatever the target itself was refused with
      */
     public function __invoke(Request $request): Response
     {
+        $this->refuseABodyThisMethodWouldIgnore($request);
+
         $path = $this->server->path($request);
 
         try {
@@ -108,6 +112,43 @@ final class Delete
         $this->server->tree()->forget($path === '' ? '' : Path::split($path)[0]);
 
         return $this->answer($path, $failures);
+    }
+
+    /**
+     * Refuses a body this method does not define.
+     *
+     * **RFC 4918 §8.4 is not the ground here, but its purpose is.** Its MUST
+     * reaches "these new methods" — the ones §9 adds — and `DELETE` is not one
+     * of them; §9.6 states requirements for a method HTTP already had. What
+     * does permit the refusal is RFC 9110 §9.3.5: "content received in a DELETE
+     * request has no generally defined semantics, cannot alter the meaning or
+     * target of the request, and **might lead some implementations to reject
+     * the request**". And §8.4's last sentence applies unchanged — it "informs
+     * the client (which may have been attempting to use an extension) that the
+     * body could not be processed as the client intended" — which a `204`
+     * tells nobody. Measured on 09.12.2026: a `DELETE` carrying an extension
+     * nobody here reads answered `204` and destroyed the file.
+     *
+     * **Refusing one and not the other would also split the two methods that
+     * remove**: a `MOVE` would say so and a `DELETE` would not, though both
+     * take the resource out of the collection it is in.
+     *
+     * **Asked before the path is looked up**, as in
+     * {@see Transfer::refuseABodyThisMethodWouldIgnore()} and for the same
+     * reason: nothing asks for the `404` — §9.6 lists no such code and RFC 9110
+     * §15.5.5 leaves the server free to withhold it — and the answer is worked
+     * out from the request alone, so every client hears it alike and §8.1 is
+     * left with nothing to prefer.
+     *
+     * @throws UnsupportedMediaType If anything was sent as a body
+     */
+    private function refuseABodyThisMethodWouldIgnore(Request $request): void
+    {
+        if ($request->body()->isEmpty()) {
+            return;
+        }
+
+        throw new UnsupportedMediaType('A DELETE takes no body, and this one would have been ignored.');
     }
 
     /**
