@@ -83,8 +83,6 @@ final class MkCol
     {
         $path = $this->server->path($request);
 
-        [$parentPath, $name] = Path::split($path);
-
         if ($this->server->tree()->exists($path)) {
             // **RFC 4918 §8.1 before §9.3.1.** §9.3 asks for a failure and
             // names no code — "If the Request-URI is already mapped to a
@@ -99,13 +97,15 @@ final class MkCol
             // The same question the seam asks, on the same collection: RFC
             // 3744 §3.9 puts `DAV:bind` on the collection the new member
             // would go into. Asked as {@see PrivilegeNeeded} because nothing
-            // is being bound here, and a seam says that it is.
-            $refusal = $this->server->events()->emit(
-                new PrivilegeNeeded($parentPath, '{DAV:}bind'),
-            )->refusal();
-
-            throw $refusal ?? new MethodNotAllowed('There is something at that path already.');
+            // is being bound here, and a seam says that it is — and asked
+            // only where there is a collection to ask about, which is why the
+            // root still hears §9.3.1's `405`
+            // ({@see self::refusalOfBindingInto()}).
+            throw $this->refusalOfBindingInto($path)
+                ?? new MethodNotAllowed('There is something at that path already.');
         }
+
+        [$parentPath, $name] = Path::split($path);
 
         // **RFC 4918 §8.1 before §9.3.1.** "Servers MUST return
         // authorization errors in preference to other errors", and the
@@ -144,6 +144,29 @@ final class MkCol
         $this->server->events()->emit(new AfterBind($path));
 
         return new Response(201);
+    }
+
+    /**
+     * What a listener says about binding a new member into the collection
+     * above this path, or nothing if nobody objects.
+     *
+     * **The root is asked about nothing**, because it is in no collection:
+     * `Uri\Path::split('')` refuses to split it. Asking first and splitting
+     * afterwards cost `MKCOL /` its `405` between #195 and #197 — the
+     * `MalformedPath` reached the client as a `400`, which §9.3's "the MKCOL
+     * MUST fail" allowed and no test watched. That the root answers everybody
+     * alike gives nothing away: a server's own mount point is no secret it
+     * keeps from its clients.
+     */
+    private function refusalOfBindingInto(string $path): ?IHttpFailure
+    {
+        if ($path === '') {
+            return null;
+        }
+
+        return $this->server->events()->emit(
+            new PrivilegeNeeded(Path::split($path)[0], '{DAV:}bind'),
+        )->refusal();
     }
 
     /**

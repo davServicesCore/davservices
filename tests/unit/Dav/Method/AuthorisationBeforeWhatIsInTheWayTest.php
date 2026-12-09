@@ -353,6 +353,26 @@ final class AuthorisationBeforeWhatIsInTheWayTest extends TestCase
     }
 
     /**
+     * **A regression of this very chunk, found on 09.12.2026 while mirroring
+     * it in `MKCALENDAR`.** Moving `Uri\Path::split()` above the `exists`
+     * check made `MKCOL /` answer `400` where it answered §9.3.1's `405`
+     * before: the root cannot be split, and the `MalformedPath` that comes of
+     * trying reaches the client as a bad request.
+     *
+     * §9.3's "the MKCOL MUST fail" was met either way, which is why no gate
+     * and no test caught it — but `400` says the request was malformed, and it
+     * was not, and the `DAV:resource-must-be-null` element was lost with it.
+     * The privilege is asked for only where there is a collection to ask
+     * about, as in `MKCALENDAR` and in #196's `DELETE`.
+     */
+    public function testMakingACollectionAtTheRootStillSaysWhatIsTheMatter(): void
+    {
+        $response = $this->bareServer()->handle(new Request('MKCOL', '/'));
+
+        self::assertSame(405, $response->status());
+    }
+
+    /**
      * @param array<string, array<string, list<string>>> $granted
      */
     private function server(array $granted, bool $signedIn = false): Server
