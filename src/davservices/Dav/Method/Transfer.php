@@ -24,6 +24,7 @@ use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\NotFound;
 use DavServices\Exception\PreconditionFailed;
+use DavServices\Exception\UnsupportedMediaType;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\Path;
@@ -71,14 +72,17 @@ abstract class Transfer
      * @throws BadGateway If the destination is not served here
      * @throws Forbidden If the destination lies inside the source
      * @throws PreconditionFailed If something is there and may not be replaced
+     * @throws UnsupportedMediaType If anything was sent as a body
      * @throws IHttpFailure Whatever the source itself was refused with
      */
     public function __invoke(Request $request): Response
     {
+        $this->refuseABodyThisMethodWouldIgnore($request);
+
         $from = $this->server->path($request);
 
-        // Asked for before anything else, so that a request naming nothing is
-        // answered with a `404` rather than with a complaint about a header.
+        // Asked for before every header, so that a request naming nothing is
+        // answered with a `404` rather than with a complaint about one.
         try {
             $this->server->tree()->node($from);
         } catch (NotFound $nothingThere) {
@@ -210,6 +214,48 @@ abstract class Transfer
     protected static function depthOf(Request $request): string
     {
         return strtolower($request->headers()->first('Depth') ?? 'infinity');
+    }
+
+    /**
+     * Refuses a body neither of these methods defines.
+     *
+     * **RFC 4918 §8.4 asks for the examination and names the status.** "Some
+     * of these new methods do not define bodies. Servers MUST examine all
+     * requests for a body, even when a body was not expected. In cases where a
+     * request body is present but would be ignored by a server, the server
+     * MUST reject the request with 415 (Unsupported Media Type). This informs
+     * the client (which may have been attempting to use an extension) that the
+     * body could not be processed as the client intended." §9.8 and §9.9 give
+     * `COPY` and `MOVE` no body, so a body sent to either would be ignored —
+     * and until 09.12.2026 it was, in silence: a `COPY` carrying an extension
+     * nobody here reads answered `201` and made the plain copy.
+     *
+     * **Asked before the source is looked up**, which is the one place this
+     * method's own order gives way. Where the source holds nothing the two
+     * answers cannot both be given, and only one of them is asked for by
+     * anything: this section's `415` is a MUST, while the `404` is permitted by
+     * nothing — §9.8.5 and §9.9.4 do not list it, and RFC 9110 §15.5.5 leaves
+     * the server free to withhold it. A request carrying a body that is
+     * answered `404` has not been "reject[ed] … with 415".
+     *
+     * **And it leaks nothing**, which is what keeps §8.1 content: the answer is
+     * worked out from the request alone, so every client hears it alike. The
+     * §8.1 row of `docs/rfc-compliance.md` states the reading this follows: "A
+     * refusal worked out from the request alone is deliberately left in front
+     * of the seams … none of them reads the tree, so none can leak what §8.1's
+     * own reason names."
+     *
+     * @throws UnsupportedMediaType If anything was sent as a body
+     */
+    private function refuseABodyThisMethodWouldIgnore(Request $request): void
+    {
+        if ($request->body()->isEmpty()) {
+            return;
+        }
+
+        throw new UnsupportedMediaType(
+            sprintf('A %s takes no body, and this one would have been ignored.', $request->method()),
+        );
     }
 
     /**
