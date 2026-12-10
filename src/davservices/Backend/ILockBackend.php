@@ -20,9 +20,16 @@ use DavServices\Dav\Locks\LockInfo;
  * Where the write locks of RFC 4918 §6 are kept (R-LOCK-05).
  *
  * Keyed by path, like the properties and for the same reason: a lock outlives
- * the objects of one request, and it goes on holding a path after what was
- * there has been deleted — which is what keeps a second client from putting
- * something else in its place.
+ * the objects of one request, so it cannot be kept on the node that answered
+ * the request it was taken in.
+ *
+ * **It is not keyed by path because it outlives the resource**, which is what
+ * this interface used to say here, and RFC 4918 §9.6 is against it: a
+ * successful `DELETE` "MUST destroy locks rooted on the deleted resource".
+ * {@see \DavServices\Plugin\Locks} removes them at the seams where something
+ * has gone, and `remove()` below is what it calls — so a store that keeps
+ * locks by path is doing no more than answering the two questions further
+ * down for a path, whether or not anything is mapped there this second.
  *
  * **It has to outlive the process, too.** Two requests to one server are two
  * processes as often as not, and a lock only one of them can see is not a

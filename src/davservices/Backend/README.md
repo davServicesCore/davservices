@@ -61,9 +61,14 @@ $locks = new PdoLocks(new PDO('mysql:host=db;dbname=dav', $user, $password));
 ```
 
 Both are called `LockBackend`, one per kind of storage, so an application that
-mentions both aliases them as above. Nothing in the library asks for `$locks`
-yet — `LOCK` and `UNLOCK` are the next piece of work, and a server built today
-still answers that it is not Class 2.
+mentions both aliases them as above. `Plugin\Locks` is what asks for `$locks`,
+and a server built without that line answers that it is not Class 2 —
+deliberately, which is R-LOCK-06.
+
+**A lock kept here does not outlive the resource it was taken on.** RFC 4918
+§9.6 has a successful `DELETE` "destroy locks rooted on the deleted resource",
+and the plugin calls `remove()` for each of them; a store is only asked to keep
+what it was given and to answer for a path, mapped or not.
 
 Every directory named here has to exist. Creating one on a guess is how a typo
 ends up with a store in a web root.

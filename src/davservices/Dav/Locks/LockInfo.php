@@ -20,10 +20,22 @@ use DavServices\Xml\Element;
 /**
  * One write lock (R-LOCK-01, RFC 4918 §6).
  *
- * A lock is held against a path rather than against a node: it outlives the
- * objects of one request, and it goes on holding a path after what was there
- * has been deleted — which is what keeps a second client from putting
- * something else in its place.
+ * A lock is held against a path rather than against a node, because it
+ * outlives the objects of one request: two requests to one server are two
+ * processes as often as not, and the node that answered the first is gone by
+ * the time the second arrives.
+ *
+ * **It does not outlive the resource.** RFC 4918 §9.6 has a successful
+ * `DELETE` "destroy locks rooted on the deleted resource", and §6.1's eighth
+ * statement says the same of any request that unmaps a lock-root. This class
+ * used to say the opposite here — that a lock "goes on holding a path after
+ * what was there has been deleted — which is what keeps a second client from
+ * putting something else in its place" — and §7.3 is where that reading comes
+ * apart: a name is reserved by a resource, since "a successful lock request to
+ * an unmapped URL MUST result in the creation of a locked (non-collection)
+ * resource with empty content", never by a lock over nothing. What enforces
+ * the memo's rule is {@see \DavServices\Plugin\Locks}, at the seams where
+ * something has gone.
  *
  * Two questions everything else asks it.
  *
