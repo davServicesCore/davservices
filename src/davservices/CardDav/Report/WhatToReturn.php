@@ -84,23 +84,28 @@ final class WhatToReturn
      *                                               `CARDDAV:address-data` is
      *                                               held to
      *
-     * @throws BadRequest If a `CARDDAV:address-data` is not one §10.4 admits
+     * @throws BadRequest If a `CARDDAV:address-data` is not one §10.4 admits,
+     *                    or the body names two of the three property groups
+     *                    §10.3 allows one of
      * @throws Forbidden If it asks for a media type this server never
      *                   advertised (§8.6, §8.7)
      */
     public static function of(Server $server, Element $asked, array $supported): self
     {
-        $named = $asked->child('{DAV:}prop');
+        // §10.3 and §10.7 write the group as `(DAV:allprop | DAV:propname |
+        // DAV:prop)?`, so a body naming two of them is RFC 4918 A.3's syntax
+        // error and not a choice this reader may make for a client.
+        $group = $asked->theOnlyOneOf('{DAV:}prop', '{DAV:}propname', '{DAV:}allprop');
 
-        if ($named !== null) {
-            return self::named($server, $named, $supported);
+        if ($group?->name() === '{DAV:}prop') {
+            return self::named($server, $group, $supported);
         }
 
-        if ($asked->child('{DAV:}propname') !== null) {
+        if ($group?->name() === '{DAV:}propname') {
             return new self($server, PropFindForm::NamesOnly, [], null);
         }
 
-        if ($asked->child('{DAV:}allprop') !== null) {
+        if ($group !== null) {
             return new self($server, PropFindForm::Everything, [], null);
         }
 

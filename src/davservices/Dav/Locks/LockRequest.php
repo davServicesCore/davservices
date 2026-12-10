@@ -35,6 +35,13 @@ use DavServices\Xml\Element;
  *
  * A request with no `Depth` at all means `infinity` (§9.10.3). That is the
  * RFC's choice rather than an obvious one, which is why it is said here.
+ *
+ * **The body is read by name and held to its definition.** §14.13 spells
+ * `<!ELEMENT lockscope (exclusive | shared) >`, so a body naming both is
+ * refused rather than granted one of them — RFC 4918 A.3 makes that an error
+ * and A.2 says what being kind about it costs — while an element this server
+ * has never heard of, wherever it stands among the others, is passed over as
+ * §17 requires.
  */
 final class LockRequest
 {
@@ -130,17 +137,23 @@ final class LockRequest
      */
     private static function scopeIn(Element $lockinfo): LockScope
     {
-        $scope = self::childOf($lockinfo, '{DAV:}lockscope');
-        $type = self::childOf($lockinfo, '{DAV:}locktype');
+        $scope = $lockinfo->child('{DAV:}lockscope');
+        $type = $lockinfo->child('{DAV:}locktype');
 
         // RFC 4918 §7: write is the only kind of lock there is. Answering
         // another with a write lock would hand out something else than what
-        // was asked for.
-        if ($type === null || self::firstNameIn($type) !== '{DAV:}write') {
+        // was asked for. The element is looked for by name rather than taken
+        // where it stands, so that an extension beside it is passed over as
+        // §17 requires rather than read as the kind.
+        if ($type?->theOnlyOneOf('{DAV:}write') === null) {
             throw new BadRequest('This server locks against writes and nothing else.');
         }
 
-        return match ($scope === null ? null : self::firstNameIn($scope)) {
+        // §14.13: `<!ELEMENT lockscope (exclusive | shared) >`. A body naming
+        // both used to be answered with whichever child came first, which is
+        // the server A.3 describes: "the results would vary randomly from
+        // server to server".
+        return match ($scope?->theOnlyOneOf('{DAV:}exclusive', '{DAV:}shared')?->name()) {
             '{DAV:}exclusive' => LockScope::Exclusive,
             '{DAV:}shared' => LockScope::Shared,
             default => throw new BadRequest('A lock is exclusive or shared, and this one is neither.'),
@@ -149,7 +162,7 @@ final class LockRequest
 
     private static function ownerIn(Element $lockinfo): Element|string|null
     {
-        $owner = self::childOf($lockinfo, '{DAV:}owner');
+        $owner = $lockinfo->child('{DAV:}owner');
 
         if ($owner === null) {
             return null;
@@ -187,25 +200,5 @@ final class LockRequest
         }
 
         return (int) $seconds;
-    }
-
-    private static function childOf(Element $element, string $name): ?Element
-    {
-        foreach ($element->children() as $child) {
-            if ($child->name() === $name) {
-                return $child;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The name of what an element holds — `DAV:exclusive` inside a
-     * `DAV:lockscope` — or nothing where it holds no element at all.
-     */
-    private static function firstNameIn(Element $element): ?string
-    {
-        return ($element->children()[0] ?? null)?->name();
     }
 }

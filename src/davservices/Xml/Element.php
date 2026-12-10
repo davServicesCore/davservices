@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace DavServices\Xml;
 
+use DavServices\Exception\BadRequest;
+
 /**
  * One element of a document that was read.
  *
@@ -70,7 +72,9 @@ final class Element
      * rather than answered again in every method and every report. A body
      * that names the same element twice is one the DTD does not describe;
      * the first is taken, and taken the same way every time, so that one
-     * request cannot be read two ways.
+     * request cannot be read two ways. Where the element is one alternative
+     * of a choice, the second one is refused instead, because there the
+     * question is which of them the body asked — {@see theOnlyOneOf()}.
      *
      * @param string $name As `{namespace}localname`
      */
@@ -83,6 +87,64 @@ final class Element
         }
 
         return null;
+    }
+
+    /**
+     * The one child a `( a | b )` of a grammar was answered with, or null
+     * where the body named none of them. Asked with a single name, it is the
+     * element a production allows at most once.
+     *
+     * **A production that allows one of several elements allows one.** RFC
+     * 4918 A.3, headed "Example - XML Syntax Error", says of a `DAV:propfind`
+     * holding both an `allprop` and a `propname`: "The definition of the
+     * propfind element only allows for the allprop or the propname element,
+     * not both. Thus, the above is an error and must be responded to with a
+     * 400 (Bad Request)." A.2 says why a server may not pick one of them
+     * instead — "There is no kindness in accepting illegal combinations of
+     * XML elements. At best, it will cause an unwanted result and at worst it
+     * can cause real damage."
+     *
+     * So a second one is refused, whether it is the other alternative or the
+     * same element over again: two `DAV:prop` groups name two sets of
+     * properties, and answering the first leaves a client holding a `207`
+     * that says nothing went wrong.
+     *
+     * **An element the choice does not name is passed over**, which is §17's
+     * MUST — "as if unexpected elements and attributes […] were not there" —
+     * and the position of the choice among them means nothing, §17 having it
+     * that "Element ordering is irrelevant unless otherwise stated". A name
+     * that belongs to another branch of the same production is not passed
+     * over here: it is not one of the alternatives asked about, so whoever
+     * knows the production refuses it, {@see \DavServices\Dav\Method\PropFind}
+     * for the `DAV:include` that comes with an `allprop` and with nothing
+     * else.
+     *
+     * @param string ...$names The alternatives, as `{namespace}localname`
+     *
+     * @throws BadRequest If the body named two of them
+     */
+    public function theOnlyOneOf(string ...$names): ?self
+    {
+        $chosen = null;
+
+        foreach ($this->children as $child) {
+            if (!in_array($child->name(), $names, true)) {
+                continue;
+            }
+
+            if ($chosen !== null) {
+                throw new BadRequest(sprintf(
+                    'A "%s" carries "%s" and "%s", where its definition allows one: RFC 4918 A.3 makes that a syntax error rather than a choice for the server.',
+                    $this->name,
+                    $chosen->name(),
+                    $child->name(),
+                ));
+            }
+
+            $chosen = $child;
+        }
+
+        return $chosen;
     }
 
     /**

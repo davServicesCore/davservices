@@ -19,6 +19,8 @@ use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\Moments;
 use DavServices\CalDav\TimeRange;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\IHttpFailure;
+use DavServices\Exception\UnprocessableContent;
 use DavServices\VObject\Component;
 use DavServices\Xml\Element;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -113,12 +115,23 @@ final class TimeRangeTest extends TestCase
      * **"If both 'start' and 'end' are present, the value of the 'end'
      * attribute MUST be greater than the value of the 'start' attribute."**
      *
+     * **And it is the one fault here that is no syntax error.** Both
+     * attributes are there, each spelt as the section defines it, in the
+     * element the production names: the body keeps every grammar it is held
+     * to and asks for a range that may not be answered. RFC 4918 §11.2 is the
+     * code for that, and says of the other one that "a 400 (Bad Request)
+     * status code is inappropriate"; the faults of form below stay `400`,
+     * which RFC 4918 A.3 calls a body's "XML Syntax Error" by name.
+     *
      * @param string $until What the end says
+     *
+     * @see \DavServices\Tests\Unit\Xml\NoKindnessInAnIllegalBodyTest The
+     *                                              whole of that argument
      */
     #[DataProvider('endsThatAreNotGreater')]
     public function testAnEndThatIsNotGreaterThanTheStartIsRefused(string $until): void
     {
-        $this->expectException(BadRequest::class);
+        $this->expectException(UnprocessableContent::class);
         $this->expectExceptionMessage('greater');
 
         $this->range(self::START, $until);
@@ -1021,28 +1034,34 @@ final class TimeRangeTest extends TestCase
     /**
      * **And it is held to the rest of §9.9 too**, which is what "the same
      * logic" means: a value that is no "date with UTC time", and an end that
-     * is not after the start, are refused here as there.
+     * is not after the start, are refused here as there — and with the same
+     * code, which is why the rows carry one. A value spelt against its own
+     * grammar is a fault of form and RFC 4918 A.3's "XML Syntax Error"; an end
+     * that is not after the start keeps every grammar and still asks what no
+     * server may answer, which is §11.2's own case.
      *
      * @param string $from What the `start` attribute says
      * @param string $until What the `end` attribute says
+     * @param int $status The code that fault answers with
      */
     #[DataProvider('rangesSection99Refuses')]
-    public function testARangeWithBothEndsIsHeldToTheSameRules(string $from, string $until): void
+    public function testARangeWithBothEndsIsHeldToTheSameRules(string $from, string $until, int $status): void
     {
-        $this->expectException(BadRequest::class);
+        $this->expectException(IHttpFailure::class);
+        $this->expectExceptionCode($status);
 
         TimeRange::ofBothEnds($this->elementOf($from, $until));
     }
 
     /**
-     * @return iterable<string, array{string, string}>
+     * @return iterable<string, array{string, string, int}>
      */
     public static function rangesSection99Refuses(): iterable
     {
-        yield 'a local time' => ['20260105T120000', self::END];
-        yield 'a date' => ['20260105', self::END];
-        yield 'an end before the start' => [self::END, self::START];
-        yield 'an end at the start' => [self::START, self::START];
+        yield 'a local time' => ['20260105T120000', self::END, 400];
+        yield 'a date' => ['20260105', self::END, 400];
+        yield 'an end before the start' => [self::END, self::START, 422];
+        yield 'an end at the start' => [self::START, self::START, 422];
     }
 
     /**

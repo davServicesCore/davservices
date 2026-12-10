@@ -28,6 +28,7 @@ use DavServices\Exception\PayloadTooLarge;
 use DavServices\Exception\PreconditionFailed;
 use DavServices\Exception\RangeNotSatisfiable;
 use DavServices\Exception\Unauthorized;
+use DavServices\Exception\UnprocessableContent;
 use DavServices\Exception\UnsupportedMediaType;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -60,6 +61,7 @@ use RuntimeException;
 #[CoversClass(PreconditionFailed::class)]
 #[CoversClass(RangeNotSatisfiable::class)]
 #[CoversClass(Unauthorized::class)]
+#[CoversClass(UnprocessableContent::class)]
 #[CoversClass(UnsupportedMediaType::class)]
 final class DavExceptionTest extends TestCase
 {
@@ -113,6 +115,7 @@ final class DavExceptionTest extends TestCase
         yield 'the body exceeds the configured limit' => [PayloadTooLarge::class, 413];
         yield 'the media type cannot be stored here' => [UnsupportedMediaType::class, 415];
         yield 'the requested range lies outside the resource' => [RangeNotSatisfiable::class, 416];
+        yield 'a body that keeps every grammar and asks the impossible' => [UnprocessableContent::class, 422];
         yield 'a lock stands in the way' => [Locked::class, 423];
         yield 'the method is not implemented' => [NotImplemented::class, 501];
         yield 'an upstream server misbehaved' => [BadGateway::class, 502];

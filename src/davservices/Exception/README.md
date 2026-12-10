@@ -26,6 +26,7 @@ turns what it catches into a response.
 | 413 | `PayloadTooLarge` | The body exceeds the configured limit |
 | 415 | `UnsupportedMediaType` | The resource cannot hold that media type |
 | 416 | `RangeNotSatisfiable` | The `Range` lies outside the resource |
+| 422 | `UnprocessableContent` | Every grammar kept, and the instruction may not be carried out |
 | 423 | `Locked` | A write lock stands in the way |
 | 501 | `NotImplemented` | No plugin provides the method |
 | 502 | `BadGateway` | An upstream server did not play along |
@@ -39,6 +40,18 @@ the second argument where one applies:
 ```php
 throw new Forbidden('Depth: infinity is disabled.', '{DAV:}propfind-finite-depth');
 ```
+
+## `400` or `422`
+
+Both are about the body, and RFC 4918 draws the line in A.3: the heading is
+"Example - XML Syntax Error" and the body under it is well-formed XML holding
+two elements its own definition allows one of. So **a grammar is syntax** — an
+element in the wrong place, a missing `#REQUIRED` attribute, a value spelt
+against its own rules — and all of it is a `BadRequest`. §11.2's `422` is what
+is left: a request read to the end, every grammar kept, asking for something
+that may not be carried out. Where a memo defines a precondition for the fault,
+that condition in a `403` or `409` says more than either (§16), and is thrown
+instead.
 
 ## Adding one
 

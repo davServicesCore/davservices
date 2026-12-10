@@ -18,7 +18,7 @@ use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\Expander;
 use DavServices\CalDav\Moments;
 use DavServices\CalDav\TimeRange;
-use DavServices\Exception\BadRequest;
+use DavServices\Exception\IHttpFailure;
 use DavServices\VObject\Component;
 use DavServices\VObject\Serializer;
 use DavServices\Xml\Element;
@@ -620,25 +620,30 @@ final class ExpanderTest extends TestCase
      * already answers for the two limits beside this one.
      *
      * @param string $range What the element's attributes say, if anything
+     * @param int $status The code that fault answers with — a missing
+     *                    attribute or an unreadable value is a fault of form
+     *                    and a `400`, while an end that is not after the start
+     *                    keeps every grammar and is RFC 4918 §11.2's `422`
      */
     #[DataProvider('expansionsThatNameNoRange')]
-    public function testAnExpansionNamesBothEnds(string $range): void
+    public function testAnExpansionNamesBothEnds(string $range, int $status): void
     {
-        $this->expectException(BadRequest::class);
+        $this->expectException(IHttpFailure::class);
+        $this->expectExceptionCode($status);
 
         Expander::of($this->element($range));
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{string, int}>
      */
     public static function expansionsThatNameNoRange(): iterable
     {
-        yield 'no start' => ['end="20260201T000000Z"'];
-        yield 'no end' => ['start="20260101T000000Z"'];
-        yield 'neither' => [''];
-        yield 'a local time' => ['start="20260101T000000" end="20260201T000000Z"'];
-        yield 'an end before the start' => ['start="20260201T000000Z" end="20260101T000000Z"'];
+        yield 'no start' => ['end="20260201T000000Z"', 400];
+        yield 'no end' => ['start="20260101T000000Z"', 400];
+        yield 'neither' => ['', 400];
+        yield 'a local time' => ['start="20260101T000000" end="20260201T000000Z"', 400];
+        yield 'an end before the start' => ['start="20260201T000000Z" end="20260101T000000Z"', 422];
     }
 
     /**

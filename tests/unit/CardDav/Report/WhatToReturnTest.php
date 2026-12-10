@@ -19,6 +19,7 @@ use DavServices\Dav\Property\LiveProperties;
 use DavServices\Dav\Server;
 use DavServices\Dav\Tree;
 use DavServices\Event\EventEmitter;
+use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
@@ -190,6 +191,18 @@ final class WhatToReturnTest extends TestCase
         $written = $this->describing('', self::SIMON, '/whatever/the/caller/says');
 
         self::assertStringContainsString('<d:href>/whatever/the/caller/says</d:href>', $written);
+    }
+
+    /**
+     * §10.3 and §10.7 write the group as `(DAV:allprop | DAV:propname |
+     * DAV:prop)?`, and RFC 4918 A.3 makes a body naming two of them an error
+     * rather than a choice for this reader. It used to answer the `prop`.
+     */
+    public function testABodyThatAsksTwoWaysAtOnceIsRefused(): void
+    {
+        $this->expectException(BadRequest::class);
+
+        $this->whatToReturn('<D:prop xmlns:D="DAV:"><D:getetag/></D:prop><D:allprop xmlns:D="DAV:"/>');
     }
 
     private function describing(string $properties, string $card = self::SIMON, ?string $href = null): string

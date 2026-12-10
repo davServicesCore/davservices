@@ -16,6 +16,7 @@ namespace DavServices\CalDav;
 use DateInterval;
 use DateTimeImmutable;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\UnprocessableContent;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
@@ -109,8 +110,12 @@ final readonly class TimeRange
     /**
      * One range from the element that carries it.
      *
-     * @throws BadRequest If neither end is there, if an end is no "date with
-     *                    UTC time", or if the end is not after the start
+     * @throws BadRequest If neither end is there, or an end is no "date with
+     *                    UTC time": both are faults of form, and RFC 4918
+     *                    A.3 calls a body that breaks its own definition a
+     *                    syntax error
+     * @throws UnprocessableContent If the end is not after the start, the one
+     *                              fault here that leaves every grammar kept
      */
     public static function of(Element $element): self
     {
@@ -125,8 +130,16 @@ final readonly class TimeRange
 
         // §9.9: "If both 'start' and 'end' are present, the value of the 'end'
         // attribute MUST be greater than the value of the 'start' attribute."
+        //
+        // **And this one fault is no syntax error**, which is why it alone
+        // answers 422. Both attributes are there, each is a date with UTC
+        // time, and the element stands where its production names it: the
+        // body keeps every grammar it is held to and asks about a range no
+        // server may answer. RFC 4918 §11.2 is the code for exactly that and
+        // rules the other one out — "the syntax of the request entity is
+        // correct (thus a 400 (Bad Request) status code is inappropriate)".
         if ($from !== null && $until !== null && $until <= $from) {
-            throw new BadRequest(
+            throw new UnprocessableContent(
                 'The "end" of a CALDAV:time-range is greater than its "start": RFC 4791 §9.9.',
             );
         }
@@ -150,8 +163,9 @@ final readonly class TimeRange
      * same question, which §9.6.6 says itself — "The server MUST use the same
      * logic as defined for CALDAV:time-range" — so the rest is {@see of()}.
      *
-     * @throws BadRequest If an attribute is missing, is no "date with UTC
-     *                    time", or the end is not after the start
+     * @throws BadRequest If an attribute is missing or is no "date with UTC
+     *                    time"
+     * @throws UnprocessableContent If the end is not after the start
      */
     public static function ofBothEnds(Element $element): self
     {
