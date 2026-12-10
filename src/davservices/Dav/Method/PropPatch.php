@@ -17,6 +17,7 @@ use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\INode;
 use DavServices\Dav\IProperties;
+use DavServices\Dav\Property\ProtectedProperties;
 use DavServices\Dav\PropPatchResult;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
@@ -104,6 +105,14 @@ final class PropPatch
 
         $result = new PropPatchResult($path, $this->whatWasAskedFor($request));
 
+        // **RFC 4918 §15 before anybody is asked**: "A protected property is
+        // one that cannot be changed with a PROPPATCH request." The names are
+        // the memo's rather than any one plugin's, so the refusal cannot hang
+        // on a listener a deployment may not have registered — see
+        // {@see ProtectedProperties} for the sentence behind each name, and for
+        // what a server that let one through hands to the next `PROPFIND`.
+        ProtectedProperties::refuseWhatIsProtectedIn($result);
+
         $this->server->events()->emit(new PropertiesChanging($result, $node));
 
         $this->settleWhatIsLeft($result, $node);
@@ -181,12 +190,29 @@ final class PropPatch
      * its changes together or not at all. A node that keeps no properties can
      * take none, and says so for each rather than letting the request look as
      * though it had worked.
+     *
+     * **And it is not asked at all once something has been refused**, which is
+     * RFC 4918 §9.2: "Instructions MUST either all be executed or none
+     * executed. Thus, if any error occurs during processing, all executed
+     * instructions MUST be undone and a proper error result returned." For a
+     * node, being asked *is* the execution — {@see IProperties::patchProperties()}
+     * answers with what it changed — so a request that has already failed must
+     * not reach it. Measured on 10.12.2026, before this line: a `PROPPATCH`
+     * setting `DAV:displayname` beside `DAV:getetag` answered `403` for the
+     * one and `424` for the other, **and the display name was written**. The
+     * remaining names then carry no status of their own, which
+     * {@see PropPatchResult::byStatus()} already reports as the `424` §9.2.1
+     * asks for.
+     *
+     * Nothing is undone here, and nothing needs to be: this is the one order
+     * in which "none executed" costs no wind-back, which is what the class's
+     * own note about two storages not sharing a transaction is about.
      */
     private function settleWhatIsLeft(PropPatchResult $result, INode $node): void
     {
         $open = $result->open();
 
-        if ($open === []) {
+        if ($open === [] || $result->hasFailure()) {
             return;
         }
 
