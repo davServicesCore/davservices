@@ -100,13 +100,12 @@ use PHPUnit\Framework\TestCase;
  * incorrect conclusions about the state or functionality of a resource."
  *
  * **"Then check every live name a client could send."** The names a client may
- * change here are three, and only two are checked. `DAV:getcontentlanguage` is
- * left out and said so: §15.3 gives it the value "language-tag (language-tag is
- * defined in Section 3.10 of [RFC2616])", RFC 2616 is obsolete and its
- * successor RFC 9110 §8.5.1 defers to "<Language-Tag, see [RFC5646], Section
- * 2.1>" — and neither RFC 2616 nor RFC 5646 is in `docs/referenzen/rfc/`. The
- * grammar is also no one-liner. It is named here as its own piece of work
- * rather than guessed at.
+ * change here are three. Two are checked in this file; the third,
+ * `DAV:getcontentlanguage`, was left out when this file was written — §15.3
+ * sends the reader to RFC 2616, which is obsolete, and the chain from there to
+ * RFC 5646 §2.1 needed two memos that were not in `docs/referenzen/rfc/`. It
+ * was named as work of its own rather than guessed at, and that work is
+ * {@see ALanguageTagThatIsNotOneTest}.
  */
 #[CoversClass(LivePropertyValues::class)]
 #[CoversClass(PropPatch::class)]

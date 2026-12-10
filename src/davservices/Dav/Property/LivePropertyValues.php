@@ -40,13 +40,22 @@ use DavServices\Xml\Element;
  * appropriate for the property." §16 names no precondition element for it, so
  * none is given.
  *
- * **Two names are checked and the third is named instead.**
- * `DAV:getcontentlanguage` is left alone on purpose: §15.3 gives it the value
- * "language-tag (language-tag is defined in Section 3.10 of [RFC2616])",
- * RFC 2616 is obsolete, and its successor RFC 9110 §8.5.1 defines the
- * production as "<Language-Tag, see [RFC5646], Section 2.1>". Neither of those
- * two memos is in `docs/referenzen/rfc/`, and a grammar guessed at from memory
- * would be worse than an unchecked value.
+ * **All three names are checked, and the third took four memos to read.**
+ * §15.3 gives `DAV:getcontentlanguage` the value "language-tag (language-tag
+ * is defined in Section 3.10 of [RFC2616])" and says what the property holds:
+ * "Contains the Content-Language header value (from Section 14.12 of
+ * [RFC2616]) as it would be returned by a GET without accept headers." That
+ * header's definition has moved twice — RFC 7231 says "Obsoletes: 2616",
+ * RFC 9110 says "Obsoletes: 2818, 7230, 7231, ..." — and RFC 9110 §8.5.1
+ * writes the production out: `language-tag = <Language-Tag, see [RFC5646],
+ * Section 2.1>`.
+ *
+ * So the grammar followed here is RFC 5646 §2.1's, and the difference is not
+ * academic: RFC 2616 §3.10 wrote `primary-tag = 1*8ALPHA` and `subtag =
+ * 1*8ALPHA`, letters only, which refuses `es-419` — a tag RFC 9110 §8.5.1
+ * prints as an example of the very header this property contains. The obsolete
+ * grammar is also wider where it should not be, taking a single letter as a
+ * whole tag where RFC 5646 allows that only for `x`.
  */
 final class LivePropertyValues
 {
@@ -60,6 +69,35 @@ final class LivePropertyValues
      * `DAV:displayname`, whose value §15.2 defines as "Any text."
      */
     private const DISPLAY_NAME = '{DAV:}displayname';
+
+    /** §15.3: "Contains the Content-Language header value". */
+    private const CONTENT_LANGUAGE = '{DAV:}getcontentlanguage';
+
+    /**
+     * RFC 5646 §2.1's `Language-Tag`, as Figure 1 writes it — `langtag`
+     * first, then `privateuse` on its own, then the `irregular`
+     * grandfathered tags §2.1 calls "a fixed list that can never change".
+     *
+     * Each line is one production of that figure, in its order:
+     * `language = 2*3ALPHA ["-" extlang] / 4ALPHA / 5*8ALPHA` with
+     * `extlang = 3ALPHA *2("-" 3ALPHA)`, `script = 4ALPHA`,
+     * `region = 2ALPHA / 3DIGIT`, `variant = 5*8alphanum / (DIGIT
+     * 3alphanum)`, `extension = singleton 1*("-" (2*8alphanum))` whose
+     * `singleton` is every alphanumeric but `x`, and
+     * `privateuse = "x" 1*("-" (1*8alphanum))`.
+     */
+    private const LANGUAGE_TAG = '~^(?:'
+        . '(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4}|[a-z]{5,8})' // language, with extlang
+        . '(?:-[a-z]{4})?'                                      // script
+        . '(?:-(?:[a-z]{2}|\d{3}))?'                            // region
+        . '(?:-(?:[a-z\d]{5,8}|\d[a-z\d]{3}))*'                 // variant
+        . '(?:-[0-9a-wy-z](?:-[a-z\d]{2,8})+)*'                 // extension
+        . '(?:-x(?:-[a-z\d]{1,8})+)?'                           // privateuse
+        . '|x(?:-[a-z\d]{1,8})+'                                // privateuse alone
+        . '|en-gb-oed|i-ami|i-bnn|i-default|i-enochian|i-hak'   // irregular
+        . '|i-klingon|i-lux|i-mingo|i-navajo|i-pwn|i-tao|i-tay'
+        . '|i-tsu|sgn-be-fr|sgn-be-nl|sgn-ch-de'
+        . ')$~i';
 
     /**
      * RFC 3339 §5.6's `date-time`, as its ABNF spells it — and with the ranges
@@ -139,6 +177,10 @@ final class LivePropertyValues
             return !self::carriesElements($value);
         }
 
+        if ($name === self::CONTENT_LANGUAGE) {
+            return self::isALanguageTag(self::textOf($value)) && !self::carriesElements($value);
+        }
+
         return true;
     }
 
@@ -160,6 +202,48 @@ final class LivePropertyValues
         }
 
         return checkdate((int) $found['month'], (int) $found['day'], (int) $found['year']);
+    }
+
+    /**
+     * Whether the text is well-formed under RFC 5646 §2.1.
+     *
+     * **Well-formed, and no further**, which §2.2.9 draws the line for: "A tag
+     * is considered 'well-formed' if it conforms to the ABNF (Section 2.1).
+     * Language tags may be well-formed in terms of syntax but not valid in
+     * terms of content." Validity would need the IANA Language Subtag Registry,
+     * and the same section says why a server must not reach for it: "Note that
+     * a tag's validity depends on the date of the registry used to validate the
+     * tag. A more recent copy of the registry might contain a subtag that an
+     * older version does not." §4.1 asks for syntax checking; a server that
+     * checked content would refuse tomorrow's tag today, and refuse it as
+     * though the client had got the syntax wrong.
+     *
+     * **The `regular` grandfathered tags are deliberately absent** from the
+     * pattern, because §2.1's own comment on that production says they need no
+     * place of their own: "these tags match the 'langtag' production, but their
+     * subtags are not extended language or variant subtags: their meaning is
+     * defined by their registration". Meaning is not what is asked here.
+     * Spelled out, those nine alternatives would be unreachable. The
+     * `irregular` ones are spelled out, because §2.1 says the opposite of them:
+     * they "do not match the 'langtag' production and would not otherwise be
+     * considered 'well-formed'".
+     *
+     * **Case is nothing**, per §2.1.1: "At all times, language tags and their
+     * subtags, including private use and extensions, are to be treated as case
+     * insensitive: there exist conventions for the capitalization of some of
+     * the subtags, but these MUST NOT be taken to carry meaning."
+     *
+     * **And the value is recorded as it came**, rather than canonicalised.
+     * §4.5 puts that duty on whoever makes a tag — "language tags SHOULD
+     * always be created or generated in canonical form" — and the form needs
+     * what a syntax check must not depend on: it is reached "by applying each
+     * of the following steps in order, using data from the IANA registry".
+     * §15.3 asks for no canonical form either, and §4.1's clause (b) says the
+     * client maintains the value.
+     */
+    private static function isALanguageTag(string $value): bool
+    {
+        return preg_match(self::LANGUAGE_TAG, $value) === 1;
     }
 
     /**
