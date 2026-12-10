@@ -54,6 +54,32 @@ final class DeadProperties
     private const CANNOT_MODIFY_PROTECTED = '{DAV:}cannot-modify-protected-property';
 
     /**
+     * The one name a `COPY` must not carry over, where it carries every other.
+     *
+     * RFC 4918 §15.1, of `DAV:creationdate`: "This property value SHOULD be
+     * kept during a MOVE operation, but is normally re-initialized when a
+     * resource is created with a COPY. **It should not be set in a COPY.**"
+     * §15's preamble says the line means this method — "COPY and MOVE behavior
+     * refers to local COPY and MOVE operations" — and §9.8.2 names the same
+     * property in agreement: "When the destination is an unmapped URL, a COPY
+     * operation creates a new resource much like a PUT operation does. Live
+     * properties that are related to resource creation (such as
+     * DAV:creationdate) should have their values set accordingly."
+     *
+     * **It is the specific sentence against the general one.** §9.8.2 also
+     * says "all dead properties on the source resource SHOULD be duplicated",
+     * and this property is one here only because no shipped backend records a
+     * creation date — which §15.1 permits in as many words: "Servers that are
+     * incapable of persistently recording the creation date SHOULD instead
+     * leave it undefined (i.e. report 'Not Found')." Carrying the client's
+     * value onto a resource created seconds ago is what §9.8.2 warns of two
+     * sentences earlier, "Servers SHOULD NOT convert live properties into dead
+     * properties on the destination resource, because clients may then draw
+     * incorrect conclusions about the state or functionality of a resource."
+     */
+    private const CREATION_DATE = '{DAV:}creationdate';
+
+    /**
      * @param list<string> $withheldFromEverything Names this plugin keeps out
      *                                             of an `allprop` answer, as `{namespace}localname`.
      *                                             Empty by default, because RFC 4918 §9.1 asks for
@@ -175,11 +201,34 @@ final class DeadProperties
 
     /**
      * Duplicates onto the copy what was kept for the original (RFC 4918
-     * §9.8.2).
+     * §9.8.2) — all of it but {@see self::CREATION_DATE}, which §15.1 says a
+     * `COPY` must not set.
+     *
+     * **Dropped afterwards rather than copied selectively**, because the
+     * backend's contract is `copyTo()` and nothing else: widening
+     * {@see \DavServices\Backend\IPropertyStorageBackend} for one name would
+     * put the memo's rule into every store anybody writes, where here it is in
+     * the one place that performs the duplication. The removal is asked for
+     * only where there is something to remove, so a copy of a path holding
+     * nothing is still one call.
+     *
+     * **And the copy is not answered `409` for it.** §16 keeps a postcondition
+     * for a server that "received an otherwise-valid MOVE or COPY request, but
+     * cannot maintain the live properties with the same behavior at the
+     * destination ... only supports some live properties in some parts of the
+     * repository": `DAV:preserved-live-properties`. None of that holds here.
+     * That this property does not follow a copy is §15.1's own instruction,
+     * and the destination answers it as every other resource of this server
+     * does — `404`, the same everywhere in the tree. The condition is for a
+     * difference between parts of a repository, and there is none.
      */
     public function copy(AfterCopy $event): void
     {
         $this->storage->copyTo($event->from(), $event->to());
+
+        if (in_array(self::CREATION_DATE, $this->storage->propertyNames($event->to()), true)) {
+            $this->storage->patchProperties($event->to(), [self::CREATION_DATE => null]);
+        }
     }
 
     /**

@@ -283,7 +283,12 @@ final class DeadPropertiesTest extends TestCase
      * tell a property it may not change from one the server never looked at.
      * The mutation run found this — with the refusal **breaking** out of
      * the walk instead of carrying on, every case still passed, because the
-     * protected name came last in all of them.
+     * protected name came last in all of them. Through a server the two can
+     * no longer be told apart at all, now that §9.2's atomicity is kept by
+     * {@see \DavServices\Dav\Method\PropPatch} before any writer is run: the
+     * names after a refused one read 424 whether a writer was taken on for
+     * them or not. What the walk is for is asked directly in
+     * {@see self::testAskedDirectlyARefusedNameDoesNotEndTheWalk()}.
      */
     public function testTheNamesAfterARefusedOneAreAnsweredAsFailedDependencies(): void
     {
@@ -509,6 +514,27 @@ final class DeadPropertiesTest extends TestCase
         }
 
         self::assertSame(['{DAV:}displayname' => 'Work'], $storage->properties('work.ics', ['{DAV:}displayname']));
+    }
+
+    /**
+     * **A name refused leaves the walk running**, which is what no answer
+     * through a server can show any more. A refusal takes the whole request
+     * down, so the names after it read `424 Failed Dependency` either way;
+     * what the walk decides is whether they were looked at at all, and that
+     * is the writer the free name has here.
+     */
+    public function testAskedDirectlyARefusedNameDoesNotEndTheWalk(): void
+    {
+        $result = new PropPatchResult('work.ics', [
+            self::TRANSPARENCY => 'transparent',
+            '{DAV:}displayname' => 'Work',
+        ]);
+
+        (new DeadProperties(new MemoryPropertyStorage(), protectedFromChange: [self::TRANSPARENCY]))
+            ->keep(new PropertiesChanging($result, new StreamFile('work.ics')));
+
+        self::assertSame(['{DAV:}displayname'], array_keys($result->writers()));
+        self::assertSame([], $result->open());
     }
 
     public function testAskedDirectlyItLeavesANodeThatKeepsItsOwn(): void

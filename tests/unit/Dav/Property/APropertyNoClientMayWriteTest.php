@@ -70,10 +70,17 @@ use PHPUnit\Framework\TestCase;
  * | `DAV:creationdate` | MAY be protected (§15.1) | `207`, per-property `200` |
  *
  * Nine names, one answer, and three of them say MUST. **And the forged value
- * was served**: a `PROPFIND` of `DAV:getlastmodified` on the same resource
+ * was recorded**: a `PROPFIND` of `DAV:getlastmodified` on the same resource
  * afterwards answered `Mon, 01 Jan 1990 00:00:00 GMT`, the value the client had
- * written, because the node had no time of its own for the live layer to answer
- * with. §15.7 names exactly that damage — "some clients may rely on the value
+ * written.
+ *
+ * **The table's figures stand; the sentence that followed them did not.** It
+ * said the forgery came back "because the node had no time of its own", which
+ * is false of a real `Backend\File\File`. Measured against one on 10.12.2026:
+ * the value is stored either way, and a `PROPFIND` answers it only where the
+ * dead-property listener was registered before the live one. The other way
+ * round, as `examples/minimal-webdav` registers them, the file's own time wins.
+ * §15.7 names exactly that damage — "some clients may rely on the value
  * for appropriate caching behavior, or on the value of the Last-Modified header
  * to which this property is linked".
  *
@@ -213,20 +220,33 @@ final class APropertyNoClientMayWriteTest extends TestCase
      * client may write, and the reason each may is in the same `Protected:`
      * line that refuses the others.
      *
-     * @return iterable<string, array{string}>
+     * **Each with a value its own definition allows.** Being free to write a
+     * property is not being free to write anything into it: §4.1 has the
+     * server check the value as well — "All instances of a given live property
+     * MUST comply with the definition associated with that property name" —
+     * and `Work` is no `date-time`, which is what §15.1 gives
+     * `DAV:creationdate`. These cases said `Work` for all three until
+     * 10.12.2026 and passed, because nothing looked. That half is held by
+     * {@see AValueTheDefinitionDoesNotAllowTest}.
+     *
+     * @return iterable<string, array{string, string}>
      */
     public static function namesAClientMayWrite(): iterable
     {
-        yield 'DAV:displayname, which §15.2 says SHOULD NOT be protected' => ['displayname'];
-        yield 'DAV:getcontentlanguage, which §15.3 says SHOULD NOT be protected' => ['getcontentlanguage'];
-        yield 'DAV:creationdate, which §15.1 leaves to the server' => ['creationdate'];
+        yield 'DAV:displayname, which §15.2 says SHOULD NOT be protected' => ['displayname', 'Work'];
+        yield 'DAV:getcontentlanguage, which §15.3 says SHOULD NOT be protected' => ['getcontentlanguage', 'en-GB'];
+        yield 'DAV:creationdate, which §15.1 leaves to the server' => ['creationdate', '1990-01-01T00:00:00Z'];
     }
 
     #[DataProvider('namesAClientMayWrite')]
-    public function testARequestToSetItGoesThrough(string $name): void
+    public function testARequestToSetItGoesThrough(string $name, string $value): void
     {
         $root = $this->tree();
-        $response = $this->propPatch($root, sprintf('<D:set><D:prop><D:%1$s>Work</D:%1$s></D:prop></D:set>', $name));
+        $response = $this->propPatch($root, sprintf(
+            '<D:set><D:prop><D:%1$s>%2$s</D:%1$s></D:prop></D:set>',
+            $name,
+            $value,
+        ));
 
         self::assertSame(200, self::statusOf((string) $response->body(), $name));
         self::assertSame([sprintf('{DAV:}%s', $name)], $this->fileIn($root)->propertyNames());
