@@ -316,6 +316,42 @@ final class LockRequestTest extends TestCase
         ');
     }
 
+    /**
+     * §14.13: `<!ELEMENT lockscope (exclusive | shared) >`. A body naming
+     * both was answered with whichever child came first — an exclusive lock
+     * for one client and a shared lock for the next, out of the same illegal
+     * request, which is what RFC 4918 A.3 calls results that "vary randomly
+     * from server to server".
+     */
+    public function testRefusesALockThatIsExclusiveAndSharedAtOnce(): void
+    {
+        $this->expectException(BadRequest::class);
+
+        $this->read('
+            <D:lockinfo xmlns:D="DAV:">
+                <D:lockscope><D:exclusive/><D:shared/></D:lockscope>
+                <D:locktype><D:write/></D:locktype>
+            </D:lockinfo>
+        ');
+    }
+
+    /**
+     * And §17's other half, in the same two elements: what the server does
+     * not know is read "as if […] not there", so an extension in front of the
+     * scope or of the kind does not hide it.
+     */
+    public function testReadsThroughAnElementItHasNeverHeardOf(): void
+    {
+        $asked = $this->read('
+            <D:lockinfo xmlns:D="DAV:" xmlns:E="http://example.com/">
+                <D:lockscope><E:mood/><D:shared/></D:lockscope>
+                <D:locktype><E:mood/><D:write/></D:locktype>
+            </D:lockinfo>
+        ');
+
+        self::assertSame(LockScope::Shared, $asked->scope());
+    }
+
     public function testRefusesALockInfoThatSaysNothingAtAll(): void
     {
         $this->expectException(BadRequest::class);

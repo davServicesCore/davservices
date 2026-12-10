@@ -101,21 +101,26 @@ final class WhatToReturn
      *                   server never advertised (§7.8's
      *                   `CALDAV:supported-calendar-data`)
      * @throws NotImplemented If it asks for an expansion (R-CAL-14)
-     * @throws BadRequest If it carries a child §9.6's DTD does not name
+     * @throws BadRequest If it carries a child §9.6's DTD does not name,
+     *                    or names two of the three property groups §9.5
+     *                    allows one of
      */
     public static function of(Server $server, Element $asked, int $iterations = Iterator::ITERATIONS): self
     {
-        $named = $asked->child('{DAV:}prop');
+        // §9.5 and §9.10 write the group as `(DAV:allprop | DAV:propname |
+        // DAV:prop)?`, so a body naming two of them is RFC 4918 A.3's syntax
+        // error and not a choice this reader may make for a client.
+        $group = $asked->theOnlyOneOf('{DAV:}prop', '{DAV:}propname', '{DAV:}allprop');
 
-        if ($named !== null) {
-            return self::named($server, $named, $iterations);
+        if ($group?->name() === '{DAV:}prop') {
+            return self::named($server, $group, $iterations);
         }
 
-        if ($asked->child('{DAV:}propname') !== null) {
+        if ($group?->name() === '{DAV:}propname') {
             return new self($server, PropFindForm::NamesOnly, [], null);
         }
 
-        if ($asked->child('{DAV:}allprop') !== null) {
+        if ($group !== null) {
             return new self($server, PropFindForm::Everything, [], null);
         }
 

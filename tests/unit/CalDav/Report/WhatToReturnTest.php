@@ -360,6 +360,18 @@ final class WhatToReturnTest extends TestCase
         self::assertStringContainsString('<d:href>/whatever/the/caller/says</d:href>', $written);
     }
 
+    /**
+     * §9.5 and §9.10 write the group as `(DAV:allprop | DAV:propname |
+     * DAV:prop)?`, and RFC 4918 A.3 makes a body naming two of them an error
+     * rather than a choice for this reader. It used to answer the `propname`.
+     */
+    public function testABodyThatAsksTwoWaysAtOnceIsRefused(): void
+    {
+        $this->expectException(BadRequest::class);
+
+        $this->whatToReturn('<D:allprop xmlns:D="DAV:"/><D:propname xmlns:D="DAV:"/>');
+    }
+
     private function describing(string $properties, string $object = self::MEETING, ?string $href = null): string
     {
         $server = $this->server();

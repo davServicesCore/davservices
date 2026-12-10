@@ -184,6 +184,29 @@ final class PropFindTest extends TestCase
     }
 
     /**
+     * **RFC 4918 A.3's own body**, which it calls an "XML Syntax Error": "The
+     * definition of the propfind element only allows for the allprop or the
+     * propname element, not both. Thus, the above is an error and must be
+     * responded to with a 400 (Bad Request)." It used to be answered `207`
+     * with the propname executed, which is the server A.3 describes being
+     * kind.
+     *
+     * @see \DavServices\Tests\Unit\Xml\NoKindnessInAnIllegalBodyTest Every
+     *                                              other body of that shape
+     */
+    public function testABodyThatAsksTwoWaysAtOnceIsRefused(): void
+    {
+        $answer = $this->propFind($this->treeWithACalendar(), '/calendars/work.ics', body: '
+            <D:propfind xmlns:D="DAV:">
+                <D:allprop/>
+                <D:propname/>
+            </D:propfind>
+        ');
+
+        self::assertSame(400, $answer->status());
+    }
+
+    /**
      * RFC 4918 §9.1: a `PROPFIND` with no body is `allprop`.
      */
     public function testAnEmptyBodyAsksForEverything(): void

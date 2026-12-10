@@ -146,8 +146,10 @@ final class PropFind
     /**
      * What the body asks for.
      *
-     * @throws BadRequest If the body is not a `DAV:propfind`, or asks for
-     *                    nothing at all
+     * @throws BadRequest If the body is not a `DAV:propfind`, asks for
+     *                    nothing at all, or asks two ways at once — RFC 4918
+     *                    A.3 is that last body, and makes it a syntax error
+     *                    rather than a choice for this method
      *
      * @return array{PropFindForm, list<string>}
      */
@@ -166,22 +168,40 @@ final class PropFind
             throw new BadRequest('The body of a PROPFIND is a DAV:propfind.');
         }
 
-        $named = $document->child('{DAV:}prop');
+        $asked = $document->theOnlyOneOf('{DAV:}prop', '{DAV:}propname', '{DAV:}allprop');
 
-        if ($named !== null) {
-            return [PropFindForm::Named, $named->childNames()];
-        }
-
-        if ($document->child('{DAV:}propname') !== null) {
-            return [PropFindForm::NamesOnly, []];
-        }
-
-        if ($document->child('{DAV:}allprop') === null) {
+        // RFC 4918 A.4 reaches this answer for a body of nothing but an
+        // element the server does not know: §17 has it read "as if […] not
+        // there", "thus, the server sees an empty propfind, which by the
+        // definition of the propfind element is illegal".
+        if ($asked === null) {
             throw new BadRequest('This PROPFIND asks for nothing.');
         }
 
-        $include = $document->child('{DAV:}include');
+        $include = $document->theOnlyOneOf('{DAV:}include');
 
+        // §14.20: `( propname | (allprop, include?) | prop )`. The element
+        // belongs to one branch of that choice, so beside another branch it
+        // is an illegal combination rather than an extension §17 passes over:
+        // a client that named properties to include wanted them answered, and
+        // a `207` leaving them out is the unwanted result A.2 warns of.
+        if ($include !== null && $asked->name() !== '{DAV:}allprop') {
+            throw new BadRequest(sprintf(
+                'A DAV:include comes with a DAV:allprop and with nothing else, not with a "%s": RFC 4918 §14.20.',
+                $asked->name(),
+            ));
+        }
+
+        if ($asked->name() === '{DAV:}prop') {
+            return [PropFindForm::Named, $asked->childNames()];
+        }
+
+        if ($asked->name() === '{DAV:}propname') {
+            return [PropFindForm::NamesOnly, []];
+        }
+
+        // Which leaves the `allprop`, the three names asked for above being
+        // all the production has.
         return [PropFindForm::Everything, $include === null ? [] : $include->childNames()];
     }
 

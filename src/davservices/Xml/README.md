@@ -23,7 +23,27 @@ $element->name();          // '{DAV:}propfind'
 $element->children();      // the elements inside it, in order
 $element->text();          // the text inside it, as it stands
 $element->attribute('name');
+
+$element->child('{DAV:}prop');                           // the first of a name, or null
+$element->theOnlyOneOf('{DAV:}allprop', '{DAV:}prop');   // the one a choice was made with
 ```
+
+## A choice is one of its alternatives
+
+A production that spells `( propname | (allprop, include?) | prop )` allows one
+of the three, and a body naming two is refused rather than answered with
+whichever came first. RFC 4918 A.3, headed "Example - XML Syntax Error", is
+that very body: "Thus, the above is an error and must be responded to with a
+400 (Bad Request)." A.2 says why no server may be kind about it — "There is no
+kindness in accepting illegal combinations of XML elements. At best, it will
+cause an unwanted result and at worst it can cause real damage."
+
+`theOnlyOneOf()` asks that question once for every grammar in the library. An
+element it was not asked about is passed over, which is §17's MUST, and where
+the choice stands among them means nothing. An element of another branch of the
+same production is nobody's extension, so whoever knows the production refuses
+it — `Dav\Method\PropFind` for the `DAV:include` that comes with an `allprop`
+and with nothing else.
 
 ## What an element means
 
