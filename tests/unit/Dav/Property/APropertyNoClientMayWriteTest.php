@@ -70,10 +70,17 @@ use PHPUnit\Framework\TestCase;
  * | `DAV:creationdate` | MAY be protected (§15.1) | `207`, per-property `200` |
  *
  * Nine names, one answer, and three of them say MUST. **And the forged value
- * was served**: a `PROPFIND` of `DAV:getlastmodified` on the same resource
+ * was recorded**: a `PROPFIND` of `DAV:getlastmodified` on the same resource
  * afterwards answered `Mon, 01 Jan 1990 00:00:00 GMT`, the value the client had
- * written, because the node had no time of its own for the live layer to answer
- * with. §15.7 names exactly that damage — "some clients may rely on the value
+ * written.
+ *
+ * **The table's figures stand; the sentence that followed them did not.** It
+ * said the forgery came back "because the node had no time of its own", which
+ * is false of a real `Backend\File\File`. Measured against one on 10.12.2026:
+ * the value is stored either way, and a `PROPFIND` answers it only where the
+ * dead-property listener was registered before the live one. The other way
+ * round, as `examples/minimal-webdav` registers them, the file's own time wins.
+ * §15.7 names exactly that damage — "some clients may rely on the value
  * for appropriate caching behavior, or on the value of the Last-Modified header
  * to which this property is linked".
  *

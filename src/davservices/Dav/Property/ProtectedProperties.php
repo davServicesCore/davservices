@@ -44,8 +44,16 @@ use DavServices\Dav\PropPatchResult;
  * a client — {@see \DavServices\Plugin\DeadProperties} would hand the stored
  * value to the next `PROPFIND` as though it were the lock state. Measured on
  * 10.12.2026, that is not hypothetical: a `DAV:getlastmodified` a client wrote
- * came back from a later `PROPFIND`, the node having no time of its own for the
- * live layer to answer with.
+ * was **recorded**, and a later `PROPFIND` answered it wherever the
+ * dead-property listener had been registered before the live one.
+ *
+ * **That is less than this DocBlock first claimed**, which was that the value
+ * came back because the node had no time of its own — false of a real
+ * `Backend\File\File`, which has one. Registered the other way round, as
+ * `examples/minimal-webdav` registers them, the live value wins the answer and
+ * the forgery waits in the store for something that reads it first. Which is
+ * the argument for refusing in the method rather than relying on an order no
+ * memo fixes.
  *
  * So {@see \DavServices\Dav\Method\PropPatch} asks this before it emits
  * {@see \DavServices\Dav\Event\PropertiesChanging}, and the
