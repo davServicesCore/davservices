@@ -320,28 +320,38 @@ abstract class Transfer
     }
 
     /**
-     * RFC 4918 §9.8.4: what is at the destination is removed first, as a
-     * `DELETE` of infinite depth would remove it.
+     * What is at the destination is deleted before the transfer: RFC 4918
+     * §9.9.3 requires it of a `MOVE`, and §9.8.4 offers it to a `COPY` as one
+     * of two behaviours, of which this is the one taken here.
      *
      * @throws IHttpFailure If whoever is asking may not take it away, or it
      *                      will not go
      */
     private function makeRoom(string $to): void
     {
-        // **§9.8.4 does not say "removed", it says `DELETE`**: "If a resource
-        // exists at the destination and the Overwrite header is 'T', then
-        // prior to performing the copy, the server MUST perform a DELETE with
-        // 'Depth: infinity' on the destination resource." §9.9.3 hands a
-        // `MOVE` the same sentence — "the destination resource will be
-        // DELETEd as a side-effect of the MOVE operation".
+        // **The memo says `DELETE` for one of the two methods and leaves the
+        // other its choice.** §9.9.3, of a `MOVE`: "If a resource exists at
+        // the destination and the Overwrite header is 'T', then prior to
+        // performing the move, the server MUST perform a DELETE with 'Depth:
+        // infinity' on the destination resource" — and §9.9 says it again in
+        // passing, "the destination resource will be deleted as a side-effect
+        // of the MOVE operation, subject to the restrictions of the Overwrite
+        // header". §9.8.4 hands a `COPY` no such sentence. There "the exact
+        // behavior MAY depend on many factors", and the example it gives is
+        // the choice itself: "when an ordinary resource is overwritten, the
+        // server could delete the target resource before doing the copy, or
+        // could do an in-place overwrite to preserve live properties". This
+        // method takes the first of the two, one line below.
         //
-        // A `DELETE` asks RFC 3744 §3.10's `DAV:unbind` of the collection the
-        // member is taken out of, so an overwrite that asks for less is not
-        // performing a `DELETE`: it is doing what a `DELETE` does without
-        // being one. Measured anonymously on 09.12.2026, one resource and two
-        // ways to destroy it — `DELETE /coll/taken.ics` answered `403`, and a
-        // `COPY` naming that path in its `Destination` answered `204`
-        // (R-ACL-05).
+        // **Which is why both ask for `DAV:unbind`.** A `DELETE` asks RFC 3744
+        // §3.10's privilege of the collection the member is taken out of, so a
+        // `MOVE` asking for less would not be performing the `DELETE` §9.9.3
+        // requires of it, and a `COPY` asking for less would be doing what a
+        // `DELETE` does without being one — having chosen, of the two
+        // behaviours, the one that destroys what was there. Measured
+        // anonymously on 09.12.2026, one resource and two ways to destroy it —
+        // `DELETE /coll/taken.ics` answered `403`, and a `COPY` naming that
+        // path in its `Destination` answered `204` (R-ACL-05).
         //
         // **The question and not the seam.** {@see
         // \DavServices\Dav\Event\BeforeUnbind} is where `Plugin\Acl` asks it,
@@ -355,9 +365,15 @@ abstract class Transfer
         // ought to mean to RFC 6638 §3.2.1.3 is a question of its own, and
         // not one to settle by accident.
         //
-        // The lock question was never the missing one: `Plugin\Locks` guards
-        // the bind seam above, which an overwrite has always raised, and a
-        // lock anywhere below the destination answers `423` there.
+        // **The lock question is asked at the bind seam and answered after the
+        // fact.** An overwrite raises that seam, so a lock anywhere below the
+        // destination answers `423` there unless its token was submitted; and
+        // what this deletion leaves behind is settled where it has happened,
+        // `Plugin\Locks` listening on {@see
+        // \DavServices\Dav\Event\AfterCopy} and {@see
+        // \DavServices\Dav\Event\AfterMove} to destroy every lock rooted in
+        // the destination. That is RFC 4918 §9.6, reached through §9.9.3 for a
+        // `MOVE` and through the choice above for a `COPY`.
         //
         // The destination is never the root — {@see
         // self::refuseAnImpossibleDestination()} has refused that already —

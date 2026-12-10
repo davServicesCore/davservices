@@ -68,6 +68,18 @@ a write lock holds the dead properties too (RFC 4918 §7.5). If a write could
 not be caught, the answer would be a missing seam rather than a special case
 inside the method.
 
+**And a lock ends when what it held is gone.** RFC 4918 §9.6 has a successful
+`DELETE` "destroy locks rooted on the deleted resource", and §6.1 says the same
+of any request that unmaps a lock-root — so the plugin listens on the three
+seams that report a path gone as well, `AfterUnbind`, `AfterMove` for the end a
+move empties, and either of the two for a destination a transfer deleted to make
+room. Every lock rooted at that path or below it is dropped. A lock left
+standing over nothing denies the name to every client, the one that took it
+included, and nobody can clear it: `UNLOCK` is the only other way out, and a
+client that has just deleted its own file has no reason to think it is still
+holding one. **A deep lock above the hole stays** — its own root is still
+there, and what changes is only that the member has stopped being a member.
+
 **A read is not guarded**, and a read that puts a condition on itself still
 is: `If` guards the request, not only the write.
 

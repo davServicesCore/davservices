@@ -17,7 +17,10 @@ use Closure;
 use DateTimeImmutable;
 use DavServices\Backend\ILockBackend;
 use DavServices\Dav\Event\AfterBind;
+use DavServices\Dav\Event\AfterCopy;
 use DavServices\Dav\Event\AfterCreateFile;
+use DavServices\Dav\Event\AfterMove;
+use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\BeforeMove;
@@ -58,7 +61,7 @@ use InvalidArgumentException;
  *     $locks = new Locks($server, new LockBackend('/var/lib/davservices/locks'));
  *     $locks->register();
  *
- * Four things are decided here, and each can be got wrong in a way nobody
+ * Five things are decided here, and each can be got wrong in a way nobody
  * notices until a client loses work.
  *
  * **Who may take a lock.** Two locks conflict when at least one of them is
@@ -79,9 +82,18 @@ use InvalidArgumentException;
  * held at that path, or a client could release somebody else's resource by
  * accident.
  *
- * What this does **not** yet do is refuse the writes that a lock stands in the
- * way of. That is R-LOCK-04 and comes with the `If` evaluation; until then a
- * lock is a promise this server keeps a record of and tells the truth about.
+ * **When a lock ends without being released.** RFC 4918 §9.6 and §6.1's
+ * eighth statement: a lock whose root has been unmapped is destroyed by the
+ * request that unmapped it, which is why the three seams that say something
+ * has gone are listened on as well as the five that ask whether it may
+ * (R-LOCK-03). A lock left standing over nothing denies the name to every
+ * client, its holder included.
+ *
+ * **What this does not decide is whether an `If` header holds.** The `423` of
+ * R-LOCK-04 hangs on the seams below, where a write to a held path that
+ * submitted no token for it is refused; the evaluation of the header itself is
+ * core WebDAV and lives in {@see \DavServices\Dav\Precondition\RequestConditions},
+ * because a condition of entity tags alone needs no locking at all.
  */
 final class Locks
 {
@@ -157,6 +169,15 @@ final class Locks
 
         $events->on(BeforeMove::class, $this->refuseAMoveThatIsHeld(...));
         $events->on(PropertiesChanging::class, $this->refuseAPropertyChangeOnAHeldPath(...));
+
+        // **And the seams that say something has gone.** RFC 4918 §9.6 and
+        // §6.1's eighth statement: a lock whose root has been unmapped is
+        // destroyed by the request that unmapped it. The three are the three
+        // ways this library unmaps a URL — a removal, the source of a `MOVE`,
+        // and a destination a transfer deleted to make room for itself.
+        $events->on(AfterUnbind::class, $this->destroyWhatHeldWhatHasGone(...));
+        $events->on(AfterCopy::class, $this->destroyWhatHeldWhatATransferReplaced(...));
+        $events->on(AfterMove::class, $this->destroyWhatHeldWhatATransferReplaced(...));
     }
 
     /**
@@ -398,6 +419,97 @@ final class Locks
     public function refuseAPropertyChangeOnAHeldPath(PropertiesChanging $event): void
     {
         $this->refuseUnlessFree($event->result()->path());
+    }
+
+    /**
+     * **RFC 4918 §9.6: a lock does not outlive the resource it was taken on.**
+     *
+     * > A server processing a successful DELETE request: MUST destroy locks
+     * > rooted on the deleted resource[, ] MUST remove the mapping from the
+     * > Request-URI to any resource.
+     *
+     * The second of those was always done here and the first never, and §6.1's
+     * eighth statement — which is where the memo gathers "normative statements
+     * that cover any method" — says why the pair is one thing: "If a request
+     * causes the lock-root of any lock to become an unmapped URL, then the lock
+     * MUST also be deleted by that request."
+     *
+     * This seam carries one path and is raised for each node a `DELETE`
+     * actually removed, deepest first, so a member that would not go keeps its
+     * lock exactly as §9.6.1 keeps its ancestors.
+     */
+    public function destroyWhatHeldWhatHasGone(AfterUnbind $event): void
+    {
+        $this->destroyEveryLockRootedIn($event->path());
+    }
+
+    /**
+     * The same rule where a transfer is what unmapped the URL.
+     *
+     * **The source of a `MOVE`**, because §6.1's eighth statement is about any
+     * request that unmaps a lock-root and a `MOVE` unmaps its source. The lock
+     * does not travel: §9.9.1's SHOULD moves live properties "not necessarily
+     * with the same values", while the statement above is a MUST that the lock
+     * "MUST also be deleted by that request" — so a client that moves what it
+     * holds takes the lock again at the new name.
+     *
+     * **And the destination either transfer deleted to make room.** §9.9.3
+     * leaves a `MOVE` no choice: "If a resource exists at the destination and
+     * the Overwrite header is 'T', then prior to performing the move, the
+     * server MUST perform a DELETE with 'Depth: infinity' on the destination
+     * resource" — which is §9.6's case, reached through that sentence rather
+     * than past it. §9.8.4 gives a `COPY` the choice, "the server could delete
+     * the target resource before doing the copy, or could do an in-place
+     * overwrite to preserve live properties", and
+     * {@see \DavServices\Dav\Method\Transfer::makeRoom()} takes the first of
+     * the two. What this server has deleted is a deleted resource, and §6.1(1)
+     * puts a lock on a resource rather than on a URL.
+     *
+     * **A transfer that overwrote nothing destroys nothing**, and needs no
+     * flag saying so: a lock-root is always mapped (§6.1(2)), so a destination
+     * that held nothing had no lock rooted in it to find.
+     */
+    public function destroyWhatHeldWhatATransferReplaced(AfterCopy|AfterMove $event): void
+    {
+        if ($event instanceof AfterMove) {
+            $this->destroyEveryLockRootedIn($event->from());
+        }
+
+        $this->destroyEveryLockRootedIn($event->to());
+    }
+
+    /**
+     * Every lock whose root is this path or lies below it.
+     *
+     * **The root, and not merely what a lock holds.** `locksOn()` answers with
+     * the deep locks taken above the path as well, and those are not touched:
+     * §6.1's eighth statement asks whether the *lock-root* has become
+     * unmapped, and the root of a deep lock on a collection is that
+     * collection, which is still there. §6.1(4) says what does change —  "If a
+     * member resource stops being a member of the collection, then the resource
+     * MUST no longer be indirectly locked by L" — and that needs no store
+     * written to: the lock covers paths below its root, and the path has gone.
+     *
+     * **Both questions, as on the way in.** An unmapped collection leaves
+     * nothing below it mapped either, so a lock rooted in the subtree is a lock
+     * on something that has gone. {@see self::refuseUnlessFree()} pays the same
+     * price for the same reason, and `Tree::move()` is why it cannot be left to
+     * the walk: a transfer names each end once, where a `DELETE` raises a seam
+     * for every member.
+     */
+    private function destroyEveryLockRootedIn(string $path): void
+    {
+        $now = ($this->now)();
+
+        foreach ($this->locks->locksOn($path, $now) as $lock) {
+            if ($lock->root() === $path) {
+                $this->locks->remove($lock);
+            }
+        }
+
+        foreach ($this->locks->locksBelow($path, $now) as $lock) {
+            $this->locks->remove($lock);
+        }
     }
 
     /**
