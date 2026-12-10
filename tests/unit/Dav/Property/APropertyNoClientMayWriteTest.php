@@ -213,20 +213,33 @@ final class APropertyNoClientMayWriteTest extends TestCase
      * client may write, and the reason each may is in the same `Protected:`
      * line that refuses the others.
      *
-     * @return iterable<string, array{string}>
+     * **Each with a value its own definition allows.** Being free to write a
+     * property is not being free to write anything into it: §4.1 has the
+     * server check the value as well — "All instances of a given live property
+     * MUST comply with the definition associated with that property name" —
+     * and `Work` is no `date-time`, which is what §15.1 gives
+     * `DAV:creationdate`. These cases said `Work` for all three until
+     * 10.12.2026 and passed, because nothing looked. That half is held by
+     * {@see AValueTheDefinitionDoesNotAllowTest}.
+     *
+     * @return iterable<string, array{string, string}>
      */
     public static function namesAClientMayWrite(): iterable
     {
-        yield 'DAV:displayname, which §15.2 says SHOULD NOT be protected' => ['displayname'];
-        yield 'DAV:getcontentlanguage, which §15.3 says SHOULD NOT be protected' => ['getcontentlanguage'];
-        yield 'DAV:creationdate, which §15.1 leaves to the server' => ['creationdate'];
+        yield 'DAV:displayname, which §15.2 says SHOULD NOT be protected' => ['displayname', 'Work'];
+        yield 'DAV:getcontentlanguage, which §15.3 says SHOULD NOT be protected' => ['getcontentlanguage', 'en-GB'];
+        yield 'DAV:creationdate, which §15.1 leaves to the server' => ['creationdate', '1990-01-01T00:00:00Z'];
     }
 
     #[DataProvider('namesAClientMayWrite')]
-    public function testARequestToSetItGoesThrough(string $name): void
+    public function testARequestToSetItGoesThrough(string $name, string $value): void
     {
         $root = $this->tree();
-        $response = $this->propPatch($root, sprintf('<D:set><D:prop><D:%1$s>Work</D:%1$s></D:prop></D:set>', $name));
+        $response = $this->propPatch($root, sprintf(
+            '<D:set><D:prop><D:%1$s>%2$s</D:%1$s></D:prop></D:set>',
+            $name,
+            $value,
+        ));
 
         self::assertSame(200, self::statusOf((string) $response->body(), $name));
         self::assertSame([sprintf('{DAV:}%s', $name)], $this->fileIn($root)->propertyNames());

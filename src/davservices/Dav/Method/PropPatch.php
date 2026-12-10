@@ -17,6 +17,7 @@ use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\INode;
 use DavServices\Dav\IProperties;
+use DavServices\Dav\Property\LivePropertyValues;
 use DavServices\Dav\Property\ProtectedProperties;
 use DavServices\Dav\PropPatchResult;
 use DavServices\Dav\Server;
@@ -113,6 +114,20 @@ final class PropPatch
         // what a server that let one through hands to the next `PROPFIND`.
         ProtectedProperties::refuseWhatIsProtectedIn($result);
 
+        // **And §4.1 for what that line left open.** "A live property has
+        // its syntax and semantics enforced by the server [...] All instances
+        // of a given live property MUST comply with the definition associated
+        // with that property name." The definitions are the memo's, not a
+        // deployment's, so the check is the method's: a server that registers
+        // no plugin at all must still not record `yesterday` as a creation
+        // date. Measured on 10.12.2026, it did — `200`, and a `PROPFIND`
+        // handed the word straight back.
+        //
+        // **Second rather than first**, and asked only about what is still
+        // open: §9.2.1 answers a name a client may not write at all with the
+        // `403` above, not with a `409` about the value it sent.
+        LivePropertyValues::refuseWhatDoesNotComplyIn($result);
+
         $this->server->events()->emit(new PropertiesChanging($result, $node));
 
         $this->settleWhatIsLeft($result, $node);
@@ -199,10 +214,11 @@ final class PropPatch
      * answers with what it changed — so a request that has already failed must
      * not reach it. Measured on 10.12.2026, before this line: a `PROPPATCH`
      * setting `DAV:displayname` beside `DAV:getetag` answered `403` for the
-     * one and `424` for the other, **and the display name was written**. The
-     * remaining names then carry no status of their own, which
-     * {@see PropPatchResult::byStatus()} already reports as the `424` §9.2.1
-     * asks for.
+     * one and `424` for the other, **and the display name was written** — and
+     * so did the same request beside a `DAV:creationdate` of `yesterday`, with
+     * §9.2.1's `409` in place of the `403`. The remaining names then carry no
+     * status of their own, which {@see PropPatchResult::byStatus()} already
+     * reports as the `424` §9.2.1 asks for.
      *
      * Nothing is undone here, and nothing needs to be: this is the one order
      * in which "none executed" costs no wind-back, which is what the class's
