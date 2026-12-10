@@ -96,6 +96,9 @@ final class ACreationDateTheCopyDidNotEarnTest extends TestCase
 
     private const DISPLAY_NAME = '{DAV:}displayname';
 
+    /** The third name a client may set, whose §15.3 says the same of a copy. */
+    private const CONTENT_LANGUAGE = '{DAV:}getcontentlanguage';
+
     /**
      * §15.1: "It should not be set in a COPY."
      */
@@ -154,6 +157,32 @@ final class ACreationDateTheCopyDidNotEarnTest extends TestCase
         $this->transfer($storage, $method, '/work.ics', '/elsewhere.ics');
 
         self::assertSame([self::DISPLAY_NAME], $storage->propertyNames('elsewhere.ics'));
+    }
+
+    /**
+     * **§15.3 says the same of its own property, word for word**: "This
+     * property value SHOULD be preserved in COPY and MOVE operations." The
+     * mechanism is name-agnostic — what the store keeps is duplicated, bar the
+     * one name §15.1 keeps out of a `COPY` — so these cases are here to say
+     * that the third name a client may set is carried by it, not to try a
+     * second mechanism.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function theMethodsAContentLanguageSurvives(): iterable
+    {
+        yield 'a COPY, which §15.3 says preserves it' => ['COPY'];
+        yield 'a MOVE, which §15.3 says preserves it too' => ['MOVE'];
+    }
+
+    #[DataProvider('theMethodsAContentLanguageSurvives')]
+    public function testAContentLanguageTravelsWithEither(string $method): void
+    {
+        $storage = $this->storageHolding([self::CONTENT_LANGUAGE => 'en-GB']);
+
+        $this->transfer($storage, $method, '/work.ics', '/elsewhere.ics');
+
+        self::assertSame([self::CONTENT_LANGUAGE], $storage->propertyNames('elsewhere.ics'));
     }
 
     /**
