@@ -16,6 +16,7 @@ namespace DavServices\Dav\Method;
 use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\PrivilegeNeeded;
+use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
 use DavServices\Event\IEvent;
 use DavServices\Exception\BadGateway;
@@ -84,7 +85,7 @@ abstract class Transfer
         // Asked for before every header, so that a request naming nothing is
         // answered with a `404` rather than with a complaint about one.
         try {
-            $this->server->tree()->node($from);
+            $source = $this->server->tree()->node($from);
         } catch (NotFound $nothingThere) {
             // **RFC 4918 §8.1 before HTTP's `404`.** "Servers MUST
             // return authorization errors in preference to other
@@ -145,6 +146,20 @@ abstract class Transfer
         // first of them works out.
         $this->server->events()->emit($this->before($from, $to));
         $this->server->events()->emit(new BeforeBind($to));
+
+        // **The conditional headers of HTTP ask about the source**, and RFC
+        // 4918 §10.6 is the sentence that says which resource that is: "While
+        // the Overwrite header appears to duplicate the functionality of using
+        // an "If-Match: *" header (see [RFC2616]), If-Match applies only to
+        // the Request-URI, and not to the Destination of a COPY or MOVE."
+        //
+        // Both of them are weighed behind the two seams above, which is the
+        // order §10.6 sets for its own `412` and §8.5 for every other
+        // conditional header — so nothing is passed here for §8.5's sake. The
+        // two `412`s stand in no order to each other, and none is given: they
+        // carry the same status and no body, so a client cannot tell which of
+        // them answered.
+        HttpConditions::answerWhereTheyDecide($request, $source);
 
         if ($wasThereAlready && !$mayOverwrite) {
             throw new PreconditionFailed('Something is there already, and this request said not to replace it.');

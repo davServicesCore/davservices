@@ -18,6 +18,7 @@ use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\INode;
+use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\IHttpFailure;
@@ -102,6 +103,22 @@ final class Delete
         }
 
         $this->refuseAnyDepthButInfinity($request, $path, $node);
+
+        // **RFC 9110 §13.2.1**: the conditions are weighed after this method's
+        // own checks and "just before it would … perform the action associated
+        // with the request method". The `404` and the `400` above therefore
+        // come first, which is what the same section asks of them.
+        //
+        // **RFC 4918 §8.5 decides what is asked before them**: "The server
+        // MUST do authorization checks before checking any HTTP conditional
+        // header." The guard for a removal hangs on the unbind seam, which
+        // `remove()` emits below, so the same question is asked here — and
+        // only where a condition was really attached.
+        HttpConditions::answerWhereTheyDecide(
+            $request,
+            $node,
+            fn (): ?IHttpFailure => $this->refusalOfRemovingFrom($path),
+        );
 
         $failures = $this->remove($path, $node);
 
