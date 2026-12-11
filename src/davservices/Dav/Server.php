@@ -328,7 +328,9 @@ final class Server
         try {
             return $this->answer($request);
         } catch (Throwable $failure) {
-            return $this->afterTheMethod($request, $this->answerFailure($request, $failure));
+            $answer = $this->sayWhatIsAllowed($request, $this->answerFailure($request, $failure));
+
+            return $this->afterTheMethod($request, $answer);
         }
     }
 
@@ -359,6 +361,64 @@ final class Server
         } catch (Throwable) {
             return $response;
         }
+    }
+
+    /**
+     * Names what else the resource accepts, where an answer refused a method.
+     *
+     * **RFC 9110 §15.5.6: "The origin server MUST generate an Allow header
+     * field in a 405 response containing a list of the target resource's
+     * currently supported methods."** The duty is the origin server's, and
+     * {@see \DavServices\Exception\MethodNotAllowed} has promised all along:
+     * "The server adds the `Allow` header, because only it knows what the
+     * resource does accept" — while nothing anywhere did. It sits here
+     * rather than in the four methods that raise the refusal because a plugin
+     * may raise or answer one before any method runs, and because §10.2.1
+     * says whose definition the list is: "The actual set of allowed methods
+     * is defined by the origin server at the time of each request."
+     *
+     * **The list is every method this server has a handler for, minus the
+     * token that arrived.** That token is the one thing known as a fact at
+     * this moment; of the rest the server knows that a handler exists, which
+     * is what the field is for — it "lists the set of methods advertised as
+     * supported by the target resource" (§10.2.1).
+     *
+     * A list built from the node was the other reading, and is refused:
+     * §9.1 leaves that determination to the resource — "each resource
+     * determines for itself whether those semantics are implemented or
+     * allowed" — no node in this library can be asked it, and
+     * {@see \DavServices\Plugin\Browser} answers a collection `GET` at the
+     * seam before the method, so a list that struck `GET` off for a
+     * collection would advertise against a server that does support it. The
+     * cost of the reading taken is that `HEAD` stays in the `Allow` of a
+     * `GET` the same handler refused: a conclusion about a handler's code,
+     * which this server draws about none.
+     *
+     * Leaving the whole list as `OPTIONS` answers it was refused too:
+     * §15.5.6 calls the method "known by the origin server but not supported
+     * by the target resource", and a message whose status line says `405`
+     * while its `Allow` names the method contradicts itself.
+     *
+     * An empty list is sent as an empty field rather than withheld, because
+     * §10.2.1 writes that case into the field's own definition: "An empty
+     * Allow field value indicates that the resource allows no methods, which
+     * might occur in a 405 response if the resource has been temporarily
+     * disabled by configuration."
+     *
+     * **A `405` that names them already is left alone**, and this runs before
+     * the seam after the method rather than after it, so a plugin that knows
+     * the resource has the last word. What the server puts there is the floor
+     * of the field, not its ceiling.
+     */
+    private function sayWhatIsAllowed(Request $request, Response $response): Response
+    {
+        if ($response->status() !== 405 || $response->headers()->has('Allow')) {
+            return $response;
+        }
+
+        $allowed = array_diff($this->methods(), [$request->method()]);
+
+        return $response->withHeader('Allow', implode(', ', $allowed));
     }
 
     /**
@@ -403,6 +463,8 @@ final class Server
 
             $response = $this->invoke($request);
         }
+
+        $response = $this->sayWhatIsAllowed($request, $response);
 
         return $this->events->emit(new AfterMethod($request, $response))->response();
     }

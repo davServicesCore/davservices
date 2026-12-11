@@ -305,6 +305,13 @@ final class MkCalendarTest extends TestCase
      * The precondition `DAV:resource-must-be-null`: "A resource MUST NOT exist
      * at the Request-URI." RFC 4918 §9.3.1 answers a `MKCOL` on a mapped URL
      * with `405`, and this is the same question.
+     *
+     * And a `405` owes `Allow` whichever method was refused: RFC 9110 §15.5.6
+     * asks it of "the origin server", so the body naming the precondition and
+     * the header naming what is left travel together
+     * ({@see \DavServices\Tests\Unit\Dav\AnAllowEveryRefusalOwesTest}). This
+     * server has `PROPFIND` besides the method that was refused, and nothing
+     * else.
      */
     public function testRefusesAPathThatIsTakenByName(): void
     {
@@ -312,6 +319,7 @@ final class MkCalendarTest extends TestCase
 
         self::assertSame(405, $response->status());
         self::assertStringContainsString('resource-must-be-null', (string) $response->body());
+        self::assertSame('PROPFIND', $response->headers()->first('Allow'));
     }
 
     /**
