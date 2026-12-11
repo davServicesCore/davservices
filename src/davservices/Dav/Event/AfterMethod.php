@@ -24,6 +24,12 @@ use DavServices\Http\Response;
  * everything a server sends. Unlike the event before the method, answering
  * here does not end the chain: several plugins each adding something is the
  * ordinary case, and each of them sees what the one before it did.
+ *
+ * **"Everything" includes an answer built from a failure**, which a method did
+ * not give and may never have run for — a refusal of the access control, a
+ * `501` for a method nobody registered. A duty that holds of every response to
+ * a method is therefore discharged here, which is where RFC 4791 §5.3.1's
+ * `Cache-Control: no-cache` is kept ({@see \DavServices\Plugin\CalDav}).
  */
 final class AfterMethod extends Event
 {

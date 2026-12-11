@@ -23,6 +23,7 @@ use DavServices\CalDav\Report\CalendarQuery;
 use DavServices\CalDav\Report\FreeBusyQuery;
 use DavServices\CalDav\TimeZone;
 use DavServices\Dav\Collation\Collations;
+use DavServices\Dav\Event\AfterMethod;
 use DavServices\Dav\Event\BeforeCopy;
 use DavServices\Dav\Event\BeforeCreateCollection;
 use DavServices\Dav\Event\BeforeCreateFile;
@@ -71,6 +72,16 @@ use DavServices\Xml\Element;
  * half on both seams a calendar can arrive through — being made, and being
  * moved or copied in. Without the second the rule would be a formality: a
  * client would make the calendar beside and move it in.
+ *
+ * ## The one header a method owes on every answer
+ *
+ * §5.3.1 ends the marshalling of `MKCALENDAR` with "The response MUST include
+ * a Cache-Control:no-cache header", and the sentence before it is the one that
+ * says "for a successful request". {@see \DavServices\CalDav\Method\MkCalendar}
+ * carries it on the two answers it builds; every refusal is built from
+ * something raised, so the only place all of them pass is the seam after the
+ * method — which is here. {@see self::sayTheAnswerIsNotToBeCached()} has the
+ * reading, and why a `501` is told the same thing.
  *
  * ## The properties, and why a plugin answers them
  *
@@ -177,6 +188,13 @@ final class CalDav
      * why {@see self::announce()} is still not wired.
      */
     public const FREE_BUSY = '{' . self::NS . '}read-free-busy';
+
+    /**
+     * The method §5.3.1 defines, spelled as a client has to spell it: RFC 9110
+     * §9.1 makes the token case-sensitive, and this is the token
+     * {@see Server} dispatches on.
+     */
+    private const MKCALENDAR = 'MKCALENDAR';
 
     /**
      * The precondition §5.3.1 defines for a calendar that would go where one
@@ -287,6 +305,7 @@ final class CalDav
     {
         $events = $this->server->events();
 
+        $events->on(AfterMethod::class, $this->sayTheAnswerIsNotToBeCached(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
         $events->on(PropertiesChanging::class, $this->guardChangingProperties(...));
         $events->on(BeforeCreateCollection::class, $this->refuseNesting(...));
@@ -326,6 +345,68 @@ final class CalDav
         $report->on(self::QUERY, (new CalendarQuery($this->server, $this->limits))(...));
         $report->on(self::MULTIGET, (new CalendarMultiGet($this->server, $this->limits))(...));
         $report->on(self::FREE_BUSY_QUERY, (new FreeBusyQuery($this->server, $this->limits))(...));
+    }
+
+    /**
+     * §5.3.1's last sentence of marshalling: "The response MUST include a
+     * Cache-Control:no-cache header."
+     *
+     * **It says "the response", and the sentence before it says "for a
+     * successful request".** That is the whole argument for holding every
+     * answer to a `MKCALENDAR` to it, refusals included — an editor who spends
+     * those words on one sentence and drops them from the next has said
+     * something by dropping them. Three sentences above, the same block of
+     * marshalling speaks of "a proper error result", so it is no block about
+     * success; §5.3.1.1 settles what the phrase covers by opening its list of
+     * `201`, `207`, `403`, `409`, `415` and `507` with "examples of response
+     * codes one would expect to get in a response to a MKCALENDAR request";
+     * and the editor of this memo puts the header on a refusal elsewhere —
+     * RFC 5689 §3.5, the unsuccessful extended `MKCOL`, answers "HTTP/1.1 403
+     * Forbidden" with "Cache-Control: no-cache". Where these memos mean a duty
+     * only on success they say so: RFC 4918 §9.10.1 has "When a new lock is
+     * created, the LOCK response: […] MUST include the Lock-Token response
+     * header", and §9.10.2 names the refresh separately.
+     *
+     * **And the refusals are the ones a cache would keep.** RFC 9110 §15.5.6:
+     * "A 405 response is heuristically cacheable; i.e., unless otherwise
+     * indicated by the method definition or explicit cache controls" — §5.3.1
+     * is that method definition and `no-cache` that explicit control. The
+     * `405` of this method is `DAV:resource-must-be-null`, so a cache keeping
+     * it would go on refusing the calendar after the client had cleared the
+     * path; RFC 9111 §3 stores a response where "the request method is
+     * understood by the cache", which is what a DAV-aware intermediary is
+     * for.
+     *
+     * **Why here and not in the method.**
+     * {@see \DavServices\CalDav\Method\MkCalendar} carries the header on the
+     * two answers it builds itself, and builds none of the others: the answer
+     * to a refusal is built by {@see Server}, above the method where the
+     * access control refuses, below it where the tree or the store does, and
+     * without the method at all where an application never wired it. The seam
+     * after the method is the only place every one of them passes.
+     *
+     * **A server that has not got the method is told the same thing**, because
+     * the `501` is an answer RFC 9110 §15.6.2 also calls heuristically
+     * cacheable, and §5.3.1 makes support only RECOMMENDED — a cache may not
+     * answer for a server that is given the method tomorrow. The token is read
+     * as it arrived, which is how this server dispatches and what RFC 9110
+     * §9.1 asks for: "The method token is case-sensitive because it might be
+     * used as a gateway to object-based systems with case-sensitive method
+     * names."
+     *
+     * **Private, where this plugin's other listeners are public**, because
+     * nothing outside calls this one: the others answer or guard a question an
+     * application can also ask directly, and a header a memo puts on one
+     * method's answers is this plugin's own business. `register()` reaches it
+     * as a first-class callable, which needs no visibility at all.
+     */
+    private function sayTheAnswerIsNotToBeCached(AfterMethod $event): void
+    {
+        if ($event->request()->method() !== self::MKCALENDAR) {
+            return;
+        }
+
+        $event->answerWith($event->response()->withHeader('Cache-Control', 'no-cache'));
     }
 
     /**

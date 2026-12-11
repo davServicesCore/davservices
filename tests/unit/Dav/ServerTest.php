@@ -326,6 +326,85 @@ final class ServerTest extends TestCase
         self::assertSame('1', $server->handle(new Request('GET', '/x'))->headers()->first('DAV'));
     }
 
+    /**
+     * **And "everything the server sends" includes what it sends about a
+     * failure.** Measured on `a927e93`, a refusal went out without ever
+     * passing this seam, so a duty on every answer of a method was one no
+     * plugin could discharge — RFC 4791 §5.3.1 sets one: "The response MUST
+     * include a Cache-Control:no-cache header", where the sentence before it
+     * says "for a successful request" and this one says nothing of the kind.
+     */
+    public function testAListenerAfterTheMethodSeesTheAnswerBuiltFromAFailure(): void
+    {
+        $seen = null;
+        $events = new EventEmitter();
+        $events->on(AfterMethod::class, static function (AfterMethod $event) use (&$seen): void {
+            $seen = $event->response()->status();
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => throw new NotFound('No such node.'));
+
+        $server->handle(new Request('GET', '/x'));
+
+        self::assertSame(404, $seen);
+    }
+
+    public function testAListenerAfterTheMethodCanChangeTheAnswerToAFailure(): void
+    {
+        $events = new EventEmitter();
+        $events->on(AfterMethod::class, static function (AfterMethod $event): void {
+            $event->answerWith($event->response()->withHeader('Cache-Control', 'no-cache'));
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => throw new Forbidden('You may not read this.'));
+
+        $response = $server->handle(new Request('GET', '/x'));
+
+        self::assertSame(403, $response->status());
+        self::assertSame('no-cache', $response->headers()->first('Cache-Control'));
+    }
+
+    /**
+     * A listener that fails over an answer to a failure must not take the
+     * server with it: the failure that came first is still what the client is
+     * owed, which is the reading
+     * {@see testAFailureWhileAnsweringAFailureStillLeavesAnAnswer()} is
+     * written with.
+     */
+    public function testAFailureOverAnAnswerToAFailureStillLeavesThatAnswer(): void
+    {
+        $events = new EventEmitter();
+        $events->on(AfterMethod::class, static function (): void {
+            throw new RuntimeException('the log is full');
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => throw new NotFound('No such node.'));
+
+        self::assertSame(404, $server->handle(new Request('GET', '/x'))->status());
+    }
+
+    /**
+     * **And over an answer the method gave, the same listener is a failure
+     * like any other.** Nothing was refused there, so there is no earlier
+     * answer the client is owed — and a `200` that a plugin did not finish
+     * with may be a `200` the plugin would not have sent.
+     */
+    public function testAFailureOverAnAnswerTheMethodGaveIsAnsweredLikeAnyOther(): void
+    {
+        $events = new EventEmitter();
+        $events->on(AfterMethod::class, static function (): void {
+            throw new RuntimeException('the log is full');
+        });
+
+        $server = $this->server($events);
+        $server->onMethod('GET', static fn (): Response => new Response(200));
+
+        self::assertSame(500, $server->handle(new Request('GET', '/x'))->status());
+    }
+
     #[DataProvider('failuresOfTheClient')]
     public function testAFailureBecomesTheStatusItCarries(Throwable $failure, int $status): void
     {
@@ -518,7 +597,7 @@ final class ServerTest extends TestCase
 
         self::assertSame($failed, $seen['before']);
         self::assertSame($failed, $seen['failed'] ?? null);
-        self::assertSame($answered, $seen['after'], 'A request that failed never reached the method.');
+        self::assertSame($failed, $seen['after'], 'The answer to a failure is an answer, and passes this seam too.');
     }
 
     public function testTwoServersKnowNothingOfEachOther(): void

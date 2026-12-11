@@ -93,6 +93,15 @@ use DavServices\Xml\MultiStatus;
  * §5.3.1: "The response MUST include a Cache-Control:no-cache header." A
  * client behind a cache that never sees it asks for the calendar it has just
  * made and is told there is nothing there.
+ *
+ * **It says "the response", where the sentence before it says "for a
+ * successful request"** — so the duty is the whole method's, and the two
+ * answers built here are the two this class can carry it on. Every other
+ * answer to a `MKCALENDAR` is built from something raised: by the access
+ * control before this method runs, by the tree or the store while it does, or
+ * by a server that never wired the method at all. Those pass the seam after
+ * the method, where {@see \DavServices\Plugin\CalDav} holds them to the same
+ * sentence.
  */
 final class MkCalendar
 {
