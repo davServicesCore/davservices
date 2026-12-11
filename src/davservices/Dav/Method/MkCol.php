@@ -20,6 +20,8 @@ use DavServices\Dav\Event\BeforeCreateCollection;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IExtendedCollection;
+use DavServices\Dav\Property\LivePropertyValues;
+use DavServices\Dav\PropPatchResult;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
@@ -129,7 +131,26 @@ final class MkCol
 
         $parent = $this->server->tree()->collectionAt($parentPath);
 
-        [$resourceTypes, $properties] = $this->whatWasAskedFor($request);
+        [$resourceTypes, $properties, $asked] = $this->whatWasAskedFor($request);
+
+        // **RFC 4918 §4.1 does not care which method carried the value.** "A
+        // live property has its syntax and semantics enforced by the server
+        // [...] All instances of a given live property MUST comply with the
+        // definition associated with that property name." A `PROPPATCH` is
+        // held to that; this is the other method that carries a `DAV:set`,
+        // and measured on 11.12.2026 it took `yesterday` as a creation date
+        // and `en GB` as a language tag, each with a `201`.
+        //
+        // **Before the store is asked**, which is also why the kind asked for
+        // is reported as a dependency rather than weighed against the value:
+        // RFC 5689 §3 wants "all executed instructions MUST be undone" on any
+        // failure, and the only undo a server can promise without one is to
+        // have begun nothing.
+        $refusalOfAValue = $this->refusalOfAValueNoDefinitionAllows($path, $asked);
+
+        if ($refusalOfAValue !== null) {
+            return $refusalOfAValue;
+        }
 
         $this->server->events()->emit(new BeforeCreateCollection($path, $resourceTypes));
 
@@ -172,17 +193,23 @@ final class MkCol
     /**
      * The kind of collection and the properties the request asks for.
      *
+     * Three things, because two readings of the body are needed: the kinds,
+     * the properties the store is handed, and **everything the body set, the
+     * kind among it, in document order**. The last is what a refusal reports
+     * — RFC 5689 §3 asks for "the status of each property", and the kind is
+     * one of them.
+     *
      * @throws UnsupportedMediaType If the body is not an extended `MKCOL`
      * @throws BadRequest If the body sets nothing, or is not well formed
      *
-     * @return array{list<string>, array<string, Element>}
+     * @return array{list<string>, array<string, Element>, array<string, Element>}
      */
     private function whatWasAskedFor(Request $request): array
     {
         $body = $request->body();
 
         if ($body->isEmpty()) {
-            return [self::PLAIN, []];
+            return [self::PLAIN, [], []];
         }
 
         // RFC 4918 §9.3: **a body the server does not understand is a `415`**,
@@ -204,17 +231,61 @@ final class MkCol
             throw new UnsupportedMediaType('This body is not an extended MKCOL.');
         }
 
-        $properties = self::propertiesOf($document);
+        $asked = self::propertiesOf($document);
 
-        if ($properties === []) {
+        if ($asked === []) {
             throw new BadRequest('An extended MKCOL that sets nothing is not a request.');
         }
 
+        $properties = $asked;
         $resourceType = $properties['{DAV:}resourcetype'] ?? null;
 
         unset($properties['{DAV:}resourcetype']);
 
-        return [$resourceType === null ? self::PLAIN : self::namesOf($resourceType), $properties];
+        return [$resourceType === null ? self::PLAIN : self::namesOf($resourceType), $properties, $asked];
+    }
+
+    /**
+     * The answer where a value the body set is one the property's own
+     * definition forbids, or nothing where every value may stand.
+     *
+     * **What the answer is, RFC 5689 decides.** §3 makes it the whole
+     * request's failure — "Failure to set a property value on the collection
+     * MUST result in a failure of the overall MKCOL request -- i.e., the
+     * collection is not created" — and asks for "a single DAV:mkcol-response
+     * XML element, which MUST contain DAV:propstat XML elements with the
+     * status of each property". §3.5's own unsuccessful example answers
+     * `403` and gives the property that failed its own status beside the
+     * `424` of the one that only depended on it, which is what
+     * {@see PropPatchResult::byStatus()} groups.
+     *
+     * **The property's own status is §9.2.1's `409`** — "The client has
+     * provided a value whose semantics are not appropriate for the property"
+     * — the same answer the same name gets from a `PROPPATCH`, because §4.1
+     * asks for compliance with the definition and not with a method. No
+     * `DAV:error` goes with it: RFC 4918 §16 defines seven conditions and
+     * RFC 5689 §3.3 adds `DAV:valid-resourcetype`, and not one of the eight
+     * is about a value a definition forbids.
+     *
+     * @param array<string, Element> $asked
+     */
+    private function refusalOfAValueNoDefinitionAllows(string $path, array $asked): ?Response
+    {
+        $result = new PropPatchResult($path, $asked);
+
+        LivePropertyValues::refuseWhatDoesNotComplyIn($result);
+
+        if (!$result->hasFailure()) {
+            return null;
+        }
+
+        $report = new MkColResponse();
+
+        foreach ($result->byStatus() as $status => $names) {
+            $report->add($status, array_keys($names));
+        }
+
+        return $this->answer($report);
     }
 
     /**
@@ -316,6 +387,15 @@ final class MkCol
             $report->add($theKindWasRefused ? 424 : 403, array_keys($properties));
         }
 
+        return $this->answer($report);
+    }
+
+    /**
+     * The `403` RFC 5689 §3.5's example answers a failed property with, and
+     * the body it carries.
+     */
+    private function answer(MkColResponse $report): Response
+    {
         return (new Response(403, body: $this->server->writer()->write($report->toElement())))
             ->withHeader('Content-Type', 'application/xml; charset=utf-8');
     }

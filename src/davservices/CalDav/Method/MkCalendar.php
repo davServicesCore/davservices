@@ -22,6 +22,8 @@ use DavServices\Dav\Event\BeforeCreateCollection;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IExtendedCollection;
+use DavServices\Dav\Property\LivePropertyValues;
+use DavServices\Dav\PropPatchResult;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
@@ -32,6 +34,7 @@ use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\Path;
 use DavServices\Xml\Element;
+use DavServices\Xml\MultiStatus;
 
 /**
  * Answers `MKCALENDAR`: make me a calendar (RFC 4791 §5.3.1).
@@ -164,6 +167,26 @@ final class MkCalendar
 
         self::mustBeAValidTimeZone($properties);
 
+        // **RFC 4918 §4.1 reaches this method too.** "A live property has its
+        // syntax and semantics enforced by the server [...] All instances of a
+        // given live property MUST comply with the definition associated with
+        // that property name." §5.3.1 invites a client to send
+        // `DAV:displayname` with the request, and measured on 11.12.2026 this
+        // method took `yesterday` as a creation date and `en GB` as a
+        // language tag, each with a `201`.
+        //
+        // **After the preconditions §5.3.1 names, and before anything is
+        // made.** A time zone that is no calendar is
+        // `CALDAV:valid-calendar-data`, one of this method's own four, and
+        // RFC 4918 §16 asks for the element in the answer; a `409` in a `207`
+        // would hide the name the memo gives that fault. §4.1's rule has no
+        // precondition of its own, so it is asked afterwards.
+        $refusalOfAValue = $this->refusalOfAValueNoDefinitionAllows($path, $properties);
+
+        if ($refusalOfAValue !== null) {
+            return $refusalOfAValue;
+        }
+
         $this->server->events()->emit(new BeforeCreateCollection($path, self::KINDS));
 
         $this->make($parent, $name, $properties);
@@ -217,6 +240,54 @@ final class MkCalendar
         }
 
         $parent->createExtendedCollection($name, self::KINDS, $properties);
+    }
+
+    /**
+     * The answer where a value the body set is one the property's own
+     * definition forbids, or nothing where every value may stand.
+     *
+     * **§5.3.1.1 names the status for exactly this case**, which is why this
+     * method does not copy the extended `MKCOL`'s `403`: "207 (Multi-Status)
+     * - The calendar collection resource was not created since one or more
+     * DAV:set instructions specified in the request body could not be
+     * processed successfully" — and among the codes it expects inside that
+     * `207`: "409 (Conflict) - The client has provided a value whose
+     * semantics are not appropriate for the property" beside "424 (Failed
+     * Dependency) - The DAV:set instruction on the specified resource would
+     * have succeeded if it were not for the failure of another DAV:set
+     * instruction specified in the request body". RFC 5689 §3.2 sends its own
+     * `MKCOL` to RFC 4918 §9.3.1 instead, where no `207` is listed, and
+     * §3.5's example answers `403` with a `DAV:mkcol-response`. The same
+     * fault, two shapes, each its own memo's.
+     *
+     * The body is RFC 4918 §13's: "The default Multi-Status response body is
+     * a text/xml or application/xml HTTP entity with a 'multistatus' root
+     * element." Nothing in it is a `DAV:error`, because none of the
+     * conditions these memos define — §16's seven, RFC 5689 §3.3's
+     * `DAV:valid-resourcetype`, §5.3.1's four preconditions — is about a
+     * value a definition forbids.
+     *
+     * And it carries the header §5.3.1 asks of the answer without qualifying
+     * which one: "The response MUST include a Cache-Control:no-cache header."
+     *
+     * @param array<string, Element> $properties
+     */
+    private function refusalOfAValueNoDefinitionAllows(string $path, array $properties): ?Response
+    {
+        $result = new PropPatchResult($path, $properties);
+
+        LivePropertyValues::refuseWhatDoesNotComplyIn($result);
+
+        if (!$result->hasFailure()) {
+            return null;
+        }
+
+        $report = new MultiStatus();
+        $report->addProperties($this->server->href($path), $result->byStatus());
+
+        return (new Response(207, body: $this->server->writer()->write($report->toElement())))
+            ->withHeader('Content-Type', 'application/xml; charset=utf-8')
+            ->withHeader('Cache-Control', 'no-cache');
     }
 
     /**
