@@ -64,3 +64,8 @@ method per member grows a status nobody dares to add.
 The `Allow` header of a `405`, the `WWW-Authenticate` of a `401` and the
 `Content-Range` of a `416` are set by the server and the plugins, which know
 the resource. An exception carries the status and its precondition, no more.
+
+The first of the three is the server's, whoever raised the `405`:
+`Dav\Server::sayWhatIsAllowed()` fills it with every method a handler is
+registered for but the one that arrived, because RFC 9110 §15.5.6 asks it of
+"the origin server" and a plugin may refuse a method before any method runs.
