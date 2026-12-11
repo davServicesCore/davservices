@@ -328,7 +328,36 @@ final class Server
         try {
             return $this->answer($request);
         } catch (Throwable $failure) {
-            return $this->answerFailure($request, $failure);
+            return $this->afterTheMethod($request, $this->answerFailure($request, $failure));
+        }
+    }
+
+    /**
+     * Lets the listeners finish an answer that was built from a failure.
+     *
+     * **{@see AfterMethod} promises to be the seam a plugin "adds a header to
+     * everything a server sends" on, and a refusal is something a server
+     * sends.** Until this, it was raised on one path of two, so a duty that
+     * holds of every answer of a method could not be discharged on it at all
+     * — and RFC 4791 §5.3.1 sets one: "The response MUST include a
+     * Cache-Control:no-cache header", unqualified, where the sentence before
+     * it says "for a successful request".
+     *
+     * **A listener that fails here is not allowed to take the answer with
+     * it.** The reading is {@see answeredByAListener()}'s, and the reason the
+     * same: the client is owed the failure that came first, not a `500` about
+     * a log that was full. Over an answer the method gave there is no earlier
+     * answer to keep, so there the listener's failure is a failure like any
+     * other and {@see answer()} lets it out — and the `500` it becomes comes
+     * back through here, where the listeners are asked about it as about any
+     * other answer.
+     */
+    private function afterTheMethod(Request $request, Response $response): Response
+    {
+        try {
+            return $this->events->emit(new AfterMethod($request, $response))->response();
+        } catch (Throwable) {
+            return $response;
         }
     }
 
