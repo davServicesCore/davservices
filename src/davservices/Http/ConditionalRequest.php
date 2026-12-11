@@ -35,8 +35,33 @@ final class ConditionalRequest
     /** The methods that may be answered with `304` (RFC 9110 §13.1.3). */
     private const READ_METHODS = ['GET', 'HEAD'];
 
+    /** The four fields of §13.1 this weighs, each in its own step below. */
+    private const FIELDS = ['If-Match', 'If-Unmodified-Since', 'If-None-Match', 'If-Modified-Since'];
+
     public function __construct(private readonly Request $request)
     {
+    }
+
+    /**
+     * Whether the request carries any of the four fields at all.
+     *
+     * **RFC 4918 §12.1 is why this is asked before anything is weighed**: "if
+     * the client did not include a conditional header in the request, then the
+     * server MUST NOT use this status code." A request that attached no
+     * condition is not one a `412` may be answered to, and a server that
+     * worked out a verdict for it would be deciding something nobody asked.
+     * It also keeps an unconditional request from costing the backend an
+     * entity tag it was never asked for.
+     */
+    public function isConditional(): bool
+    {
+        foreach (self::FIELDS as $field) {
+            if ($this->request->headers()->has($field)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

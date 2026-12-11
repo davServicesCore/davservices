@@ -21,6 +21,7 @@ use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeWriteContent;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\IFile;
+use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
@@ -153,6 +154,20 @@ final class Put
 
         $parent = $this->server->tree()->collectionAt($parentPath);
 
+        // **RFC 9110 §13.2.1**, after the checks of this method and before it
+        // acts. The `409` above goes first, as that section asks — "failures
+        // that can be detected before significant processing occurs take
+        // precedence over the evaluation of preconditions" — and nothing is
+        // bound here yet, which is what makes `If-None-Match: *` the
+        // create-only request §13.1.2 describes: it "can also be used with a
+        // value of "*" to prevent an unsafe request method (e.g., PUT) from
+        // inadvertently modifying an existing representation of the target
+        // resource when the client believes that the resource does not have a
+        // current representation". **Nothing is passed for RFC
+        // 4918 §8.5's sake**, because the bind seam above has already asked
+        // whoever guards this path.
+        HttpConditions::answerWhereTheyDecide($request, null);
+
         $event = $this->server->events()->emit(new BeforeCreateFile($path, $request->body()->stream()));
         $etag = $parent->createFile($name, $event->content());
 
@@ -165,6 +180,24 @@ final class Put
 
     private function replace(string $path, IFile $file, Request $request): Response
     {
+        // **RFC 9110 §13.2.1 again, and RFC 4918 §8.5 with it.** The write
+        // seam below is where the content is processed — a listener validates
+        // the object, and {@see \DavServices\Plugin\Scheduling} delivers
+        // what a write puts out — so the conditions are weighed in front of
+        // it, "just before it would process the request content". That seam
+        // is also where the authorisation for this write hangs, and §8.5 has
+        // it the other way round: "The server MUST do authorization checks
+        // before checking any HTTP conditional header." So the same question
+        // {@see self::existing()} asks for the collection case is asked here,
+        // and only where a condition was really attached.
+        HttpConditions::answerWhereTheyDecide(
+            $request,
+            $file,
+            fn (): ?IHttpFailure => $this->server->events()->emit(
+                new PrivilegeNeeded($path, '{DAV:}write-content'),
+            )->refusal(),
+        );
+
         $event = $this->server->events()->emit(new BeforeWriteContent($path, $request->body()->stream()));
         $etag = $file->put($event->content());
 

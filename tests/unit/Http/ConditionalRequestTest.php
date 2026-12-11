@@ -260,6 +260,63 @@ final class ConditionalRequestTest extends TestCase
     }
 
     /**
+     * **RFC 4918 §12.1 is the half that is easy to lose**: "if the client
+     * did not include a conditional header in the request, then the server
+     * MUST NOT use this status code." So the first question is whether
+     * there is anything to weigh at all — asked of the four fields this
+     * class evaluates and of nothing else.
+     */
+    #[DataProvider('fieldsThatMakeARequestConditional')]
+    public function testARequestIsConditionalWhereItCarriesOneOfTheFourFields(string $field, string $value): void
+    {
+        $request = new Request('GET', '/resource', new Headers([$field => $value]));
+
+        self::assertTrue((new ConditionalRequest($request))->isConditional());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function fieldsThatMakeARequestConditional(): iterable
+    {
+        yield 'If-Match' => ['If-Match', '"abc"'];
+        yield 'If-Unmodified-Since' => ['If-Unmodified-Since', self::MODIFIED];
+        yield 'If-None-Match' => ['If-None-Match', '*'];
+        yield 'If-Modified-Since' => ['If-Modified-Since', self::MODIFIED];
+    }
+
+    /**
+     * **And the other half of that question.** A request carrying none of
+     * the four is not conditional, and two headers that look as though
+     * they should count do not: the WebDAV `If` header of RFC 4918 §10.4,
+     * which {@see \DavServices\Dav\Precondition\RequestConditions} weighs
+     * at the server, `Overwrite`, which §10.6 gives to the destination of
+     * a `COPY` or `MOVE`, and `If-Range`, which is §13.2.2's fifth step
+     * and belongs to the range support of R-HTTP-05.
+     *
+     * @param array<string, string> $headers
+     */
+    #[DataProvider('headersThatLeaveARequestUnconditional')]
+    public function testARequestIsNotConditionalWithoutOneOfTheFourFields(array $headers): void
+    {
+        $request = new Request('GET', '/resource', new Headers($headers));
+
+        self::assertFalse((new ConditionalRequest($request))->isConditional());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     */
+    public static function headersThatLeaveARequestUnconditional(): iterable
+    {
+        yield 'nothing at all' => [[]];
+        yield 'a header of its own' => [['Depth' => '0']];
+        yield 'the WebDAV If header' => [['If' => '(<urn:uuid:ab12>)']];
+        yield 'the Overwrite header' => [['Overwrite' => 'F']];
+        yield 'If-Range with a range' => [['If-Range' => '"abc"', 'Range' => 'bytes=0-1']];
+    }
+
+    /**
      * @param array<string, string> $headers
      */
     private function evaluate(

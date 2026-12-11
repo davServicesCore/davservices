@@ -15,6 +15,7 @@ namespace DavServices\Dav\Method;
 
 use DateTimeInterface;
 use DavServices\Dav\IFile;
+use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
 use DavServices\Exception\MethodNotAllowed;
 use DavServices\Exception\RangeNotSatisfiable;
@@ -64,6 +65,22 @@ final class Get
             // It is there, so this is no `404`; `GET` simply does not apply to
             // it while nothing is registered to make a page out of it.
             throw new MethodNotAllowed('A collection cannot be fetched.');
+        }
+
+        // **RFC 9110 §13.2.1 puts the conditions here**, after the checks of
+        // the method and before it acts: "a recipient cache or origin server
+        // MUST evaluate received request preconditions after it has
+        // successfully performed its normal request checks and just before it
+        // would process the request content (if any) or perform the action
+        // associated with the request method." The `405` above is one of the
+        // failures the same section lets go first — "failures that can be
+        // detected before significant processing occurs take precedence over
+        // the evaluation of preconditions" — and the range below is §13.2.2's
+        // fifth step, after the four weighed here.
+        $held = HttpConditions::answerWhereTheyDecide($request, $node);
+
+        if ($held !== null) {
+            return $held;
         }
 
         $response = $this->describe($node, new Response(200))
