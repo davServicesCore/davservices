@@ -123,7 +123,7 @@ final class Reader
         }
         // @codeCoverageIgnoreEnd
 
-        return $this->readInto($reader);
+        return $this->readInto($reader, $document);
     }
 
     /**
@@ -136,13 +136,21 @@ final class Reader
      * @throws BadRequest
      * @throws Forbidden
      */
-    private function readInto(XMLReader $reader): Element
+    private function readInto(XMLReader $reader, string $body): Element
     {
         $document = new Element('{}');
         $byDepth = [];
         $elements = 0;
 
         while ($this->step($reader)) {
+            // Whether there is a declaration at all is libxml's to say, and
+            // this is where it says it. What the declaration names is read
+            // from the body instead, because `readOuterXml()` hands back
+            // nothing for this node on libxml 2.12 and later.
+            if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                self::refuseTheDeclaration($body);
+            }
+
             $this->handle($reader, $document, $byDepth, $elements);
         }
 
@@ -167,14 +175,9 @@ final class Reader
      * @param int $elements How many have been seen, for the cap
      *
      * @throws BadRequest
-     * @throws Forbidden
      */
     private function handle(XMLReader $reader, Element $document, array &$byDepth, int &$elements): void
     {
-        if ($reader->nodeType === XMLReader::DOC_TYPE) {
-            self::refuseTheDeclaration($reader);
-        }
-
         if (in_array($reader->nodeType, self::TEXT_NODES, true)) {
             self::parentOf($byDepth, $reader->depth, $document)->appendText($reader->value);
 
@@ -210,12 +213,18 @@ final class Reader
      * able to take a reasonable course of action based only on the numeric
      * code."
      *
+     * @param string $body The document as the client sent it, because this is
+     *                     read from the text and not from the parser: libxml
+     *                     hands back nothing for a `DOC_TYPE` node from
+     *                     version 2.12 on, and a `403` that depends on the
+     *                     build of a library is no answer at all
+     *
      * @throws Forbidden Where the declaration names something to fetch
      * @throws BadRequest Where it names nothing
      */
-    private static function refuseTheDeclaration(XMLReader $reader): never
+    private static function refuseTheDeclaration(string $body): never
     {
-        if (self::reachesOutsideTheDocument($reader->readOuterXml())) {
+        if (self::reachesOutsideTheDocument($body)) {
             throw new Forbidden(
                 'The XML body names an external entity, which is not fetched here.',
                 '{DAV:}no-external-entities',
@@ -226,7 +235,7 @@ final class Reader
     }
 
     /**
-     * Whether a declaration names anything outside the document.
+     * Whether the declaration in this body names anything outside it.
      *
      * **Two shapes count, and RFC 4918 §20.6 is what names them**: "An
      * external XML entity can be used to append or modify the document type
@@ -235,11 +244,21 @@ final class Reader
      * document." So an identifier on the declaration itself counts, not only
      * one on an entity declared inside it.
      *
-     * **A quoted literal is never markup**, so the literals go first: an
-     * entity whose value merely spells the keyword names nothing. XML gives a
-     * literal one delimiter and forbids that delimiter inside it, which makes
-     * the delimited runs exactly the literals — and libxml has already found
-     * the declaration well formed by the time this is asked.
+     * **This reads the body rather than the parser**, which is what makes it
+     * the same answer on every build: `XMLReader::readOuterXml()` gives the
+     * declaration back on libxml 2.10 and nothing on 2.12, so a server's
+     * answer would have depended on which one it was linked against. The
+     * caller only ever asks once libxml has reported the declaration, so
+     * there is one in here.
+     *
+     * **What cannot be markup is passed over first**, and XML makes each of
+     * the three unambiguous: a comment ends at the first `-->`, a processing
+     * instruction at the first `?>`, a CDATA section at the first `]]>`. Then
+     * the quoted literals go, because a value is not markup either — an
+     * entity whose value merely spells the keyword names nothing, and XML
+     * gives a literal one delimiter and forbids that delimiter inside it,
+     * which makes the delimited runs exactly the literals. What is left can
+     * only be the declaration: character data may not hold a `<` at all.
      *
      * **Where the keyword stands says what it is.** In `<!ENTITY xxe SYSTEM`
      * it introduces an identifier; in `<!ENTITY SYSTEM` it is the entity's own
@@ -252,12 +271,17 @@ final class Reader
      * anything else there is a declaration libxml has already refused: a
      * probe of `<!ENTITY x SYSTEMATIC "y">` never reaches this method, because
      * libxml answers "entity x not terminated" first.
+     *
+     * **Where a pass fails, nothing is claimed**: an empty string is looked
+     * at instead, and the refusal keeps the plain status. A condition is only
+     * ever named off text that was really read.
      */
-    private static function reachesOutsideTheDocument(string $declaration): bool
+    private static function reachesOutsideTheDocument(string $body): bool
     {
-        $markup = preg_replace('~"[^"]*"|\'[^\']*\'~', '', $declaration) ?? $declaration;
+        $markup = preg_replace('~<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?]]>~s', '', $body);
+        $markup = preg_replace('~"[^"]*"|\'[^\']*\'~', '', $markup ?? '');
 
-        return preg_match('~<!(?:DOCTYPE|ENTITY)\s+(?:%\s+)?[^\s>]+\s+(?:SYSTEM|PUBLIC)~', $markup) === 1;
+        return preg_match('~<!(?:DOCTYPE|ENTITY)\s+(?:%\s+)?[^\s>]+\s+(?:SYSTEM|PUBLIC)~', $markup ?? '') === 1;
     }
 
     /**

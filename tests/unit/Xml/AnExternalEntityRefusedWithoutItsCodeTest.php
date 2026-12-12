@@ -83,6 +83,15 @@ use Throwable;
  * the response body, unless otherwise negotiated by the request, along with
  * an appropriate response status."
  *
+ * **The declaration is read from the body, not from the parser.** The first
+ * version of this asked `XMLReader::readOuterXml()` for it, which hands the
+ * declaration back on libxml 2.10 and nothing at all on 2.12 — every case
+ * here passed on the one and failed on the other, which is no answer at all
+ * for a server. Whether there is a declaration is still libxml's to say;
+ * what it names is read from the text the client sent. Three of the cases
+ * below are decoys in the only three places XML lets a `<` stand without
+ * being markup: a comment, a processing instruction and a CDATA section.
+ *
  * **And the house rule already said all of this.** `Exception/README.md` has
  * drawn the line between `400` and `422` since 10.12.2026, and it ends with
  * the case above: "Where a memo defines a precondition for the fault, that
@@ -265,6 +274,23 @@ final class AnExternalEntityRefusedWithoutItsCodeTest extends TestCase
             // A notation names a format, not XML to include, and nothing
             // fetches it. §20.6 speaks of entities.
             'a notation and no entity' => ['<!DOCTYPE d [<!NOTATION gif SYSTEM "image/gif">]><d/>'],
+
+            // What cannot be markup is passed over before anything is looked
+            // for, so a decoy in one of the three places that may hold a `<`
+            // is not a declaration either.
+            // Across lines, because a comment may run over them and what is
+            // passed over has to run over them with it.
+            'a comment holding one' => [
+                "<!DOCTYPE d><!--\n<!ENTITY xxe SYSTEM 'file:///etc/passwd'>\n--><d/>",
+            ],
+
+            'a CDATA section holding one' => [
+                '<!DOCTYPE d><d><![CDATA[<!ENTITY xxe SYSTEM "file:///etc/passwd">]]></d>',
+            ],
+
+            'a processing instruction holding one' => [
+                '<!DOCTYPE d><?decoy <!ENTITY xxe SYSTEM "file:///etc/passwd"> ?><d/>',
+            ],
         ];
     }
 
