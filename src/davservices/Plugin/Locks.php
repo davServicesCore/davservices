@@ -32,11 +32,14 @@ use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\Event\StateTokensRequested;
+use DavServices\Dav\ICollection;
+use DavServices\Dav\INode;
 use DavServices\Dav\Locks\LockDiscovery;
 use DavServices\Dav\Locks\LockInfo;
 use DavServices\Dav\Locks\LockRequest;
 use DavServices\Dav\Locks\LockScope;
 use DavServices\Dav\Locks\LockToken;
+use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
@@ -213,7 +216,8 @@ final class Locks
      *
      * @throws Conflict If the collection a new resource would go in is missing
      * @throws Locked If somebody else holds what was asked for
-     * @throws PreconditionFailed If a refresh names no lock held at the path
+     * @throws PreconditionFailed If a condition the request attached does not hold,
+     *                            or a refresh names no lock held at the path
      * @throws BadRequest If the request cannot be read
      */
     public function lock(Request $request): Response
@@ -228,9 +232,43 @@ final class Locks
         }
 
         $asked = LockRequest::read($this->server->reader()->parse($request->body()->contents()), $request->headers());
-        $created = $this->createWhereNothingIsYet($path);
+
+        // **Where nothing is bound, this method creates** (RFC 4918
+        // §9.10.4), and that half is asked about before anything is
+        // written: the bind seam first and the collection above it after,
+        // which is §8.1's order. What comes back is the collection the name
+        // would go in, or null where something is bound already.
+        $room = $this->roomWhereNothingIsYet($path);
 
         $this->refuseWhereItWouldConflict($path, $asked->scope(), $asked->isDeep(), $now);
+
+        // **RFC 9110 §13.2.1**, after this method's own checks and "just
+        // before it would … perform the action associated with the request
+        // method". The `403`, the `409` and the `423` above therefore come
+        // first, which is what the same section asks of them: "failures
+        // that can be detected before significant processing occurs take
+        // precedence over the evaluation of preconditions".
+        //
+        // **And they are weighed before the empty resource is created**,
+        // because that creation is what RFC 4918 Appendix D.1 has a client
+        // use them to prevent: "If the client wishes to avoid accidentally
+        // creating either lock-null or empty locked resources, an
+        // "If-Match: *" header can be included with LOCK requests to
+        // prevent the server from creating a new resource." Weighed after,
+        // the wildcard would hold against the resource this method had
+        // just made, and the client would be told `201` for the one thing
+        // it had asked the server not to do.
+        //
+        // **Nothing is passed here for RFC 4918 §8.5's sake**, because
+        // whoever guards this path has been asked already: a path that
+        // holds something at `BeforeMethod`, where
+        // {@see Acl::guardTakingALock()} asks for `DAV:write-content`, and
+        // one that holds nothing at the bind seam above.
+        HttpConditions::answerWhereTheyDecide($request, $this->whatIsThere($path));
+
+        if ($room !== null) {
+            $this->bindAnEmptyResource($path, $room);
+        }
 
         $lock = new LockInfo(
             $path,
@@ -250,7 +288,7 @@ final class Locks
 
         $this->locks->set($lock);
 
-        return $this->answer($lock, $created ? 201 : 200, $now)
+        return $this->answer($lock, $room === null ? 200 : 201, $now)
             ->withHeader('Lock-Token', sprintf('<%s>', $lock->token()));
     }
 
@@ -636,6 +674,14 @@ final class Locks
                 // principal that took the lock.
                 $this->refuseUnlessTakenByWhoeverIsAsking($held);
 
+                // **RFC 9110 §13.2.1 for a refresh as well**, after this
+                // method's own checks — the token §9.10.2 asks for and
+                // the creator §6.4 keeps the lock to — and just before it
+                // acts. §9.10.2 names exactly one header a refresh is to
+                // disregard, "A server MUST ignore the Depth header on a
+                // LOCK refresh", and none of the four is it.
+                HttpConditions::answerWhereTheyDecide($request, $this->whatIsThere($path));
+
                 $refreshed = $held->until($this->endOf($now, LockRequest::secondsAsked($request->headers())));
 
                 $this->locks->set($refreshed);
@@ -678,17 +724,26 @@ final class Locks
      * empty resource, which is how a client reserves a name before it
      * uploads to it.
      *
+     * **This is the half that asks whether it may**, and finds the
+     * collection the name would go in; {@see self::bindAnEmptyResource()}
+     * is the half that writes. They are two because the conditions of RFC
+     * 9110 §13.2.1 are weighed between them, and because a `LOCK` refused
+     * for a conflicting lock then leaves no empty resource behind: §9.10.4
+     * puts its MUST behind "A successful LOCK method", and §7.3 behind "A
+     * successful lock request to an unmapped URL".
+     *
      * @throws Conflict If the collection it would go in is not there
      *
-     * @return bool Whether anything was created
+     * @return ICollection|null The collection the name would go in, or null
+     *                          where something is bound at the path already
      */
-    private function createWhereNothingIsYet(string $path): bool
+    private function roomWhereNothingIsYet(string $path): ?ICollection
     {
         if ($this->server->tree()->exists($path)) {
-            return false;
+            return null;
         }
 
-        [$parentPath, $name] = Path::split($path);
+        [$parentPath] = Path::split($path);
 
         // **RFC 4918 §8.1 before §9.10.6.** Asking the tree for the collection
         // first answered `409` for a client that may not bind here at all, and
@@ -699,20 +754,35 @@ final class Locks
         // MUST in that entry — "The server MUST NOT create those intermediate
         // collections automatically" — is untouched, because no ancestor is
         // created here either way. §9.10.4 and §7.3 both put their MUST behind
-        // "a **successful** LOCK", which a request refused for want of
-        // `DAV:bind` (RFC 3744 §3.9) is not — the reading #194 gave §9.7.1's
-        // "would result in the creation of a resource".
+        // a successful LOCK — "A successful LOCK method" in the one, "A
+        // successful lock request to an unmapped URL" in the other — and a
+        // request refused for want of `DAV:bind` (RFC 3744 §3.9) is not that:
+        // the reading #194 gave §9.7.1's "would result in the creation of a
+        // resource".
         $this->server->events()->emit(new BeforeBind($path));
 
-        $parent = $this->server->tree()->collectionAt($parentPath);
+        return $this->server->tree()->collectionAt($parentPath);
+    }
+
+    /**
+     * The empty resource §9.10.4 asks for, written once every refusal
+     * ahead of it has had its turn.
+     */
+    private function bindAnEmptyResource(string $path, ICollection $parent): void
+    {
+        [$parentPath, $name] = Path::split($path);
 
         $parent->createFile($name);
 
         $this->server->tree()->forget($parentPath);
         $this->server->events()->emit(new AfterCreateFile($path));
         $this->server->events()->emit(new AfterBind($path));
+    }
 
-        return true;
+    /** What is bound at a path, or null where nothing is. */
+    private function whatIsThere(string $path): ?INode
+    {
+        return $this->server->tree()->exists($path) ? $this->server->tree()->node($path) : null;
     }
 
     /**

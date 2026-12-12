@@ -39,7 +39,7 @@ use PHPUnit\Framework\TestCase;
  *
  * A `LOCK` on an unmapped URL reserves the name (§7.3) by creating an empty
  * resource, so it binds a new member into a collection — and
- * `Plugin\Locks::createWhereNothingIsYet()` asked the tree for that collection
+ * `Plugin\Locks::roomWhereNothingIsYet()` asked the tree for that collection
  * before it emitted the bind seam. Measured anonymously on 09.12.2026:
  *
  * | `LOCK` | Was |
