@@ -112,8 +112,16 @@ unauthenticated stranger cared to send.
 | Anything not well formed | With the line number, which is the one thing this library knows that a client developer does not |
 
 Every refusal is a `400` — never a memory error, never a server still chewing
-(R-XML-05). The limits are constructor arguments; the defaults are generous for
-DAV, where the largest legitimate request is a multiget of five thousand hrefs.
+(R-XML-05) — with the one exception RFC 4918 asks for: a declaration that names
+something outside the document is a `403` carrying §16's
+`DAV:no-external-entities`, because §20.6 says of a server that does not handle
+external entities that it "SHOULD respond to requests containing external
+entities with the 'no-external-entities' condition code". A declaration that
+names nothing to fetch is refused by the stricter rule of this class rather than
+by that case, and keeps the `400`.
+
+The limits are constructor arguments; the defaults are generous for DAV, where
+the largest legitimate request is a multiget of five thousand hrefs.
 
 ## Text is kept as it stands
 

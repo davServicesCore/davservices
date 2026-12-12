@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Xml;
 
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\Forbidden;
 use DavServices\Xml\Element;
 use DavServices\Xml\Reader;
 use DOMDocument;
@@ -28,7 +29,9 @@ use PHPUnit\Framework\TestCase;
  * most exposed piece of the library. Three things are being held down:
  *
  * - **Nothing is fetched.** An entity that names a file or a URL must not be
- *   resolved; that is how XML parsers hand out `/etc/passwd` (R-XML-04).
+ *   resolved; that is how XML parsers hand out `/etc/passwd` (R-XML-04). That
+ *   refusal names RFC 4918 §16's condition for it, which is held down in
+ *   {@see AnExternalEntityRefusedWithoutItsCodeTest} rather than here.
  * - **Nothing runs away.** A document may be refused for its size, its depth
  *   or the number of elements in it, and the refusal is a `400` — never a
  *   memory error, and never a server that is still chewing (R-XML-05).
@@ -45,10 +48,16 @@ final class ReaderTest extends TestCase
      * The classic. A parser that resolves this hands the contents of a file to
      * whoever asked, and it has been doing so in one product or another every
      * year for two decades.
+     *
+     * The refusal was a `400` until 12.12.2026 and is a `403` carrying RFC
+     * 4918 §16's `DAV:no-external-entities`, which §20.6 asks for of a server
+     * that does not handle external entities. What is being held down here is
+     * unchanged — nothing is fetched — and which refusal it is belongs to
+     * {@see AnExternalEntityRefusedWithoutItsCodeTest}.
      */
     public function testDoesNotFetchAFileAnEntityNames(): void
     {
-        $this->expectException(BadRequest::class);
+        $this->expectException(Forbidden::class);
 
         (new Reader())->parse(
             '<?xml version="1.0"?><!DOCTYPE d [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
@@ -58,7 +67,7 @@ final class ReaderTest extends TestCase
 
     public function testDoesNotFetchAUrlAnEntityNames(): void
     {
-        $this->expectException(BadRequest::class);
+        $this->expectException(Forbidden::class);
 
         (new Reader())->parse(
             '<!DOCTYPE d [<!ENTITY out SYSTEM "http://dav.example/collect">]><d>&out;</d>',
