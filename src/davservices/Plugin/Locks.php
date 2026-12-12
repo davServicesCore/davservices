@@ -715,8 +715,17 @@ final class Locks
             new PrivilegeNeeded($path, '{DAV:}write-content'),
         )->refusal();
 
-        throw $refusal
-            ?? new PreconditionFailed('A refresh names the lock it refreshes, and no lock of that name is held here.');
+        // **The refusal says which precondition failed** (RFC 4918
+        // §9.10.6, which names this element for the `412` of a refresh and
+        // no other), and the whole argument for the element and for its
+        // status is where the same case is usually answered:
+        // {@see \DavServices\Dav\Precondition\RequestConditions}. This
+        // route is the one left over, where the `If` header holds for the
+        // resource it tagged and names no lock of this path.
+        throw $refusal ?? new PreconditionFailed(
+            'A refresh names the lock it refreshes, and no lock of that name is held here.',
+            '{DAV:}lock-token-matches-request-uri',
+        );
     }
 
     /**
