@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Xml;
 
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\Forbidden;
 use XMLReader;
 
 /**
@@ -27,6 +28,12 @@ use XMLReader;
  * declaration from a dangerous one is exactly the judgement a parser should
  * not have to make: it is how `file:///etc/passwd` ends up in a response, and
  * how ten nested entities turn one line into three gigabytes.
+ *
+ * **Which refusal it is, though, is said out loud.** No judgement decides
+ * whether a declaration is read — none is — only what the refusal is called:
+ * one that names something outside the document is a `403` carrying RFC 4918
+ * §16's `DAV:no-external-entities`, which §20.6 asks for of this very policy,
+ * and one that names nothing keeps the plain `400`.
  *
  * **Nothing runs away.** Size, depth and the number of elements are capped,
  * and going past a cap is a `400` — never a memory error, never a server still
@@ -66,7 +73,9 @@ final class Reader
      *
      * @throws BadRequest If the document is too large, too deep, holds too
      *                    many elements, is not well formed, or carries a
-     *                    document type declaration
+     *                    document type declaration that names nothing
+     *                    outside it
+     * @throws Forbidden If it carries one that does
      */
     public function parse(string $document): Element
     {
@@ -95,6 +104,7 @@ final class Reader
 
     /**
      * @throws BadRequest
+     * @throws Forbidden
      */
     private function read(string $document): Element
     {
@@ -124,6 +134,7 @@ final class Reader
      * match, so there is nothing here to keep a stack for.
      *
      * @throws BadRequest
+     * @throws Forbidden
      */
     private function readInto(XMLReader $reader): Element
     {
@@ -156,11 +167,12 @@ final class Reader
      * @param int $elements How many have been seen, for the cap
      *
      * @throws BadRequest
+     * @throws Forbidden
      */
     private function handle(XMLReader $reader, Element $document, array &$byDepth, int &$elements): void
     {
         if ($reader->nodeType === XMLReader::DOC_TYPE) {
-            throw new BadRequest('The XML body carries a document type declaration, which is not read here.');
+            self::refuseTheDeclaration($reader);
         }
 
         if (in_array($reader->nodeType, self::TEXT_NODES, true)) {
@@ -172,6 +184,80 @@ final class Reader
         if ($reader->nodeType === XMLReader::ELEMENT) {
             $this->openElement($reader, $document, $byDepth, $elements);
         }
+    }
+
+    /**
+     * Refuses a document type declaration, naming the condition it failed
+     * where this specification has one for it.
+     *
+     * **A declaration that reaches outside has its own condition**, and RFC
+     * 4918 §16 says so in its entry for it: "If the server rejects a client
+     * request because the request body contains an external entity, the
+     * server SHOULD use this error." §20.6 asks for it of exactly the policy
+     * above: "If a server chooses not to handle external XML entities, it
+     * SHOULD respond to requests containing external entities with the
+     * 'no-external-entities' condition code." The status is the entry's own,
+     * "Use with: 403 Forbidden", and it meets the test §16's introduction
+     * gives for that code, "if the request should not be repeated because it
+     * will always fail" — nothing here will ever fetch one.
+     *
+     * **Every other declaration keeps the plain `400`.** Both of those
+     * sentences hang on a body that contains an external entity, and one that
+     * holds nothing to fetch is refused by the stricter rule of this class
+     * rather than by the case the memo describes. A condition that is not
+     * true of what a client sent would be worse than none, because §16's
+     * introduction has the client deciding on it: "the client must always be
+     * able to take a reasonable course of action based only on the numeric
+     * code."
+     *
+     * @throws Forbidden Where the declaration names something to fetch
+     * @throws BadRequest Where it names nothing
+     */
+    private static function refuseTheDeclaration(XMLReader $reader): never
+    {
+        if (self::reachesOutsideTheDocument($reader->readOuterXml())) {
+            throw new Forbidden(
+                'The XML body names an external entity, which is not fetched here.',
+                '{DAV:}no-external-entities',
+            );
+        }
+
+        throw new BadRequest('The XML body carries a document type declaration, which is not read here.');
+    }
+
+    /**
+     * Whether a declaration names anything outside the document.
+     *
+     * **Two shapes count, and RFC 4918 §20.6 is what names them**: "An
+     * external XML entity can be used to append or modify the document type
+     * declaration (DTD) associated with an XML document. An external XML
+     * entity can also be used to include XML within the content of an XML
+     * document." So an identifier on the declaration itself counts, not only
+     * one on an entity declared inside it.
+     *
+     * **A quoted literal is never markup**, so the literals go first: an
+     * entity whose value merely spells the keyword names nothing. XML gives a
+     * literal one delimiter and forbids that delimiter inside it, which makes
+     * the delimited runs exactly the literals — and libxml has already found
+     * the declaration well formed by the time this is asked.
+     *
+     * **Where the keyword stands says what it is.** In `<!ENTITY xxe SYSTEM`
+     * it introduces an identifier; in `<!ENTITY SYSTEM` it is the entity's own
+     * name and names nothing, so what tells them apart is the name in
+     * between. A notation is left out on purpose: it names a format rather
+     * than XML to include, nothing fetches it, and §20.6 speaks of entities.
+     *
+     * **The keyword needs no word boundary after it.** Only a literal or the
+     * keyword may stand where this looks, the literals are gone by then, and
+     * anything else there is a declaration libxml has already refused: a
+     * probe of `<!ENTITY x SYSTEMATIC "y">` never reaches this method, because
+     * libxml answers "entity x not terminated" first.
+     */
+    private static function reachesOutsideTheDocument(string $declaration): bool
+    {
+        $markup = preg_replace('~"[^"]*"|\'[^\']*\'~', '', $declaration) ?? $declaration;
+
+        return preg_match('~<!(?:DOCTYPE|ENTITY)\s+(?:%\s+)?[^\s>]+\s+(?:SYSTEM|PUBLIC)~', $markup) === 1;
     }
 
     /**
@@ -249,11 +335,11 @@ final class Reader
      */
     private static function attributesOf(XMLReader $reader): array
     {
-        $attributes = [];
-
         if (!$reader->hasAttributes) {
-            return $attributes;
+            return [];
         }
+
+        $attributes = [];
 
         $reader->moveToFirstAttribute();
 
