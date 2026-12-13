@@ -131,7 +131,7 @@ final class Get
             return $response->withBody($file->get());
         }
 
-        $header = $request->headers()->first('Range');
+        $header = self::rangeAskedFor($request, $file);
 
         if (!self::isSatisfiable($header, $size)) {
             // RFC 9110 §15.5.17: say how long the file really is, so that the
@@ -156,6 +156,39 @@ final class Get
             ->withBody(self::from($file, $range->start(), $range->length()), $range->length())
             ->withHeader('Content-Length', (string) $range->length())
             ->withHeader('Content-Range', $range->contentRange());
+    }
+
+    /**
+     * The range this request asks for, where it asks for one that still holds.
+     *
+     * **RFC 9110 §13.2.2's fifth step**: "When the method is GET and both
+     * Range and If-Range are present, evaluate the If-Range precondition: * if
+     * true and the Range is applicable to the selected representation, respond
+     * 206 (Partial Content) * otherwise, ignore the Range header field and
+     * respond 200 (OK)". Ignoring it is taken at its word here: a range that
+     * did not survive its validator is dropped before anything is measured
+     * against it, so what the lines below build is the whole representation —
+     * neither a `416` for a range nobody was going to be served, nor the `412`
+     * that §13.1.5 exists to spare the client.
+     *
+     * **The field is read only where a `Range` was really sent.** That is what
+     * §13.1.5 asks for — "A server MUST ignore an If-Range header field
+     * received in a request that does not contain a Range header field" — and
+     * it is also what keeps an ordinary read from costing the backend a second
+     * entity tag nobody asked it for. The length is settled before this is
+     * reached, which is the other half of the same paragraph: "An origin
+     * server MUST ignore an If-Range header field received in a request for a
+     * target resource that does not support Range requests."
+     */
+    private static function rangeAskedFor(Request $request, IFile $file): ?string
+    {
+        $header = $request->headers()->first('Range');
+
+        if ($header === null) {
+            return null;
+        }
+
+        return HttpConditions::rangeStillApplies($request, $file->etag()) ? $header : null;
     }
 
     /**

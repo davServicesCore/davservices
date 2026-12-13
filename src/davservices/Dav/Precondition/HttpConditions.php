@@ -52,9 +52,11 @@ use DavServices\Http\Response;
  * at the point its own checks are done.
  *
  * **What the order is** stands in {@see ConditionalRequest}, which this hands
- * the facts to: §13.2.2's four steps, in which a date is weighed only where
+ * the facts to: §13.2.2's five steps, in which a date is weighed only where
  * no tag was sent, because "entity tags are presumed to be more accurate
- * than date validators".
+ * than date validators". The first four can refuse the request and are asked
+ * through {@see answerWhereTheyDecide()}; the fifth refuses nothing and is
+ * asked through {@see rangeStillApplies()}.
  *
  * **What a failure is** comes from RFC 4918 §12.1, which covers both
  * families in one sentence: "Any request can contain a conditional header
@@ -169,6 +171,35 @@ final class HttpConditions
         }
 
         return $verdict === Precondition::NotModified ? self::unchanged($etag, $modified) : null;
+    }
+
+    /**
+     * Whether a `Range` this request carries survives the validator it was
+     * conditioned on — §13.2.2's fifth step, worked out by
+     * {@see ConditionalRequest::rangeStillApplies()}.
+     *
+     * It is a question of its own rather than part of the four above because
+     * it decides something else: not whether the request is refused, but
+     * whether part of the resource is sent or the whole of it. §13.1.5: "A
+     * recipient of an If-Range header field MUST ignore the Range header field
+     * if the If-Range condition evaluates to false. Otherwise, the recipient
+     * SHOULD process the Range header field as requested."
+     *
+     * **Which methods ask**: the two that serve a representation in parts, and
+     * {@see \DavServices\Dav\Method\Get} answers both with one handler. §13.2.2
+     * names only `GET` in the step itself, but the MUST of §13.1.5 is
+     * addressed to "A recipient of an If-Range header field" and names no
+     * method, and §13.2.1 keeps `HEAD` alongside `GET` throughout "to keep
+     * HEAD's semantics consistent with those of GET". A `HEAD` that announced
+     * a part of a representation the client no longer holds would have it ask
+     * for exactly those bytes next.
+     *
+     * @param string|null $etag The current entity tag of the selected
+     *                          representation, if it has one
+     */
+    public static function rangeStillApplies(Request $request, ?string $etag): bool
+    {
+        return (new ConditionalRequest($request))->rangeStillApplies($etag);
     }
 
     /**
