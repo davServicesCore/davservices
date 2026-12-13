@@ -15,12 +15,14 @@ namespace DavServices\Tests\Unit\Xml;
 
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
+use DavServices\Exception\PayloadTooLarge;
 use DavServices\Xml\Element;
 use DavServices\Xml\Reader;
 use DOMDocument;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
 /**
  * Test list, derived from R-XML-01 and R-XML-03 to R-XML-08.
@@ -33,8 +35,10 @@ use PHPUnit\Framework\TestCase;
  *   refusal names RFC 4918 §16's condition for it, which is held down in
  *   {@see AnExternalEntityRefusedWithoutItsCodeTest} rather than here.
  * - **Nothing runs away.** A document may be refused for its size, its depth
- *   or the number of elements in it, and the refusal is a `400` — never a
- *   memory error, and never a server that is still chewing (R-XML-05).
+ *   or the number of elements in it — never a memory error, and never a
+ *   server that is still chewing (R-XML-05). Which number each cap owes is
+ *   {@see \DavServices\Tests\Unit\Http\APayloadNobodyCalledTooLargeTest}'s
+ *   subject; here it is only that each cap holds.
  * - **Prefixes mean nothing.** `D:`, `d:` or a default namespace all name the
  *   same element, because only the namespace URI counts (R-XML-03).
  */
@@ -135,10 +139,16 @@ final class ReaderTest extends TestCase
         yield 'an unescaped ampersand' => ['<d>a & b</d>'];
     }
 
+    /**
+     * @param class-string<Throwable> $refusal What the cap this row passes owes
+     */
     #[DataProvider('limits')]
-    public function testRefusesADocumentThatGoesPastALimit(Reader $reader, string $document): void
-    {
-        $this->expectException(BadRequest::class);
+    public function testRefusesADocumentThatGoesPastALimit(
+        Reader $reader,
+        string $document,
+        string $refusal,
+    ): void {
+        $this->expectException($refusal);
 
         $reader->parse($document);
     }
@@ -147,13 +157,21 @@ final class ReaderTest extends TestCase
      * The limits are configurable, and the test sets them low rather than
      * building a document of a megabyte to prove it (R-XML-05).
      *
-     * @return iterable<string, array{Reader, string}>
+     * **One expectation covered all three until 13.12.2026**, and it could:
+     * every cap answered the same `400`, so the class a row expected said
+     * nothing about which cap had fired. Two of them answer the `413` of
+     * RFC 9110 §15.5.14 now, for content "larger than the server is willing
+     * or able to process", and the depth keeps the `400` RFC 4918 §20.2
+     * allows — so the row has to name it (R-HTTP-12).
+     *
+     * @return iterable<string, array{Reader, string, class-string<Throwable>}>
      */
     public static function limits(): iterable
     {
         yield 'longer than allowed' => [
             new Reader(maximumBytes: 20),
             '<d:propfind xmlns:d="DAV:"><d:allprop/></d:propfind>',
+            PayloadTooLarge::class,
         ];
 
         // One past the limit, not two: an off-by-one has to be fatal here, and
@@ -161,11 +179,13 @@ final class ReaderTest extends TestCase
         yield 'one level deeper than allowed' => [
             new Reader(maximumDepth: 3),
             '<a><b><c><d/></c></b></a>',
+            BadRequest::class,
         ];
 
         yield 'one element more than allowed' => [
             new Reader(maximumElements: 3),
             '<a><b/><c/><d/></a>',
+            PayloadTooLarge::class,
         ];
     }
 

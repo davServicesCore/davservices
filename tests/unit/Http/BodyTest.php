@@ -32,6 +32,10 @@ use PHPUnit\Framework\TestCase;
  * than after — a body that has to be stored in full before it can be refused
  * is not a ceiling at all. And a body refused once stays refused, because what
  * is left of it has already been consumed.
+ *
+ * And a source that cannot be read at all, which this class answers as an
+ * empty body: once for each way of counting what arrived, because a read that
+ * carries a ceiling counts in a branch of its own.
  */
 #[CoversClass(Body::class)]
 final class BodyTest extends TestCase
@@ -60,6 +64,34 @@ final class BodyTest extends TestCase
     public function testAnEmptyStreamIsAnEmptyBody(): void
     {
         self::assertTrue((new Body(self::streamOf('')))->isEmpty());
+    }
+
+    /**
+     * What this class says of itself: "A body that cannot be read is an empty
+     * body here." A stream opened for writing is one that cannot be read, and
+     * `stream_copy_to_stream` answers `false` rather than a count for it — a
+     * `false` kept as the size would make a body of nothing a body that is not
+     * empty, and every reader after it would be served short.
+     */
+    public function testASourceThatCannotBeReadIsAnEmptyBody(): void
+    {
+        $body = self::unreadableBody();
+
+        self::assertTrue($body->isEmpty());
+        self::assertSame('', $body->contents());
+    }
+
+    /**
+     * And the same where the read carries a ceiling, which is a second copy
+     * taken a second way (R-HTTP-12): the size is counted in one branch per
+     * ceiling, so a failed read has to be answered in both.
+     */
+    public function testASourceThatCannotBeReadIsEmptyPastACeilingAsWell(): void
+    {
+        $body = self::unreadableBody();
+
+        self::assertSame('', $body->contents(64));
+        self::assertTrue($body->isEmpty(), 'A body of nothing was not empty after a read with a ceiling.');
     }
 
     /**
@@ -225,6 +257,19 @@ final class BodyTest extends TestCase
     public function testAnEmptyBodyPassesAnyCeiling(): void
     {
         self::assertSame('', (new Body())->contents(0));
+    }
+
+    /**
+     * A source nothing can be read from: `php://output` takes bytes and gives
+     * none back, and it needs no file on disk to say so.
+     */
+    private static function unreadableBody(): Body
+    {
+        $source = fopen('php://output', 'w');
+
+        self::assertIsResource($source);
+
+        return new Body($source);
     }
 
     /**

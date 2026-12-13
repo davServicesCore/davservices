@@ -58,6 +58,17 @@ use Throwable;
  */
 final class Server
 {
+    /**
+     * What an upload may weigh unless a deployment says otherwise.
+     *
+     * Ten mebibytes is the figure this library already calls a resource:
+     * `CalDav\Limits` advertises it as `CALDAV:max-resource-size` under
+     * RFC 4791 §5.2.5, and a ceiling here that disagreed with it would refuse
+     * with one number what the other had promised to take. A deployment that
+     * stores films raises it, and `null` lifts it altogether.
+     */
+    public const DEFAULT_MAXIMUM_UPLOAD_BYTES = 10_485_760;
+
     /** @var array<string, Closure(Request): Response> */
     private array $handlers = [];
 
@@ -95,6 +106,7 @@ final class Server
         ?Writer $writer = null,
         ?Reader $reader = null,
         string $baseUri = '/',
+        private readonly ?int $maximumUploadBytes = self::DEFAULT_MAXIMUM_UPLOAD_BYTES,
     ) {
         $this->events = $events ?? new EventEmitter();
         $this->writer = $writer ?? new Writer();
@@ -284,6 +296,22 @@ final class Server
     public function reader(): Reader
     {
         return $this->reader;
+    }
+
+    /**
+     * What an upload may weigh here, or null where nothing stops one.
+     *
+     * R-HTTP-12 keeps this apart from the ceiling on an XML body, and the two
+     * have nothing to say about each other: a deployment that takes no file
+     * over ten mebibytes may still take a report of a megabyte. It is a
+     * setting of the server for the reason {@see self::reader()} gives — one
+     * place to raise or lower it — and past it the answer is the `413` of
+     * RFC 9110 §15.5.14, for content "larger than the server is willing or
+     * able to process".
+     */
+    public function maximumUploadBytes(): ?int
+    {
+        return $this->maximumUploadBytes;
     }
 
     /**

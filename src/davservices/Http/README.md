@@ -140,10 +140,23 @@ cannot be read is ignored rather than refused (§13.1.3).
 ## Ceilings
 
 R-HTTP-12 gives XML bodies and uploads ceilings of their own, so the ceiling
-belongs to the read rather than to the body: `contents($maximumBytes)` refuses
-a body that is too long **while** it is being read. Storing an oversized body in
-full and refusing it afterwards would spend exactly the memory and the disk the
-ceiling exists to protect.
+belongs to the read rather than to the body: `contents($maximumBytes)` and
+`stream($maximumBytes)` refuse a body that is too long **while** it is being
+read. Storing an oversized body in full and refusing it afterwards would spend
+exactly the memory and the disk the ceiling exists to protect.
+
+Past a ceiling the answer is `413`, which RFC 9110 §15.5.14 defines for content
+"larger than the server is willing or able to process". `PUT` reads the upload
+against `Server::maximumUploadBytes()` — ten mebibytes unless a deployment says
+otherwise, `null` to lift it — and weighs it **before** any precondition,
+because §13.2.1 does not leave that order open: a server "MUST ignore all
+received preconditions" where the answer without them would be neither a `2xx`
+nor a `412`.
+
+An XML body is held to the cap `Xml\Reader` carries, and that one is weighed
+once the body has been read, because no method passes the ceiling to the read
+yet. The status is the same `413`; the storage the ceiling would have saved is
+not saved.
 
 ## Output buffers
 

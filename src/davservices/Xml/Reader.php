@@ -15,6 +15,7 @@ namespace DavServices\Xml;
 
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
+use DavServices\Exception\PayloadTooLarge;
 use XMLReader;
 
 /**
@@ -35,9 +36,13 @@ use XMLReader;
  * §16's `DAV:no-external-entities`, which §20.6 asks for of this very policy,
  * and one that names nothing keeps the plain `400`.
  *
- * **Nothing runs away.** Size, depth and the number of elements are capped,
- * and going past a cap is a `400` — never a memory error, never a server still
- * chewing (R-XML-05).
+ * **Nothing runs away.** Size, depth and the number of elements are capped —
+ * never a memory error, never a server still chewing (R-XML-05). Two of the
+ * three caps measure an amount of content, and past them the answer is the
+ * `413` of RFC 9110 §15.5.14, which is for content "larger than the server is
+ * willing or able to process". The depth is not an amount but a shape, and
+ * keeps the `400` that RFC 4918 §20.2 allows a server refusing to be worn
+ * down (R-HTTP-12).
  *
  * **Prefixes mean nothing.** An element is named by its namespace URI and its
  * local name (R-XML-03); whether a client writes `D:`, `d:` or a default
@@ -69,18 +74,34 @@ final class Reader
     }
 
     /**
+     * The ceiling on a body's size, for whoever reads the body before this.
+     *
+     * A caller that hands over a string has already spent the memory the cap
+     * was there to save. {@see \DavServices\Http\Body} can stop one byte past
+     * the ceiling instead — but only if it is told where the ceiling is, and
+     * a second copy of the figure would be a second place to keep right.
+     */
+    public function maximumBytes(): int
+    {
+        return $this->maximumBytes;
+    }
+
+    /**
      * Reads a document and hands back its root element.
      *
-     * @throws BadRequest If the document is too large, too deep, holds too
-     *                    many elements, is not well formed, or carries a
-     *                    document type declaration that names nothing
-     *                    outside it
+     * @throws BadRequest If the document is nested too deeply, is not well
+     *                    formed, or carries a document type declaration that
+     *                    names nothing outside it
      * @throws Forbidden If it carries one that does
+     * @throws PayloadTooLarge If it is longer, or holds more elements, than
+     *                         this reader takes
      */
     public function parse(string $document): Element
     {
         if (strlen($document) > $this->maximumBytes) {
-            throw new BadRequest(sprintf('The XML body is longer than the %d bytes allowed.', $this->maximumBytes));
+            throw new PayloadTooLarge(
+                sprintf('The XML body is longer than the %d bytes allowed.', $this->maximumBytes),
+            );
         }
 
         // PHP refuses an empty document with a ValueError of its own, which
@@ -105,6 +126,7 @@ final class Reader
     /**
      * @throws BadRequest
      * @throws Forbidden
+     * @throws PayloadTooLarge
      */
     private function read(string $document): Element
     {
@@ -135,6 +157,7 @@ final class Reader
      *
      * @throws BadRequest
      * @throws Forbidden
+     * @throws PayloadTooLarge
      */
     private function readInto(XMLReader $reader, string $body): Element
     {
@@ -175,6 +198,7 @@ final class Reader
      * @param int $elements How many have been seen, for the cap
      *
      * @throws BadRequest
+     * @throws PayloadTooLarge
      */
     private function handle(XMLReader $reader, Element $document, array &$byDepth, int &$elements): void
     {
@@ -287,12 +311,17 @@ final class Reader
     /**
      * @param array<int, Element> $byDepth
      *
-     * @throws BadRequest
+     * @throws BadRequest If the element sits deeper than this reader walks
+     * @throws PayloadTooLarge If it is one element more than this reader takes
      */
     private function openElement(XMLReader $reader, Element $document, array &$byDepth, int &$elements): void
     {
+        // Ten thousand elements are more content than this server is willing to
+        // process, however few bytes they take, and that is RFC 9110 §15.5.14's
+        // own description of a `413`. The levels below are not more content but
+        // another shape, which is why the two caps answer differently.
         if (++$elements > $this->maximumElements) {
-            throw new BadRequest(
+            throw new PayloadTooLarge(
                 sprintf('The XML body holds more than the %d elements allowed.', $this->maximumElements),
             );
         }
