@@ -27,6 +27,7 @@ use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\MethodNotAllowed;
+use DavServices\Exception\PayloadTooLarge;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\Path;
@@ -72,6 +73,7 @@ final class Put
      * @throws BadRequest If the request claims to carry part of a file
      * @throws MethodNotAllowed If the path names a collection
      * @throws Conflict If the collection it would go in is not there
+     * @throws PayloadTooLarge If the body weighs more than this server takes
      */
     public function __invoke(Request $request): Response
     {
@@ -132,6 +134,7 @@ final class Put
 
     /**
      * @throws Conflict If the collection it would go in is not there
+     * @throws PayloadTooLarge If the body weighs more than this server takes
      */
     private function create(string $path, Request $request): Response
     {
@@ -154,6 +157,17 @@ final class Put
 
         $parent = $this->server->tree()->collectionAt($parentPath);
 
+        // **The ceiling of R-HTTP-12 goes in front of the conditions below.** A
+        // body past it is a failure this server can see without processing the
+        // content, and RFC 9110 §13.2.1 does not leave that order open: a
+        // server "MUST ignore all received preconditions if its response to the
+        // same request without those conditions, prior to processing the request
+        // content, would have been a status code other than a 2xx (Successful)
+        // or 412 (Precondition Failed)". A `413` is neither of those. Reading
+        // the stream is what weighs it, because {@see \DavServices\Http\Body}
+        // takes one byte more than the ceiling allows and no more.
+        $content = $request->body()->stream($this->server->maximumUploadBytes());
+
         // **RFC 9110 §13.2.1**, after the checks of this method and before it
         // acts. The `409` above goes first, as that section asks — "failures
         // that can be detected before significant processing occurs take
@@ -168,7 +182,7 @@ final class Put
         // whoever guards this path.
         HttpConditions::answerWhereTheyDecide($request, null);
 
-        $event = $this->server->events()->emit(new BeforeCreateFile($path, $request->body()->stream()));
+        $event = $this->server->events()->emit(new BeforeCreateFile($path, $content));
         $etag = $parent->createFile($name, $event->content());
 
         $this->server->tree()->forget($parentPath);
@@ -180,6 +194,10 @@ final class Put
 
     private function replace(string $path, IFile $file, Request $request): Response
     {
+        // The ceiling first, for the reason {@see self::create()} gives: §13.2.1
+        // puts a refusal that needs no processing in front of a precondition.
+        $content = $request->body()->stream($this->server->maximumUploadBytes());
+
         // **RFC 9110 §13.2.1 again, and RFC 4918 §8.5 with it.** The write
         // seam below is where the content is processed — a listener validates
         // the object, and {@see \DavServices\Plugin\Scheduling} delivers
@@ -198,7 +216,7 @@ final class Put
             )->refusal(),
         );
 
-        $event = $this->server->events()->emit(new BeforeWriteContent($path, $request->body()->stream()));
+        $event = $this->server->events()->emit(new BeforeWriteContent($path, $content));
         $etag = $file->put($event->content());
 
         $this->server->tree()->forget($path);

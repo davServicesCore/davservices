@@ -69,15 +69,22 @@ final class Body
      * otherwise would conclude that reading a body twice cannot be worth
      * testing — which is the one thing this class exists to make true.
      *
-     * @throws PayloadTooLarge If an earlier read refused the body
+     * @param int|null $maximumBytes The ceiling this reader applies, or null
+     *                               for none. An upload is read as a stream,
+     *                               and R-HTTP-12 gives it a ceiling of its
+     *                               own, so the stream has to be able to
+     *                               carry one as well.
+     *
+     * @throws PayloadTooLarge If the body is longer than the ceiling, or if an
+     *                         earlier read refused it
      *
      * @return resource
      *
      * @phpstan-impure
      */
-    public function stream(): mixed
+    public function stream(?int $maximumBytes = null): mixed
     {
-        $buffer = $this->buffered(null);
+        $buffer = $this->buffered($maximumBytes);
         rewind($buffer);
 
         return $buffer;
