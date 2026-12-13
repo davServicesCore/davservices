@@ -165,7 +165,7 @@ final class PropPatch
             throw new BadRequest('A PROPPATCH that changes nothing is not a request.');
         }
 
-        $document = $this->server->reader()->parse($body->contents());
+        $document = $this->server->parse($body);
 
         if ($document->name() !== '{DAV:}propertyupdate') {
             throw new BadRequest('The body of a PROPPATCH is a DAV:propertyupdate.');

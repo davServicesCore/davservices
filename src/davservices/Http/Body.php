@@ -28,6 +28,14 @@ use DavServices\Exception\PayloadTooLarge;
  * `GET`, `HEAD`, `OPTIONS`, `DELETE`, `PROPFIND` with an empty body — never
  * read one, and copying what nobody reads is work for nothing.
  *
+ * **No reader takes more than it asked for.** The copy grows to what the
+ * reader wanted and no further, and the source is kept until it has nothing
+ * more to give, so a later reader carries on where the one before it stopped.
+ * That is what lets a ceiling mean something (R-HTTP-12): an oversized body is
+ * refused with one byte more than it was allowed in hand, rather than with the
+ * whole of it stored — and the question whether anything was sent at all is
+ * answered by a single byte.
+ *
  * PHP reports a failed stream operation as `false`. A body that cannot be read
  * is an empty body here, and the request it belongs to is refused by whichever
  * handler needed it — there is nothing this class could do about a source that
@@ -38,13 +46,13 @@ final class Body
     /** What `php://temp` keeps in memory before it moves the buffer to disk. */
     public const DEFAULT_MEMORY_LIMIT = 2_097_152;
 
-    /** @var resource|string|null Dropped as soon as it has been copied. */
+    /** @var resource|string|null Dropped once it has nothing more to give. */
     private mixed $source;
 
     /** @var resource|null The copy every reader is served from. */
     private mixed $buffer = null;
 
-    /** Counted while copying, so that no reader has to ask the file system. */
+    /** How much of the source the buffer holds, counted while it is taken. */
     private int $size = 0;
 
     /** Kept so that a body refused once is refused again rather than served short. */
@@ -115,19 +123,28 @@ final class Body
      * Is there nothing to read?
      *
      * A `PROPFIND` without a body means `allprop` (RFC 4918 §9.1), so nearly
-     * every request is asked this.
+     * every request is asked this — and RFC 4918 §8.4 asks it of every one:
+     * "Servers MUST examine all requests for a body, even when a body was not
+     * expected."
+     *
+     * **One byte answers it**, and the question takes no more than that. A
+     * ceiling has no part in it: §8.4's own answer for a body that would be
+     * ignored is the `415` it names, which is a different refusal from the
+     * `413` for a body too large to read — so a question that refused would
+     * turn the one into the other. What the byte costs is kept, and the
+     * reader that comes next carries on behind it.
      *
      * @throws PayloadTooLarge If an earlier read refused the body
      */
     public function isEmpty(): bool
     {
-        $this->buffered(null);
+        $this->draw(1, $this->opened());
 
         return $this->size === 0;
     }
 
     /**
-     * The buffer, filled from the source on the first call.
+     * The buffer, holding the body as far as this reader needs it.
      *
      * @throws PayloadTooLarge
      *
@@ -135,50 +152,85 @@ final class Body
      */
     private function buffered(?int $maximumBytes): mixed
     {
-        if ($this->refusal !== null) {
-            throw $this->refusal;
-        }
+        $buffer = $this->opened();
 
-        $buffer = $this->buffer ?? $this->fill($maximumBytes);
-        $this->buffer = $buffer;
-
+        $this->draw($maximumBytes === null ? null : $maximumBytes + 1, $buffer);
         $this->refuseIfTooLong($maximumBytes, $buffer);
 
         return $buffer;
     }
 
     /**
-     * Copies the source into a fresh buffer, taking at most one byte more than
-     * the ceiling allows.
+     * The buffer, opened on the first call and the same one afterwards.
      *
-     * Storing the whole of an oversized body only to refuse it afterwards
-     * would spend exactly the memory and the disk that the ceiling is there to
-     * protect, and one byte past it is all it takes to know.
+     * @throws PayloadTooLarge If a reader before this one refused the body
      *
      * @return resource
      */
-    private function fill(?int $maximumBytes): mixed
+    private function opened(): mixed
     {
-        $source = $this->source;
-        $this->source = null;
+        if ($this->refusal !== null) {
+            throw $this->refusal;
+        }
 
         /** @var resource $buffer */
-        $buffer = fopen('php://temp/maxmemory:' . $this->memoryLimit, 'r+b');
+        $buffer = $this->buffer ?? fopen('php://temp/maxmemory:' . $this->memoryLimit, 'r+b');
+
+        return $this->buffer = $buffer;
+    }
+
+    /**
+     * Takes from the source until the buffer holds what was wanted, or until
+     * the source has nothing more to give.
+     *
+     * Storing the whole of an oversized body only to refuse it afterwards
+     * would spend exactly the memory and the disk that the ceiling is there to
+     * protect, and one byte past it is all it takes to know. So the source is
+     * kept rather than spent in one go: what is wanted is counted from what
+     * the buffer already holds, and the take begins at the end of it.
+     *
+     * @param int|null $wanted What the buffer should hold afterwards, or null
+     *                         for the whole of the source
+     * @param resource $buffer
+     */
+    private function draw(?int $wanted, mixed $buffer): void
+    {
+        $source = $this->source;
+
+        if ($source === null || ($wanted !== null && $this->size >= $wanted)) {
+            return;
+        }
+
+        $missing = $wanted === null ? null : $wanted - $this->size;
+
+        fseek($buffer, 0, SEEK_END);
 
         if (is_string($source)) {
-            $this->size = strlen($source);
-            fwrite($buffer, $source);
+            $taken = substr($source, $this->size, $missing);
+            $drawn = strlen($taken);
 
-            return $buffer;
+            fwrite($buffer, $taken);
+        } else {
+            $copied = $missing === null
+                ? stream_copy_to_stream($source, $buffer)
+                : stream_copy_to_stream($source, $buffer, $missing);
+
+            // PHP reports a failed copy as `false`, and a source that has gone
+            // away mid-request has nothing more to give.
+            if ($copied === false) {
+                $this->source = null;
+
+                return;
+            }
+
+            $drawn = $copied;
         }
 
-        if ($source !== null) {
-            $this->size = $maximumBytes === null
-                ? (int) stream_copy_to_stream($source, $buffer)
-                : (int) stream_copy_to_stream($source, $buffer, $maximumBytes + 1);
-        }
+        $this->size += $drawn;
 
-        return $buffer;
+        if ($missing === null || $drawn < $missing) {
+            $this->source = null;
+        }
     }
 
     /**

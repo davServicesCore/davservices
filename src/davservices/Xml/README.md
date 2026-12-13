@@ -17,9 +17,8 @@ The XML a DAV request is made of, read and written. Requests are read with
 ## Entry point
 
 ```php
-$reader = new Reader();
-
-$element = $reader->parse($request->body()->contents($reader->maximumBytes()));
+$element = $server->parse($request->body());   // a request document, ceiling applied
+$element = (new Reader())->parse($document);   // or one that is already in hand
 
 $element->name();          // '{DAV:}propfind'
 $element->children();      // the elements inside it, in order

@@ -162,7 +162,7 @@ final class PropFind
             return [PropFindForm::Everything, []];
         }
 
-        $document = $this->server->reader()->parse($body->contents());
+        $document = $this->server->parse($body);
 
         if ($document->name() !== '{DAV:}propfind') {
             throw new BadRequest('The body of a PROPFIND is a DAV:propfind.');

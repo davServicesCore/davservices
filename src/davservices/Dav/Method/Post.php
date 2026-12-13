@@ -180,7 +180,7 @@ final class Post
         // the `400` a malformed one gets, since both are bodies this server
         // cannot act on. A second guard here would be a second place to keep
         // right.
-        $sent = $this->server->reader()->parse($request->body()->contents());
+        $sent = $this->server->parse($request->body());
         $handler = $this->handlers[$sent->name()] ?? null;
 
         if ($handler === null) {

@@ -18,7 +18,9 @@ use Generator;
 /**
  * Reads an iCalendar or vCard stream into objects.
  *
- *     foreach ((new Reader($request->body()->stream()))->objects() as $object) {
+ *     $content = $request->body()->stream($server->maximumUploadBytes());
+ *
+ *     foreach ((new Reader($content))->objects() as $object) {
  *         $object->component('VEVENT')?->property('SUMMARY')?->value();
  *     }
  *

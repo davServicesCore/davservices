@@ -326,7 +326,7 @@ final class MkCalendar
         // a `400` from the reader; for this method it is an entity of a type
         // this server does not take, which is the same reading `MKCOL` makes.
         try {
-            $document = $this->server->reader()->parse($body->contents());
+            $document = $this->server->parse($body);
         } catch (BadRequest $unreadable) {
             throw new UnsupportedMediaType('This body is not a CALDAV:mkcalendar.', null, $unreadable);
         }

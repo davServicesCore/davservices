@@ -20,15 +20,19 @@ use DavServices\Dav\Event\ExceptionRaised;
 use DavServices\Dav\Precondition\RequestConditions;
 use DavServices\Event\EventEmitter;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\NotFound;
 use DavServices\Exception\NotImplemented;
+use DavServices\Exception\PayloadTooLarge;
+use DavServices\Http\Body;
 use DavServices\Http\MalformedHeader;
 use DavServices\Http\MalformedRequest;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\MalformedPath;
 use DavServices\Uri\Path;
+use DavServices\Xml\Element;
 use DavServices\Xml\Error;
 use DavServices\Xml\Reader;
 use DavServices\Xml\Writer;
@@ -312,6 +316,53 @@ final class Server
     public function maximumUploadBytes(): ?int
     {
         return $this->maximumUploadBytes;
+    }
+
+    /**
+     * The text of the document a request carries, taken no further than
+     * R-HTTP-12 allows a document to be.
+     *
+     * **The ceiling belongs to the read**, because the read is where a body is
+     * weighed. {@see \DavServices\Http\Body} stops one byte past a ceiling it
+     * is given, and a reader that gives it none has already spent the memory
+     * and the disk that RFC 4918 §20.2 is about by the time it refuses: "The
+     * underlying storage can be attacked by PUTting extremely large files",
+     * and that section goes on past the one method — "WebDAV servers need to
+     * be aware of the possibility of a denial-of-service attack at all
+     * levels." Eight readers go through here: the handlers of six methods, and
+     * the two plugins that answer `LOCK` and a busy time request. A figure each
+     * of them carried for itself would be eight places to keep right.
+     *
+     * **Which figure is the reader's**, since R-HTTP-12 gives a document one
+     * ceiling and {@see self::reader()} is where it sits. The busy time
+     * request of RFC 6638 §5 is read through here as well, although it is no
+     * XML: it is a document this server reads in order to answer, not content
+     * it is asked to store, and what it stores has the other ceiling
+     * {@see self::maximumUploadBytes()}.
+     *
+     * @throws PayloadTooLarge If the body is longer than a document may be
+     */
+    public function documentIn(Body $body): string
+    {
+        return $body->contents($this->reader->maximumBytes());
+    }
+
+    /**
+     * The root element of the document a request carries.
+     *
+     * Every method that takes an XML body reads it through here, for the
+     * reason {@see self::documentIn()} gives.
+     *
+     * @throws BadRequest If the document is nested too deeply, is not well
+     *                    formed, or carries a document type declaration that
+     *                    names nothing outside it
+     * @throws Forbidden If it carries one that does
+     * @throws PayloadTooLarge If it is longer, or holds more elements, than
+     *                         this server's reader takes
+     */
+    public function parse(Body $body): Element
+    {
+        return $this->reader->parse($this->documentIn($body));
     }
 
     /**
