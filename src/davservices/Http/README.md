@@ -13,7 +13,7 @@ carries on its way out, with no knowledge of WebDAV above it.
 | `Headers` | The header fields of one message: case-insensitive lookup, repeated fields kept, immutable |
 | `Body` | The body of one message, readable as often as it is needed |
 | `ByteRange` | The part of a resource a `Range` header asked for |
-| `ConditionalRequest` | What `If-Match`, `If-None-Match` and the two date fields come to |
+| `ConditionalRequest` | What `If-Match`, `If-None-Match`, the two date fields and `If-Range` come to |
 | `Precondition` | The three outcomes of that: `Met`, `NotModified`, `Failed` |
 | `ETag` | One entity tag, and the two ways HTTP compares them |
 | `HttpDate` | The one date format HTTP has, in GMT and in the specification's own words |
@@ -113,6 +113,24 @@ allowed to read, over a header it need not have sent at all. Only one range is
 served: R-HTTP-05 lets multipart go, and the whole resource is always a valid
 answer.
 
+**A range is conditional**, and that is §13.2.2's fifth step rather than part
+of §14:
+
+```php
+$range = (new ConditionalRequest($request))->rangeStillApplies($etag)
+    ? $request->headers()->first('Range')
+    : null;                               // ignored, and the whole goes out
+```
+
+`If-Range` is the field that holds it. It refuses nothing — §13.1.5 says it
+"instructs the recipient to ignore the Range header field if the validator
+doesn't match, resulting in transfer of the new selected representation instead
+of a 412 (Precondition Failed) response" — so a range whose validator does not
+hold is dropped before anything is measured against it, and the answer is the
+`200` of the row above rather than a `416` for bytes nobody was going to be
+sent. Without it a client that holds a stale partial copy is handed fresh bytes
+to splice into it.
+
 ## Conditions
 
 ```php
@@ -126,16 +144,31 @@ $outcome = (new ConditionalRequest($request))->evaluate($etag, $lastModified);
 | `Precondition::Failed` | `412` |
 
 The order of RFC 9110 §13.2.2 is normative: `If-Match`, **otherwise**
-`If-Unmodified-Since`, then `If-None-Match`, **otherwise** `If-Modified-Since`.
-Those two "otherwise" are what gets lost. A request carrying both an entity tag
-and a date is decided by the tag alone — a server that consulted the date as
-well would refuse updates that are perfectly in order, because a modification
-time has a resolution of one second and an entity tag has none.
+`If-Unmodified-Since`, then `If-None-Match`, **otherwise** `If-Modified-Since`,
+and last `If-Range` — which is asked apart from these four, through
+`rangeStillApplies()`, because it decides how much of the resource is sent
+rather than whether it is. Those two "otherwise" are what gets lost. A request
+carrying both an entity tag and a date is decided by the tag alone — a server
+that consulted the date as well would refuse updates that are perfectly in
+order, because a modification time has a resolution of one second and an entity
+tag has none.
 
 `If-Match` compares strongly and `If-None-Match` weakly (R-HTTP-08): a client
 about to overwrite a resource has to hold the exact bytes it thinks it holds,
 while a client asking whether it may reuse its copy does not. A date that
 cannot be read is ignored rather than refused (§13.1.3).
+
+`If-Range` compares strongly too, and a date in that field never holds at all.
+§13.1.5 calls the condition false where "the HTTP-date validator provided is not
+a strong validator in the sense defined by Section 8.8.2.2", and §8.8.2.2 leaves
+an origin server one deduction: "That origin server reliably knows that the
+associated representation did not change twice during the second covered by the
+presented validator". A library over a backend that reports a modification time
+to the second knows no such thing — two changes inside one second leave one
+timestamp, and the partial copy the client holds may be the first of them. The
+other deduction of that section, the one a cache entry allows, is given to "a
+client" and to "an intermediate cache", and §8.8.2.2 names `If-Range` where it
+speaks of the client.
 
 ## Ceilings
 
