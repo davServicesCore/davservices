@@ -231,7 +231,7 @@ final class Locks
             return $this->answer($this->refreshed($path, $request, $now), 200, $now);
         }
 
-        $asked = LockRequest::read($this->server->reader()->parse($request->body()->contents()), $request->headers());
+        $asked = LockRequest::read($this->server->parse($request->body()), $request->headers());
 
         // **Where nothing is bound, this method creates** (RFC 4918
         // §9.10.4), and that half is asked about before anything is

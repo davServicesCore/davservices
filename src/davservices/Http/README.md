@@ -153,10 +153,16 @@ because §13.2.1 does not leave that order open: a server "MUST ignore all
 received preconditions" where the answer without them would be neither a `2xx`
 nor a `412`.
 
-An XML body is held to the cap `Xml\Reader` carries, and that one is weighed
-once the body has been read, because no method passes the ceiling to the read
-yet. The status is the same `413`; the storage the ceiling would have saved is
-not saved.
+A request document is held to the cap `Xml\Reader` carries, and every method
+reads one through `Server::documentIn()` or `Server::parse()`, which is where
+that cap is passed to the read — including the busy time request of RFC 6638
+§5, which is iCalendar rather than XML and is a request document all the same.
+
+`isEmpty()` has no ceiling, and takes one byte. RFC 4918 §8.4 asks a server to
+"examine all requests for a body, even when a body was not expected", and its
+answer for a body that would be ignored is the `415` it names there; a question
+that refused would turn that `415` into a `413`. What the byte costs is kept,
+so the reader that comes next carries on behind it rather than starting again.
 
 ## Output buffers
 

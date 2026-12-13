@@ -219,7 +219,7 @@ final class MkCol
         // this server does not take, which is what litmus's `mkcol_with_body`
         // asks about.
         try {
-            $document = $this->server->reader()->parse($body->contents());
+            $document = $this->server->parse($body);
         } catch (BadRequest $unreadable) {
             throw new UnsupportedMediaType('This body is not an extended MKCOL.', null, $unreadable);
         }

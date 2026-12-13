@@ -59,6 +59,7 @@ use DavServices\Exception\BadRequest;
 use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
+use DavServices\Exception\PayloadTooLarge;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\MalformedPath;
@@ -505,6 +506,8 @@ final class Scheduling
      * @throws Forbidden If the target is no Outbox (§5.1), or the organizer
      *                   does not own it (§5.2.2)
      * @throws BadRequest If the body breaks RFC 5546 §3.3.2 (§5.2.1)
+     * @throws PayloadTooLarge If the body is longer than a document may be
+     *                         (R-HTTP-12)
      */
     private function busyTime(Request $request): Response
     {
@@ -518,7 +521,10 @@ final class Scheduling
             ));
         }
 
-        $asked = FreeBusyRequest::of($request->body()->contents());
+        // **Through the server, as every document is** (R-HTTP-12): this one
+        // is iCalendar rather than XML, and {@see Server::documentIn()} says
+        // why it is held to the same ceiling all the same.
+        $asked = FreeBusyRequest::of($this->server->documentIn($request->body()));
 
         // §11.1's MUST, by the means RFC 4791 §5.2.6 and §5.2.7 already give
         // this server: a request for a century of busy time is the "large

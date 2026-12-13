@@ -138,7 +138,7 @@ final class Report
         // and the reader is what refuses it: it says the body is empty, with
         // the same `400`, and a second guard for the same thing would be a
         // second place to keep right.
-        $asked = $this->server->reader()->parse($request->body()->contents());
+        $asked = $this->server->parse($request->body());
         $report = $this->reports[$asked->name()] ?? null;
 
         if ($report === null) {

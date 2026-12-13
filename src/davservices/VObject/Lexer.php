@@ -18,7 +18,9 @@ use Generator;
 /**
  * Reads an iCalendar or vCard object into unfolded content lines.
  *
- *     foreach ((new Lexer($request->body()->stream()))->lines() as $line) {
+ *     $content = $request->body()->stream($server->maximumUploadBytes());
+ *
+ *     foreach ((new Lexer($content))->lines() as $line) {
  *         $line->name();   // 'BEGIN', 'VERSION', 'SUMMARY', …
  *     }
  *
