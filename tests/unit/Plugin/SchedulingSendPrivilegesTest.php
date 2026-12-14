@@ -309,6 +309,32 @@ final class SchedulingSendPrivilegesTest extends TestCase
     }
 
     /**
+     * **And a removal that replies wants §6.2.3's privilege instead** (§3.2.2.4
+     * with §8.1), the two sections dividing the work by who is sending. It is
+     * asked before the resource goes, for the same reason the cancellation's
+     * is: the reply leaves once it is gone.
+     */
+    public function testARemovalThatDeclinesIsRefusedWithoutTheReplyPrivilege(): void
+    {
+        $refused = $this->deleting(granting: [Privileges::SEND_INVITE], stored: self::aReply());
+
+        self::assertSame(403, $refused->status());
+        self::assertStringContainsString('schedule-send-reply', (string) $refused->body());
+        self::assertTrue($this->theCalendar()->hasChild(self::NAME));
+    }
+
+    /**
+     * And goes through with it.
+     */
+    public function testARemovalThatDeclinesGoesThroughWithTheReplyPrivilege(): void
+    {
+        $taken = $this->deleting(granting: [Privileges::SEND_REPLY], stored: self::aReply());
+
+        self::assertSame(204, $taken->status());
+        self::assertFalse($this->theCalendar()->hasChild(self::NAME));
+    }
+
+    /**
      * **A removal that cancels nothing is not refused**, which is the other
      * half of the same condition: there is nobody to tell, so nothing is
      * triggered.
