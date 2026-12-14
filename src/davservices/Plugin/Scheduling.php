@@ -37,9 +37,11 @@ use DavServices\CalDav\Schedule\ScheduleAgent;
 use DavServices\CalDav\Schedule\ScheduleResponse;
 use DavServices\CalDav\Schedule\SchedulingMessage;
 use DavServices\CalDav\Schedule\SchedulingObject;
+use DavServices\Dav\Event\AfterMove;
 use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeMethod;
+use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\BeforeWriteContent;
 use DavServices\Dav\Event\PrivilegeNeeded;
@@ -484,6 +486,8 @@ final class Scheduling
         $events->on(BeforeUnbind::class, $this->guardTheCollections(...));
         $events->on(BeforeUnbind::class, $this->readWhatIsGoing(...));
         $events->on(AfterUnbind::class, $this->sendOnRemove(...));
+        $events->on(BeforeMove::class, $this->readWhatAMoveTakesAway(...));
+        $events->on(AfterMove::class, $this->sendOnMove(...));
         $events->on(BeforeCreateFile::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeWriteContent::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeCreateFile::class, $this->deliverOnWrite(...));
@@ -809,7 +813,82 @@ final class Scheduling
      */
     private function readWhatIsGoing(BeforeUnbind $event): void
     {
-        $path = $event->path();
+        $this->readWhatLeavesAt($event->path());
+    }
+
+    /**
+     * §3.2.3.4's note (2): what a `MOVE` out of a calendar collection will
+     * have to tell whom.
+     *
+     * That table hangs the whole operation on where the two paths are:
+     *
+     * > | Calendar collection   | Non-calendar           | (2)              |
+     * > |                       | collection             |                  |
+     * > |                       |                        |                  |
+     * > | Calendar collection   | Calendar collection    | None             |
+     *
+     * > Note (2):  The rules in Section 3.2.3.2 are applied for the source of
+     * >            the MOVE request.
+     *
+     * — and §3.2.3.2's rules are the Remove operation, which is why this is
+     * the same reading and the same sending as a `DELETE` of the source makes.
+     * A resource moved out of a calendar collection is gone from it as surely
+     * as a `DELETE` would have taken it, and the attendees of an event that
+     * was archived into a folder are owed what the attendees of a deleted one
+     * are.
+     *
+     * **A destination that is still within a calendar is the row below**, and
+     * `None` is the whole of it: the resource has not left the collection it
+     * is a scheduling object resource in. Which calendar a path is under is
+     * {@see self::calendarOver()}'s question, and it walks up — RFC 4791 §4.2
+     * lets a calendar collection hold "collections that are not calendar
+     * collections", so a plain folder inside a calendar is inside it. Filing
+     * an event one level down is not taking it out, and a reading that
+     * cancelled there would cancel an event for everybody because its owner
+     * tidied up.
+     *
+     * **A `COPY` has no listener here at all**, which is §3.2.3.3's table
+     * saying `None` in the row where this one says note (2): a copy leaves the
+     * original where it is, so nothing has been removed and nobody is owed
+     * anything. That table's one action is its own note (2) — "The server MAY
+     * reject this as per Section 3.2.4.1" — and this server already refuses a
+     * second resource with the same `UID` in one calendar collection, which is
+     * RFC 4791 §4.1's rule and answers the MAY without this plugin.
+     *
+     * **Note (1) of both tables is open and named**: it asks for §3.2.3.1's
+     * rules at the *destination*, and those stamp §3.2.9's `SCHEDULE-STATUS`
+     * back onto the stored resource — which {@see self::deliverOnWrite()} does
+     * through `writeInstead()`, a seam a transfer has no equivalent of. The
+     * overwrite that comes with it is the question
+     * {@see \DavServices\Dav\Method\Transfer} has already written down and
+     * left open. Note (2) needs none of it: §3.2.1.3 and §3.2.2.4 ask for no
+     * `SCHEDULE-STATUS`, there being no resource left to carry one.
+     */
+    private function readWhatAMoveTakesAway(BeforeMove $event): void
+    {
+        // **And what an earlier attempt read is dropped first.** The reading
+        // is before the transfer and the sending after it, so a move refused
+        // in between leaves a note behind, and {@see self::sendWhatLeftAt()}
+        // would hand that note to the next move of the same path. A `None`
+        // row has to clear the slot to mean `None` — every other way into the
+        // sending has a reading before it that writes the slot anew.
+        unset($this->goingWith[$event->from()]);
+
+        if ($this->calendarOver($event->to()) !== null) {
+            return;
+        }
+
+        $this->readWhatLeavesAt($event->from());
+    }
+
+    /**
+     * What the resource at that path will have to tell whom once it is gone.
+     *
+     * One reading for both doors, because §3.2.3.2's rules are one operation
+     * and the method that performed it changes nothing about what it owes.
+     */
+    private function readWhatLeavesAt(string $path): void
+    {
         $calendar = $this->calendarOver($path);
 
         if ($calendar === null) {
@@ -873,13 +952,33 @@ final class Scheduling
      */
     private function sendOnRemove(AfterUnbind $event): void
     {
-        $going = $this->goingWith[$event->path()] ?? null;
+        $this->sendWhatLeftAt($event->path());
+    }
+
+    /**
+     * And the same once a `MOVE` has taken it away.
+     *
+     * {@see \DavServices\Dav\Method\Transfer} raises this seam only where
+     * the transfer carried, which is the half of the careful order this end
+     * holds up: nothing goes out for a move a store would not make.
+     */
+    private function sendOnMove(AfterMove $event): void
+    {
+        $this->sendWhatLeftAt($event->from());
+    }
+
+    /**
+     * Sends what the resource at that path owed, where it owed anything.
+     */
+    private function sendWhatLeftAt(string $path): void
+    {
+        $going = $this->goingWith[$path] ?? null;
 
         if ($going === null) {
             return;
         }
 
-        unset($this->goingWith[$event->path()]);
+        unset($this->goingWith[$path]);
 
         $this->sendWhatIsGoing(...$going);
     }
