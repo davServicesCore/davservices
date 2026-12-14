@@ -427,22 +427,28 @@ final class SchedulingReplyTest extends TestCase
     }
 
     /**
-     * **An attendee who takes the organizer off sends nothing yet.**
-     * §3.2.3.1's table calls that "Scheduling object resource → Calendar
-     * object resource: Remove", and §3.2.2.4 is the Remove it means — which
-     * turns on §8.1's `Schedule-Reply` request header, and is a chunk of its
-     * own. What must not happen is the organizer's Remove: §3.2.1.3's whole
+     * **An attendee who takes the organizer off declines.** §3.2.3.1's table
+     * calls that "Scheduling object resource → Calendar object resource:
+     * Remove", and §3.2.2.4 is the Remove it means — so what goes is §8.1's
+     * reply with `PARTSTAT=DECLINED`, which {@see ARemovalNobodyRepliedToTest}
+     * is about.
+     *
+     * **What must not happen is the organizer's Remove**: §3.2.1.3's whole
      * event `CANCEL` is the organizer's to send, and an attendee cancelling an
      * event for everybody by editing their own copy would be the worst thing
-     * in this file.
+     * in this file. So the message is read here as well as counted.
      */
-    public function testAnAttendeeTakingTheOrganizerOffSendsNothing(): void
+    public function testAnAttendeeTakingTheOrganizerOffDeclines(): void
     {
         $this->given($this->anEvent(self::ORGANISED, $this->answering('ACCEPTED')));
 
         self::assertSame(204, $this->put($this->anEvent('SUMMARY:Lunch')));
 
-        self::assertSame([], $this->namesIn('calendars/bernard/inbox'));
+        $message = $this->theOneResourceIn('calendars/bernard/inbox');
+
+        self::assertStringContainsString("METHOD:REPLY\r\n", $message);
+        self::assertStringContainsString('PARTSTAT=DECLINED', $message);
+        self::assertStringNotContainsString('METHOD:CANCEL', $message);
     }
 
     /**

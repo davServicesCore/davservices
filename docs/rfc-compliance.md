@@ -270,14 +270,14 @@ the chunk that found it.
 | 3.2.1.1 | Create: a `REQUEST` to every attendee | ✔ | `CalDav\Schedule\SchedulingMessage::requesting()` | `SchedulingDeliveryTest` |
 | 3.2.1.2 | Modify: the table of what each calendar user is told | ✔ | `CalDav\Schedule\Modification` | `ModificationTest`, `SchedulingModifyTest` |
 | 3.2.1.3 | Remove: a `CANCEL` to everybody on the list | ✔ | `Plugin\Scheduling::theCancellationsOf()` | `SchedulingCancelTest` |
-| 3.2.2 | The attendee's side | ✔ | `Plugin\Scheduling::tellTheOrganizerOf()` | `SchedulingReplyTest` |
+| 3.2.2 | The attendee's side | ✔ | `Plugin\Scheduling::tellTheOrganizerOf()` for what a change tells, `Plugin\Scheduling::theDeclineOf()` for what a removal tells (since 14.12.2026) | `SchedulingReplyTest`, `ARemovalNobodyRepliedToTest` |
 | 3.2.2.1 | The eleven changes a server MUST **allow** an attendee to make | ✔ | Nothing on the attendee's side is refused, which is what the MUST asks for; eleven cases, one per item | `SchedulingAttendeeChangesTest` |
 | 3.2.2.2 | Create: a `REPLY` for every instance answered | ✔ | `CalDav\Schedule\Answer` | `AnswerTest`, `SchedulingReplyTest` |
 | 3.2.2.3 | Modify: a `REPLY` where the answer changed | ✔ | `CalDav\Schedule\Answer` | `SchedulingReplyTest` |
-| 3.2.2.4 | Remove: the attendee's copy goes | ⚠ | Open, with §8.1: it turns on the `Schedule-Reply` request header, which is not read | — |
+| 3.2.2.4 | Remove: the attendee's copy goes | ✔ | **Since 14.12.2026**: `Plugin\Scheduling::theDeclineOf()` reads this table's parameter off the `ORGANIZER` property — `SERVER` replies, `CLIENT` and `NONE` do nothing — and `CalDav\Schedule\Answer::whatTheRemovalTells()` builds §8.1's one sentence out of the resource: every instance the calendar user was on, `PARTSTAT=DECLINED`. Both doors of the operation go through it, the `DELETE` of §3.2.3.2 and the `PUT` of §3.2.3.1's Remove row, because the table is the operation and not the method. Measured before it was written: a removal by an attendee sent nothing at all, whatever §8.1's header said | `ARemovalNobodyRepliedToTest`, `SchedulingReplyTest`, `SchedulingCancelTest` |
 | 3.2.3 | Which HTTP methods the operations hang on | ✔ | `Plugin\Scheduling::register()` | `SchedulingTest` |
-| 3.2.3.1 | `PUT` | ✔ | `BeforeCreateFile`, `BeforeWriteContent` | `SchedulingDeliveryTest` |
-| 3.2.3.2 | `DELETE` | ✔ | `BeforeUnbind`, `AfterUnbind` | `SchedulingCancelTest` |
+| 3.2.3.1 | `PUT` | ✔ | `BeforeCreateFile`, `BeforeWriteContent`; the table's Remove row is kept for both kinds since 14.12.2026 — an organizer's resource that stops being one cancels, an attendee's declines | `SchedulingDeliveryTest`, `SchedulingReplyTest`, `ARemovalNobodyRepliedToTest` |
+| 3.2.3.2 | `DELETE` | ✔ | `BeforeUnbind`, `AfterUnbind` — read while it is there and sent once it is gone, for the cancellation of §3.2.1.3 and the reply of §3.2.2.4 alike | `SchedulingCancelTest`, `ARemovalNobodyRepliedToTest` |
 | 3.2.3.3 | `COPY` | ⚠ | Open: a copy of a scheduling object resource sends nothing | — |
 | 3.2.3.4 | `MOVE` | ⚠ | Open: a move of a scheduling object resource sends nothing | — |
 | 3.2.4 | The four preconditions of this section | ✔ | `Plugin\CalDav`, `Plugin\Scheduling` | `SchedulingModifyTest` |
@@ -317,15 +317,15 @@ the chunk that found it.
 | 6.2 | What an Outbox's privileges decide | ✔ | `Plugin\Scheduling::mustBeAllowedToSend()` | `SchedulingSendPrivilegesTest` |
 | 6.2.1 | `CALDAV:schedule-send` | ✔ | `Privileges::anOutboxDefines()` | `PrivilegesTest` |
 | 6.2.2 | `CALDAV:schedule-send-invite` | ✔ | `Plugin\Scheduling::mustBeAllowedToSend()` | `SchedulingSendPrivilegesTest` |
-| 6.2.3 | `CALDAV:schedule-send-reply` | ✔ | `Plugin\Scheduling::tellTheOrganizerOf()` | `SchedulingSendPrivilegesTest` |
+| 6.2.3 | `CALDAV:schedule-send-reply` | ✔ | `Plugin\Scheduling::tellTheOrganizerOf()`, and `Plugin\Scheduling::theDeclineOf()` since 14.12.2026 — asked after §8.1's header has been weighed, because a reply the client turned off triggers nothing | `SchedulingSendPrivilegesTest` |
 | 6.2.4 | `CALDAV:schedule-send-freebusy` | ✔ | `Plugin\Scheduling::mustHold()` | `SchedulingFreeBusyPrivilegesTest` |
 | 6.3 | The aggregation of the two branches under `DAV:all` | ✔ | `CalDav\Schedule\Privileges` | `PrivilegesTest` |
 | 7 | The three new property parameters | ✔ | `CalDav\Schedule\` | `ScheduleAgentTest`, `ForceSendTest` |
 | 7.1 | `SCHEDULE-AGENT` | ✔ | `CalDav\Schedule\ScheduleAgent` | `ScheduleAgentTest` |
 | 7.2 | `SCHEDULE-FORCE-SEND` | ✔ | `CalDav\Schedule\ForceSend` | `ForceSendTest` |
 | 7.3 | `SCHEDULE-STATUS` | ✔ | `CalDav\Schedule\DeliveryStatus::NAME` | `SchedulingDeliveryTest` |
-| 8 | The three new header fields | ⚠ | One of three: `Schedule-Reply`, `Schedule-Tag` and `If-Schedule-Tag-Match` are all open | — |
-| 8.1 | `Schedule-Reply` request header | ⚠ | Open, with §3.2.2.4 | — |
+| 8 | The three new header fields | ⚠ | One of three is kept: `Schedule-Reply` since 14.12.2026 (§8.1). `Schedule-Tag` and `If-Schedule-Tag-Match` are open with §3.2.10 | `ARemovalNobodyRepliedToTest` |
+| 8.1 | `Schedule-Reply` request header | ✔ | **Since 14.12.2026**: `Plugin\Scheduling::aReplyWasAskedFor()`. `T` or absent sends §3.2.2.4's reply, `F` sends nothing, and the letters are compared without regard to case. A value the grammar has not is `400`, as RFC 4918 §10.6's `Overwrite` already is here — neither of this section's two MUSTs covers a third value, and a reply sent against a client's wish cannot be taken back. The field is read only where a message would otherwise go | `ARemovalNobodyRepliedToTest` |
 | 8.2 | `Schedule-Tag` response header | ⚠ | Open, with §3.2.10 | — |
 | 8.3 | `If-Schedule-Tag-Match` request header | ⚠ | Open, with §3.2.10 | — |
 | 9 | The three new WebDAV properties | ✔ | two of three; §9.3 is open with §3.2.10 | `SchedulingTest` |

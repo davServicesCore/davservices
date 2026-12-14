@@ -331,8 +331,10 @@ final class SchedulingCancelTest extends TestCase
      * what an attendee's removal sends is §3.2.2.4's `REPLY` with
      * `PARTSTAT=DECLINED` — a different message, from a different section,
      * with §8.1's `Schedule-Reply` header deciding whether it goes at all.
+     * That message is {@see ARemovalNobodyRepliedToTest}'s subject; what this
+     * case keeps is that it is not a cancellation.
      */
-    public function testAnAttendeesOwnCopySendsNothingYet(): void
+    public function testAnAttendeesOwnCopyRepliesRatherThanCancels(): void
     {
         $this->given();
         $this->inTheCalendar('calendars/bernard/work', 'theirs.ics', $this->anEvent(
@@ -340,7 +342,10 @@ final class SchedulingCancelTest extends TestCase
         ));
         $this->delete('calendars/bernard/work/theirs.ics');
 
-        self::assertSame([], $this->namesIn('calendars/cyrus/inbox'));
+        $message = $this->theOneResourceIn('calendars/cyrus/inbox');
+
+        self::assertStringContainsString("METHOD:REPLY\r\n", $message);
+        self::assertStringNotContainsString('METHOD:CANCEL', $message);
     }
 
     /**

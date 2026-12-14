@@ -39,6 +39,7 @@ use DavServices\CalDav\Schedule\SchedulingMessage;
 use DavServices\CalDav\Schedule\SchedulingObject;
 use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeCreateFile;
+use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\BeforeWriteContent;
 use DavServices\Dav\Event\PrivilegeNeeded;
@@ -390,6 +391,23 @@ final class Scheduling
     private array $goingWith = [];
 
     /**
+     * The request being answered, where one is being answered at all.
+     *
+     * §8.1's `Schedule-Reply` belongs to the request and not to the resource,
+     * and the seams a removal arrives at carry a path and a body and no fields
+     * of their own. This is the keeping {@see Locks} and {@see Principals} do
+     * for the same reason.
+     *
+     * **Null is a header not present**, which §8.1 gives an answer for in its
+     * first MUST: "set to the value "T" (true) or is not present". An
+     * application that removes a node itself and emits the two events
+     * {@see \DavServices\Dav\Method\Delete} emits — the emitter being this
+     * library's public seam — has presented no field, and owes the organizer
+     * the reply a `DELETE` of the same resource would.
+     */
+    private ?Request $request = null;
+
+    /**
      * @param ICalendarUserBackend|null $calendarUsers Who is reachable at
      *                                                 which calendar user
      *                                                 address (§2.4.1). With
@@ -460,17 +478,27 @@ final class Scheduling
     {
         $events = $this->server->events();
 
+        $events->on(BeforeMethod::class, $this->rememberTheRequest(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
         $events->on(PropertiesChanging::class, $this->guardTheDefaultCalendarURL(...));
         $events->on(BeforeUnbind::class, $this->guardTheCollections(...));
         $events->on(BeforeUnbind::class, $this->readWhatIsGoing(...));
-        $events->on(AfterUnbind::class, $this->cancelOnRemove(...));
+        $events->on(AfterUnbind::class, $this->sendOnRemove(...));
         $events->on(BeforeCreateFile::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeWriteContent::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeCreateFile::class, $this->deliverOnWrite(...));
         $events->on(BeforeWriteContent::class, $this->deliverOnWrite(...));
 
         $post?->forBodyOfType(Limits::MEDIA_TYPE, $this->busyTime(...));
+    }
+
+    /**
+     * Keeps the request, for the one field of this protocol that is read away
+     * from the method that carries it (§8.1).
+     */
+    public function rememberTheRequest(BeforeMethod $event): void
+    {
+        $this->request = $event->request();
     }
 
     /**
@@ -755,18 +783,28 @@ final class Scheduling
     }
 
     /**
-     * §3.2.1.3: what the removal of this resource will have to tell whom.
+     * What the removal of this resource will have to tell whom — §3.2.1.3 for
+     * an event the owner organises, §3.2.2.4 for a copy they were invited to.
+     *
+     * §3.1's two kinds are what tell the two apart, and §3.2.3.2 sends both
+     * here: "When the server receives a DELETE method request targeted at a
+     * scheduling object resource, it MUST execute the Remove operation."
+     * Which Remove that is, is a question about the resource and not about the
+     * method.
      *
      * **Read here and sent after**, which is the one safe order and the reason
      * this operation takes two listeners where the other took one. The
-     * resource can only be read while it is still there, and the cancellation
-     * may only go out once it really is gone: a store that refused the
-     * deletion would otherwise have left every attendee told that an event
-     * they can still see is off, and no second message would ever put that
-     * right. §3.2.1.3 orders the two nowhere, so the order is free to be the
-     * careful one.
+     * resource can only be read while it is still there, and what it owes may
+     * only go out once it really is gone: a store that refused the deletion
+     * would otherwise have left every attendee told that an event they can
+     * still see is off, or an organizer told that somebody still on the event
+     * has declined it, and no second message would ever put that right.
+     * Neither section orders the two, so the order is free to be the careful
+     * one.
      *
-     * Nothing is refused here. The guard that does refuse a deletion is
+     * Nothing is refused here **on account of the removal**; §8.1's header and
+     * §6's privileges are refusals of their own, and both are raised while the
+     * resource is still there. The guard that refuses a deletion outright is
      * {@see self::guardTheCollections()}, registered before this.
      */
     private function readWhatIsGoing(BeforeUnbind $event): void
@@ -807,16 +845,16 @@ final class Scheduling
 
         $addresses = $this->addressesOf($owner);
 
-        if (SchedulingObject::in($object, $addresses) !== SchedulingObject::Organizers) {
-            return;
-        }
-
-        // §6.2.2's privilege is asked while the resource is still there,
-        // which is the last moment a refusal can leave it where it is: the
-        // sending itself is §3.2.1.3's and happens once it is gone.
+        // §6.2.2's and §6.2.3's privileges are asked while the resource is
+        // still there, which is the last moment a refusal can leave it where
+        // it is: the sending itself is §3.2.1.3's or §3.2.2.4's and happens
+        // once it is gone.
         [$sender] = $owner;
 
-        $this->goingWith[$path] = [$sender, $this->theCancellationsOf($owner, $object, $addresses)];
+        $this->goingWith[$path] = [
+            $sender,
+            $this->whatARemovalOwes($owner, SchedulingObject::in($object, $addresses), $object, $addresses),
+        ];
     }
 
     /**
@@ -833,7 +871,7 @@ final class Scheduling
      * thing — there is no resource left to record it in. What {@see
      * self::deliver()} answers is read and let go.
      */
-    private function cancelOnRemove(AfterUnbind $event): void
+    private function sendOnRemove(AfterUnbind $event): void
     {
         $going = $this->goingWith[$event->path()] ?? null;
 
@@ -843,7 +881,7 @@ final class Scheduling
 
         unset($this->goingWith[$event->path()]);
 
-        $this->sendTheCancellations(...$going);
+        $this->sendWhatIsGoing(...$going);
     }
 
     /**
@@ -907,18 +945,194 @@ final class Scheduling
     }
 
     /**
-     * And sends them, which is all §3.2.1.3 has left to do.
+     * What a Remove owes, which is a question about the resource rather than
+     * about the request that performed it.
+     *
+     * §3.1's two kinds are the whole of the answer: an event the owner
+     * organises owes §3.2.1.3's cancellations to its attendees, a copy they
+     * were invited to owes §3.2.2.4's reply to its organizer, and something
+     * that is neither owes nothing — §3.2.3.1's table has a Remove only in the
+     * row whose existing resource was a scheduling object resource.
+     *
+     * **Both doors come through here** so that the two operations are told
+     * apart in one place: the `DELETE` of §3.2.3.2, and the `PUT` of
+     * §3.2.3.1's Remove row.
+     *
+     * **The last arm is `default` and not `null`**, which the type above
+     * already makes the same thing: the parameter is `?SchedulingObject`, so
+     * what is neither case is null and nothing else. Written as `null` the
+     * match is exhaustive and PHP still compiles the arm that raises
+     * `UnhandledMatchError` behind it — measured on 14.12.2026, that cost two
+     * branches of this file that no test can reach, because the only value
+     * that would reach them cannot be passed. A `default` leaves the same
+     * three paths and no fourth.
+     *
+     * @param array{string, Principal} $owner Whose collection it is, as
+     *                                        {@see self::ownerAt()} found them
+     * @param SchedulingObject|null $kind What the resource was, if it was
+     *                                    either kind
+     * @param Component $object The resource as it stood
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     *
+     * @throws BadRequest If §8.1's header says something its grammar has not
+     * @throws IHttpFailure If §6.2.2's or §6.2.3's privilege is wanted and not
+     *                      held
+     *
+     * @return list<array{string, SchedulingMessage}> Each calendar user with
+     *                                                the message they are sent
+     */
+    private function whatARemovalOwes(
+        array $owner,
+        ?SchedulingObject $kind,
+        Component $object,
+        array $addresses,
+    ): array {
+        return match ($kind) {
+            SchedulingObject::Organizers => $this->theCancellationsOf($owner, $object, $addresses),
+            SchedulingObject::Attendees => $this->theDeclineOf($owner, $object, $addresses),
+            // Null: §3.1's two kinds are the only ones there are, and
+            // §3.2.3.1's table has a Remove in neither of its other rows.
+            default => [],
+        };
+    }
+
+    /**
+     * §3.2.2.4: the reply an attendee's removal owes the organizer, or nothing
+     * where this server has none to send.
+     *
+     * That section is one table, and it hangs the whole operation on one
+     * parameter:
+     *
+     * > When a scheduling object resource is removed by an "Attendee", the
+     * > server's behavior depends on the value of the "SCHEDULE-AGENT"
+     * > iCalendar property parameter on the "ORGANIZER" iCalendar properties:
+     * >
+     * > +----------------+--------------------------------------------------+
+     * > | SCHEDULE-AGENT | Action                                           |
+     * > +----------------+--------------------------------------------------+
+     * > | SERVER         | The server will attempt to process the removal,  |
+     * > | (default)      | taking into account any "Schedule-Reply" request |
+     * > |                | header as per Section 8.1.                       |
+     * > |                |                                                  |
+     * > | CLIENT         | The server does no special processing of the     |
+     * > |                | resource.  The client is assumed to be handling  |
+     * > |                | any "Attendee" replies, etc.                     |
+     * > |                |                                                  |
+     * > | NONE           | The server does no special processing of the     |
+     * > |                | resource.                                        |
+     * > +----------------+--------------------------------------------------+
+     *
+     * **The parameter is read off the `ORGANIZER` property**, which is the one
+     * this table names, and not off the attendee's own `ATTENDEE` property,
+     * where §3.2.1's tables read it. The two ask about different sides of the
+     * same event: an organizer asks of each attendee whether this server
+     * sends to them, and an attendee asks of the organizer whether this server
+     * sends for them at all.
+     *
+     * **What goes is §8.1's one sentence**, built by
+     * {@see Answer::whatTheRemovalTells()}: every instance they were on,
+     * declined.
+     *
+     * **A list of one**, so that it travels the way the cancellations do and
+     * is sent by the same two lines: §4's delivery is one message to one
+     * calendar user, and an attendee has one organizer to tell.
+     *
+     * **The order of the three questions is the order of what they cost.** The
+     * parameter and the instances are read off the resource; the header is
+     * read only where a message would otherwise go, because §8.1 is about
+     * whether "a scheduling operation ought to occur" and there is nothing for
+     * it to decide where none would; and §6.2.3's privilege is asked last,
+     * that section wanting it of a removal "in a way that will trigger the
+     * CalDAV server to deliver scheduling message replies to the "Organizer""
+     * — and a reply the header turned off triggers nothing.
+     *
+     * @param array{string, Principal} $owner Whose collection it is, as
+     *                                        {@see self::ownerAt()} found them
+     * @param Component $object The resource as it stood
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     *
+     * @throws BadRequest If §8.1's header says something its grammar has not
+     * @throws IHttpFailure If §6.2.3's privilege is wanted and not held
+     *
+     * @return list<array{string, SchedulingMessage}> The organizer with the
+     *                                                reply they are sent, or
+     *                                                nothing
+     */
+    private function theDeclineOf(array $owner, Component $object, array $addresses): array
+    {
+        $organizer = self::organizersOf($object)[0] ?? null;
+
+        if ($organizer === null || ScheduleAgent::on($organizer) !== ScheduleAgent::Server) {
+            return [];
+        }
+
+        $declined = Answer::whatTheRemovalTells($object, $addresses);
+
+        if ($declined === [] || !$this->aReplyWasAskedFor()) {
+            return [];
+        }
+
+        $this->mustBeAllowedToSend($owner, Privileges::SEND_REPLY);
+
+        return [[$organizer->value(), SchedulingMessage::replying($object, $declined)]];
+    }
+
+    /**
+     * §8.1: whether the client left the reply to this server.
+     *
+     * > Schedule-Reply = "Schedule-Reply" ":" ("T" | "F")
+     *
+     * Two values, and §8.1 keys a MUST to each: "set to the value "T" (true)
+     * or is not present" sends, and "set to the value "F" (false)" sends
+     * nothing. The header exists for the removal nobody is to hear about —
+     * "There are situations in which unsolicited scheduling messages need to
+     * be silently removed (or ignored) for security or privacy reasons."
+     *
+     * **A value the grammar has not is refused**, which is how this server
+     * already answers the other `T`-or-`F` header of this protocol family (RFC
+     * 4918 §10.6's `Overwrite`, in {@see \DavServices\Dav\Method\Transfer}).
+     * Neither of §8.1's two MUSTs covers a third value, so the choice is this
+     * library's, and it is made by what cannot be taken back: a client that
+     * wrote the suppression in a spelling of its own and had the reply sent
+     * anyway has had exactly the harm the section is there to prevent, while a
+     * `400` costs it one corrected request.
+     *
+     * **The letters are letters and not spellings**, so case is no part of
+     * them — `Overwrite` is read the same way.
+     *
+     * @throws BadRequest If the field says something else
+     */
+    private function aReplyWasAskedFor(): bool
+    {
+        $given = $this->request?->headers()->first('Schedule-Reply');
+
+        if ($given === null) {
+            return true;
+        }
+
+        $wanted = strtoupper($given);
+
+        if ($wanted !== 'T' && $wanted !== 'F') {
+            throw new BadRequest('A Schedule-Reply is T or F.');
+        }
+
+        return $wanted === 'T';
+    }
+
+    /**
+     * And sends them, which is all a removal has left to do — §3.2.1.3's
+     * cancellations to the attendees, or §3.2.2.4's reply to the organizer.
      *
      * What {@see self::deliver()} answers is read and let go: §3.2.1.1 and
      * §3.2.1.2 have the server record what came of each delivery in the
-     * resource, and §3.2.1.3 asks for no such thing — there is no resource
-     * left to record it in.
+     * resource, and neither removal asks for any such thing — there is no
+     * resource left to record it in.
      *
-     * @param list<array{string, SchedulingMessage}> $cancellations
+     * @param list<array{string, SchedulingMessage}> $messages
      */
-    private function sendTheCancellations(string $sender, array $cancellations): void
+    private function sendWhatIsGoing(string $sender, array $messages): void
     {
-        foreach ($cancellations as [$address, $message]) {
+        foreach ($messages as [$address, $message]) {
             $this->deliver($message, $address, $sender);
         }
     }
@@ -1288,9 +1502,11 @@ final class Scheduling
         // the resource has become being nothing to carry one.
         //
         // **An attendee's copy that stops being one is §3.2.2.4's Remove**,
-        // which turns on §8.1's `Schedule-Reply` request header and is not
-        // here yet. What it must not become is the sentence above it: an
-        // attendee editing their own copy does not cancel anybody's event.
+        // and §8.1's `Schedule-Reply` request header decides whether the reply
+        // it owes goes out — §3.2.2.4's table is the Remove operation itself,
+        // whichever request performed it. What it must not become is the
+        // sentence above it: an attendee editing their own copy does not
+        // cancel anybody's event.
         // **And §7.2's parameter is left where it is**, which is the one place
         // its MUST NOT does not reach: "Servers MUST NOT preserve this property
         // parameter in scheduling object resources", and what is being written
@@ -1298,11 +1514,13 @@ final class Scheduling
         // nobody's scheduling object. What a client writes into one of those is
         // its own data, and a server that tidied it would be editing a resource
         // it has no part in.
-        if ($original !== null && $was === SchedulingObject::Organizers) {
-            [$sender] = $owner;
-
-            $this->sendTheCancellations($sender, $this->theCancellationsOf($owner, $original, $addresses));
+        if ($original === null) {
+            return;
         }
+
+        [$sender] = $owner;
+
+        $this->sendWhatIsGoing($sender, $this->whatARemovalOwes($owner, $was, $original, $addresses));
     }
 
     /**

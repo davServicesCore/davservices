@@ -169,6 +169,62 @@ final class Answer
     }
 
     /**
+     * What an attendee's removal tells the organizer (RFC 6638 §3.2.2.4 with
+     * §8.1): every instance they were on, declined.
+     *
+     * §8.1 names the one thing such a message has to say:
+     *
+     * > the server MUST send an appropriate reply scheduling message with the
+     * > "Attendee's" "PARTSTAT" iCalendar property parameter value set to
+     * > "DECLINED" as part of its normal scheduling operation processing.
+     *
+     * And §3.2.2.3's second sentence is that same answer read off a smaller
+     * change — an instance excluded is one the server reports "to indicate
+     * that the "Attendee" has declined the instance". A resource taken away is
+     * every instance of it gone at once, so the records are the ones above,
+     * built the same way.
+     *
+     * **Instance by instance rather than one word about the series**, which is
+     * §3.2.6's MUST for "delivering scheduling messages for recurring calendar
+     * components" and RFC 5546 §3.2.3's constraint on the property that names
+     * one: `RECURRENCE-ID | 0 or 1 | Only if referring to an instance of a
+     * recurring calendar component. Otherwise, it MUST NOT be present.` An
+     * attendee on one instance of a series declines that instance, and a reply
+     * about the series would decline instances nobody ever asked them to.
+     *
+     * **Paired against nothing**, which is what {@see Instances::between()}
+     * gives for a null original: every instance the resource names, each with
+     * the property that names it, and the master first and named by nothing.
+     * What the pairing is wanted for here is that naming and not the
+     * comparison — a removal has no second revision, and what the answer was
+     * before changes nothing about what it is now.
+     *
+     * @param Component $object The resource as it stood
+     * @param list<string> $addresses The calendar user addresses of the owner
+     *                                of the collection it was in (§2.4.1)
+     *
+     * @return list<array{Component, ?Property, Property}>
+     */
+    public static function whatTheRemovalTells(Component $object, array $addresses): array
+    {
+        $told = [];
+
+        foreach (Instances::between(null, $object) as [, $is, $named]) {
+            // Null where the resource names no master at all, which leaves
+            // the first row an instance nothing governs.
+            $attendee = $is === null ? null : self::theirs($is, $addresses);
+
+            if ($attendee === null) {
+                continue;
+            }
+
+            $told[] = [$is, $named, self::declining($attendee)];
+        }
+
+        return $told;
+    }
+
+    /**
      * The instances this change excludes that the original did not, by the
      * value that names them.
      *
