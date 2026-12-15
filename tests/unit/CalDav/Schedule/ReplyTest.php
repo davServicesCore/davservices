@@ -608,6 +608,267 @@ final class ReplyTest extends TestCase
     }
 
     /**
+     * **The calendar user whose answer moved is named**, §4.2 asking for a
+     * message about "the change in participation status of the 'Attendee'
+     * replying".
+     */
+    public function testTheCalendarUserWhoseAnswerMovedIsNamed(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **An answer the resource already carries moved nothing**, and §4.2 says
+     * "the change", not the answer.
+     */
+    public function testAnAnswerTheResourceAlreadyCarriesNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **Each calendar user is named once**, however many instances of theirs
+     * the reply answers for: §4.2 has one message go out per attendee, and the
+     * list says who, not how often.
+     */
+    public function testEachCalendarUserIsNamedOnce(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->anObject($this->anEvent(self::ASKED), $this->anInstance(self::ASKED)),
+                $this->anObject(
+                    $this->aReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                    $this->aReply(
+                        'ATTENDEE;PARTSTAT=DECLINED:' . self::CYRUS,
+                        'RECURRENCE-ID:' . self::INSTANCE,
+                    ),
+                ),
+            ),
+        );
+    }
+
+    /**
+     * **Every calendar user the message names is answered for**, the one that
+     * repeats among them notwithstanding. RFC 5546 §3.2.3 allows a reply only
+     * one `ATTENDEE`, so a message with more is one this server did not write
+     * — and dropping the rest of it over the duplicate would leave an attendee
+     * unheard of for the sake of a message that was wrong anyway.
+     */
+    public function testEveryCalendarUserTheMessageNamesIsAnsweredFor(): void
+    {
+        self::assertSame(
+            [self::CYRUS, self::ERIC],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED . "\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:" . self::ERIC),
+                $this->anObject(
+                    $this->aReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                    $this->aReply(
+                        'ATTENDEE;PARTSTAT=DECLINED:' . self::CYRUS,
+                        'RECURRENCE-ID:' . self::INSTANCE,
+                    ),
+                    $this->aReply(
+                        'ATTENDEE;PARTSTAT=DECLINED:' . self::ERIC,
+                        'RECURRENCE-ID:20261104T100000Z',
+                    ),
+                ),
+            ),
+        );
+    }
+
+    /**
+     * **An answer is found past the properties of everybody else**, whatever
+     * order they stand in: §4.2 has the server read "each 'ATTENDEE' iCalendar
+     * property in the scheduling object resource".
+     */
+    public function testAnAnswerIsFoundPastThePropertiesOfOthers(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE;PARTSTAT=ACCEPTED:' . self::ERIC . "\r\n" . self::ASKED),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **A reply about a series the resource has no master for names nobody.**
+     * §4.2 opens on a resource that "cannot be found" and has the server ignore
+     * the message; a copy made of overridden instances alone says nothing about
+     * the series, and there is no participation status to have changed.
+     */
+    public function testAReplyAboutASeriesWithoutAMasterNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->anObject($this->anInstance(self::ASKED)),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **An overridden instance is measured against that override**, which is
+     * the parenthesis §4.2 carries: an attendee "could have created a new
+     * overridden iCalendar component to indicate different participation
+     * status on one or more instances of a recurring event".
+     */
+    public function testAnInstanceIsMeasuredAgainstTheOverrideTheResourceHasForIt(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->anObject(
+                    $this->anEvent(self::ASKED),
+                    $this->anInstance('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                ),
+                $this->theReply(
+                    'ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS,
+                    'RECURRENCE-ID:' . self::INSTANCE,
+                ),
+            ),
+        );
+    }
+
+    /**
+     * **And an instance the resource does not override against the master**,
+     * there being nothing else that says what was asked of them.
+     */
+    public function testAnInstanceWithoutAnOverrideIsMeasuredAgainstTheMaster(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED),
+                $this->theReply(
+                    'ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS,
+                    'RECURRENCE-ID:' . self::INSTANCE,
+                ),
+            ),
+        );
+    }
+
+    /**
+     * **The same answer written differently is the same answer**, RFC 5545
+     * §3.5 making an enumerated parameter value case-insensitive.
+     */
+    public function testTheSameAnswerWrittenDifferentlyNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                $this->theReply('ATTENDEE;PARTSTAT=accepted:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **A reply without a `PARTSTAT` says `NEEDS-ACTION`**, RFC 5545 §3.2.12
+     * giving the parameter that default — so against a resource that already
+     * says so, it moved nothing.
+     */
+    public function testAReplyWithoutAParticipationStatusNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED),
+                $this->theReply('ATTENDEE:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **And against a resource that says otherwise, it moved it back.**
+     */
+    public function testAReplyWithoutAParticipationStatusNamesOneWhoHadAnswered(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+                $this->theReply('ATTENDEE:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **A property the resource carries without a status says `NEEDS-ACTION`
+     * too**, RFC 5545 §3.2.12 giving that default wherever the parameter is
+     * left out — so a reply that says as much moved nothing.
+     */
+    public function testAnAttendeeWithoutAStatusOnEitherSideNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE:' . self::CYRUS),
+                $this->theReply('ATTENDEE:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **And against an answer that says something else, it moved.**
+     */
+    public function testAnAttendeeTheResourceCarriesWithoutAStatusIsNamed(): void
+    {
+        self::assertSame(
+            [self::CYRUS],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent('ATTENDEE:' . self::CYRUS),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::CYRUS),
+            ),
+        );
+    }
+
+    /**
+     * **An answer from somebody the resource never asked names nobody**, RFC
+     * 5546 §3.2.3 leaving the uninvited attendee to the organizer: there is no
+     * participation status of theirs for the others to hear about.
+     */
+    public function testAnAnswerFromSomebodyTheResourceNeverAskedNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED),
+                $this->theReply('ATTENDEE;PARTSTAT=ACCEPTED:' . self::ERIC),
+            ),
+        );
+    }
+
+    /**
+     * **A component that names no attendee names nobody**, which RFC 5546
+     * §3.2.3's `ATTENDEE | 1` does not allow and a server meets anyway.
+     */
+    public function testAComponentWithoutAnAttendeeNamesNobody(): void
+    {
+        self::assertSame(
+            [],
+            Reply::whoseAnswerItChanges(
+                $this->theEvent(self::ASKED),
+                $this->theReply('SUMMARY:Nothing of theirs'),
+            ),
+        );
+    }
+
+    /**
      * The organizer's own copy, as one component of a daily series.
      */
     private function theEvent(string $properties): Component

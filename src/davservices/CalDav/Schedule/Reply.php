@@ -153,6 +153,103 @@ final class Reply
     }
 
     /**
+     * Whose participation status this reply would change, asked before it is
+     * applied.
+     *
+     * §4.2's last SHOULD has the server tell the other attendees of "the change
+     * in participation status of the 'Attendee' replying", so there has to be
+     * one: a reply that repeats an answer the resource already carries changes
+     * nothing to tell anybody about, however much {@see self::appliedTo()} then
+     * writes — a `SCHEDULE-STATUS` moves where a `PARTSTAT` stands still.
+     *
+     * **One address at most, and that is the memo's doing.** RFC 5546 §3.2.3's
+     * constraints table has `ATTENDEE | 1 | MUST be the address of the Attendee
+     * replying.`, so a reply speaks for one calendar user. The answer is a list
+     * all the same, because a message this server did not write may carry a
+     * component per instance and nothing makes those agree.
+     *
+     * **Compared against the answer that governs the instance**, which is the
+     * overridden component where there is one and the master otherwise — the
+     * same three cases {@see self::answered()} writes into, read instead of
+     * written. §4.2's parenthesis is about an attendee who "created a new
+     * overridden iCalendar component to indicate **different** participation
+     * status on one or more instances", and one created to say what the series
+     * already says indicates none.
+     *
+     * Without regard to case, RFC 5545 §3.5 making an enumerated parameter
+     * value case-insensitive.
+     *
+     * @param Component $object The organizer's own copy as it still stands
+     * @param Component $message The `REPLY` as it arrived
+     *
+     * @return list<string> Each such calendar user once, in the order the
+     *                      message names them
+     */
+    public static function whoseAnswerItChanges(Component $object, Component $message): array
+    {
+        $changed = [];
+
+        foreach (Instances::of($message) as $component) {
+            $answer = $component->property(self::ATTENDEE);
+
+            if ($answer === null || in_array($answer->value(), $changed, true)) {
+                continue;
+            }
+
+            if (self::changes(self::governing($object, $component), $answer)) {
+                $changed[] = $answer->value();
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * The component of the resource whose answer holds for that instance.
+     */
+    private static function governing(Component $object, Component $saying): ?Component
+    {
+        $named = $saying->property(self::RECURRENCE_ID);
+
+        if ($named === null) {
+            return Instances::theMasterOf($object);
+        }
+
+        return Instances::theOverrideOf($object, $named->value()) ?? Instances::theMasterOf($object);
+    }
+
+    /**
+     * Whether that component says something else about the calendar user the
+     * answer names.
+     *
+     * A component naming them not at all is one the answer reaches nothing on,
+     * and §3.2.6 has that case: an attendee "could be excluded from one
+     * instance of a recurring event".
+     *
+     * **A missing `PARTSTAT` is `NEEDS-ACTION` on either side**, RFC 5545
+     * §3.2.12 giving the parameter that default where it is left out — "Default
+     * is NEEDS-ACTION." — and saying nothing about which document it was left
+     * out of. A reply that leaves it out therefore moves nothing on a property
+     * that leaves it out as well.
+     */
+    private static function changes(?Component $instance, Property $answer): bool
+    {
+        $said = $answer->parameter(self::PARTSTAT)?->value() ?? self::NEEDS_ACTION;
+
+        foreach ($instance?->properties(self::ATTENDEE) ?? [] as $attendee) {
+            if ($attendee->value() !== $answer->value()) {
+                continue;
+            }
+
+            $before = $attendee->parameter(self::PARTSTAT)?->value() ?? self::NEEDS_ACTION;
+
+            return strcasecmp($before, $said) !== 0;
+        }
+
+        return false;
+    }
+
+    /**
      * Writes what one component of the reply says, and says whether it reached
      * anything.
      *
