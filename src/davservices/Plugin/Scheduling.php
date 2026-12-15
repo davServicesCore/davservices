@@ -2232,7 +2232,12 @@ final class Scheduling
 
             [$file, $object] = $theirs;
 
+            // Asked before the answer is written, there being nothing left to
+            // compare it against afterwards.
+            $replied = Reply::whoseAnswerItChanges($object, $reply);
+
             if (Reply::appliedTo($object, $reply)) {
+                $this->tellTheOtherAttendeesOf([$principal, $node], $object, $replied);
                 $file->put((new Serializer())->write($object));
             }
         } catch (IHttpFailure) {
@@ -2240,6 +2245,99 @@ final class Scheduling
         }
 
         return null;
+    }
+
+    /**
+     * §4.2's last SHOULD: the other attendees hear what the answer was.
+     *
+     * > The server SHOULD send scheduling messages to all the other
+     * > "Attendees" indicating the change in participation status of the
+     * > "Attendee" replying, subject to the recurrence requirements of Section
+     * > 3.2.6.
+     *
+     * **The message is an unsolicited `REQUEST`.** §4.2 names no method; RFC
+     * 5546 §3.2.2.2 names this one and says in the same breath what it is for:
+     * "The 'Organizer' of an event may also send unsolicited 'REQUEST'
+     * methods. The unsolicited 'REQUEST' methods may be used to update the
+     * details of the event without rescheduling it, to update the 'PARTSTAT'
+     * parameter of 'Attendees', or to reconfirm the event." **Nothing moves
+     * the `SEQUENCE`**: a rescheduling this is not — "An update to an existing
+     * event does not involve changes to the time or recurrence intervals" —
+     * and §3.2.2.7 says of its own unsolicited `REQUEST` that "The 'SEQUENCE'
+     * property for the event is not changed from its previous value."
+     *
+     * **Told afresh is the right reading of the table**, which is why
+     * {@see Modification::whatEachCalendarUserIsTold()} is asked with no
+     * original: an unsolicited `REQUEST` carries the resource as a whole, as
+     * far as it concerns the calendar user it goes to, and that is §3.2.1.1's
+     * `<Absent>` row. A reply takes nobody off a list, so there is no
+     * cancellation here for an original to be needed for.
+     *
+     * **Which is why §7.1 is not asked again here.** Every record that reader
+     * returns for an absent original is a `SERVER` one: the other three cells
+     * of the table read a previous component, and a calendar user whose
+     * property says `CLIENT` or `NONE` is left out of the records altogether
+     * where nothing is being cancelled.
+     *
+     * **§6.2.2's privilege is not asked**, by that section's own sentence: it
+     * grants what a user needs "in order to be allowed to create, modify, or
+     * delete scheduling object resources in a way that will trigger the CalDAV
+     * server to deliver scheduling messages to 'Attendees'". No user creates,
+     * modifies or deletes this resource — the attendee wrote their own copy,
+     * where §6.2.3's privilege was asked and held, and the organizer asked for
+     * nothing at all. A refusal here would also throw in the middle of §4.2,
+     * which is to say break its two MUSTs for the sake of its SHOULD.
+     *
+     * **The organizer is not one of the others**, their own addresses being
+     * left out as they are everywhere this server sends; §4 has already put the
+     * reply itself in their Inbox.
+     *
+     * @param array{string, Principal} $owner Whose copy this is — the
+     *                                        organizer, the Inbox the reply
+     *                                        arrived in being theirs
+     * @param Component $object That copy, with the answer written on it
+     * @param list<string> $replied The calendar users whose participation
+     *                              status this reply changed, and so the
+     *                              attendees §4.2's "all the other" excludes
+     */
+    private function tellTheOtherAttendeesOf(array $owner, Component $object, array $replied): void
+    {
+        if ($replied === []) {
+            return;
+        }
+
+        $addresses = $this->addressesOf($owner);
+        [$sender] = $owner;
+
+        foreach (Modification::whatEachCalendarUserIsTold(null, $object) as $told) {
+            [$address, , , $properties] = $told;
+
+            if (in_array($address, $replied, true) || in_array($address, $addresses, true)) {
+                continue;
+            }
+
+            // Built per calendar user, because §3.2.6 makes it a different
+            // message for each of them.
+            $message = SchedulingMessage::requesting(Restriction::whatTheyMayBeTold($object, $address));
+
+            // **What their store refuses stays theirs.** §4.2's two MUSTs are
+            // kept on this resource already and are written by the caller; a
+            // refusal let out of here would take them back for the sake of
+            // this SHOULD, and leave the organizer looking at the answer the
+            // reply superseded. §3.2.9's `5.1` is what the attempt was worth:
+            // "the server could not complete delivery of the message".
+            try {
+                $sent = $this->deliver($message, $address, $sender);
+            } catch (IHttpFailure) {
+                $sent = DeliveryStatus::NotCompleted;
+            }
+
+            $status = self::schedulingStatus(false, $sent->value);
+
+            foreach ($properties as $property) {
+                $property[DeliveryStatus::NAME] = $status;
+            }
+        }
     }
 
     /**
