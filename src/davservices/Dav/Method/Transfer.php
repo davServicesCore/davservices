@@ -376,9 +376,17 @@ abstract class Transfer
         // walking — while a `DELETE` raises one for every member, deepest
         // first. It would also be half a seam, as `Plugin\Scheduling` listens
         // on it to remember the cancellations {@see
-        // \DavServices\Dav\Event\AfterUnbind} is to send. What an overwrite
-        // ought to mean to RFC 6638 §3.2.1.3 is a question of its own, and
-        // not one to settle by accident.
+        // \DavServices\Dav\Event\AfterUnbind} is to send.
+        //
+        // **And what an overwrite means to RFC 6638 is answered where that
+        // specification asks it**, which is the two tables of its §3.2.3.3 and
+        // §3.2.3.4 rather than this method. Both say `None` for a transfer
+        // from one calendar collection to another, however much this deletion
+        // destroys at the destination, and only their note (1) reaches
+        // §3.2.3.1 — where what was overwritten is that table's own first
+        // column, read at the {@see \DavServices\Dav\Event\BeforeCopy} and
+        // {@see \DavServices\Dav\Event\BeforeMove} seam precisely because
+        // this deletion is about to take it away.
         //
         // **The lock question is asked at the bind seam and answered after the
         // fact.** An overwrite raises that seam, so a lock anywhere below the
