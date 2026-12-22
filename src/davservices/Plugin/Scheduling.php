@@ -37,8 +37,10 @@ use DavServices\CalDav\Schedule\ScheduleAgent;
 use DavServices\CalDav\Schedule\ScheduleResponse;
 use DavServices\CalDav\Schedule\SchedulingMessage;
 use DavServices\CalDav\Schedule\SchedulingObject;
+use DavServices\Dav\Event\AfterCopy;
 use DavServices\Dav\Event\AfterMove;
 use DavServices\Dav\Event\AfterUnbind;
+use DavServices\Dav\Event\BeforeCopy;
 use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\BeforeMove;
@@ -109,6 +111,10 @@ use Generator;
  * - **§3.2.1.3's Remove**: and their removal of it sends the cancellation
  *   ({@see self::readWhatIsGoing()}), which §3.2.3.2 asks for of a `DELETE` of
  *   the resource and of a `DELETE` of the whole calendar collection alike.
+ * - **§3.2.3.3's and §3.2.3.4's two notes**: a `MOVE` out of a calendar
+ *   collection is that removal ({@see self::readWhatAMoveTakesAway()}), and a
+ *   `COPY` or `MOVE` into one from outside is §3.2.3.1's table all over again
+ *   ({@see self::readWhatIsArriving()}).
  * - **§3.2.6's restriction on every one of those**: a calendar user is told
  *   about the instances that name them and about no others, which for an
  *   attendee invited to one instance of a series is one component and for one
@@ -393,6 +399,28 @@ final class Scheduling
     private array $goingWith = [];
 
     /**
+     * What a transfer into a calendar collection is to be measured against
+     * once it has carried — whose collection it is, their addresses, and the
+     * resource that was at the destination — by destination path.
+     *
+     * **Read before the transfer and used after it**, which is an order a
+     * transfer leaves no choice about. The resource that is there is the first
+     * column of §3.2.3.1's table and
+     * {@see \DavServices\Dav\Method\Transfer::makeRoom()} destroys it on the
+     * way, so it can only be had beforehand; and what the table says is sent
+     * may only go out once the resource really is at the destination, which is
+     * {@see self::deliverOnArrival()}.
+     *
+     * **An entry that is not there is a transfer neither table reaches**,
+     * which is why the slot is cleared before anything else: a refused transfer
+     * leaves its reading behind, and a later one to the same path whose row
+     * says `None` has to mean `None`.
+     *
+     * @var array<string, array{array{string, Principal}, list<string>, Component|null}>
+     */
+    private array $arrivingAt = [];
+
+    /**
      * The request being answered, where one is being answered at all.
      *
      * §8.1's `Schedule-Reply` belongs to the request and not to the resource,
@@ -457,6 +485,14 @@ final class Scheduling
      * gone. {@see self::readWhatIsGoing()} says why that order is the only
      * safe one.
      *
+     * **And two apiece for a transfer, for both of those reasons at once.**
+     * §3.2.3.3's and §3.2.3.4's note (1) asks for §3.2.3.1's rules at the
+     * destination, where what was there is gone by the time the transfer has
+     * happened and nothing may be sent before it has
+     * ({@see self::readWhatIsArriving()}). A `COPY` is registered on the same
+     * pair as a `MOVE` because that row of the two tables is the same row; the
+     * row where they differ is note (2), which is the `MOVE`'s alone.
+     *
      * **One method, and no report.** §5's `POST` on an Outbox is taken where
      * the application has a `POST` to hang it on, the way
      * {@see Sharing::register()} takes §5.3.2's — see {@see self::busyTime()}.
@@ -488,6 +524,10 @@ final class Scheduling
         $events->on(AfterUnbind::class, $this->sendOnRemove(...));
         $events->on(BeforeMove::class, $this->readWhatAMoveTakesAway(...));
         $events->on(AfterMove::class, $this->sendOnMove(...));
+        $events->on(BeforeCopy::class, $this->readWhatIsArriving(...));
+        $events->on(AfterCopy::class, $this->deliverOnArrival(...));
+        $events->on(BeforeMove::class, $this->readWhatIsArriving(...));
+        $events->on(AfterMove::class, $this->deliverOnArrival(...));
         $events->on(BeforeCreateFile::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeWriteContent::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeCreateFile::class, $this->deliverOnWrite(...));
@@ -847,21 +887,18 @@ final class Scheduling
      * cancelled there would cancel an event for everybody because its owner
      * tidied up.
      *
-     * **A `COPY` has no listener here at all**, which is §3.2.3.3's table
+     * **A `COPY` has no listener on this half**, which is §3.2.3.3's table
      * saying `None` in the row where this one says note (2): a copy leaves the
      * original where it is, so nothing has been removed and nobody is owed
-     * anything. That table's one action is its own note (2) — "The server MAY
-     * reject this as per Section 3.2.4.1" — and this server already refuses a
-     * second resource with the same `UID` in one calendar collection, which is
-     * RFC 4791 §4.1's rule and answers the MAY without this plugin.
+     * anything. That table's one action on that side is its own note (2) —
+     * "The server MAY reject this as per Section 3.2.4.1" — and this server
+     * already refuses a second resource with the same `UID` in one calendar
+     * collection, which is RFC 4791 §4.1's rule and answers the MAY without
+     * this plugin.
      *
-     * **Note (1) of both tables is open and named**: it asks for §3.2.3.1's
-     * rules at the *destination*, and those stamp §3.2.9's `SCHEDULE-STATUS`
-     * back onto the stored resource — which {@see self::deliverOnWrite()} does
-     * through `writeInstead()`, a seam a transfer has no equivalent of. The
-     * overwrite that comes with it is the question
-     * {@see \DavServices\Dav\Method\Transfer} has already written down and
-     * left open. Note (2) needs none of it: §3.2.1.3 and §3.2.2.4 ask for no
+     * **Note (1) is the other half, and both methods have it**:
+     * {@see self::readWhatIsArriving()} is where that row is read. Note (2)
+     * asks for none of what note (1) does — §3.2.1.3 and §3.2.2.4 want no
      * `SCHEDULE-STATUS`, there being no resource left to carry one.
      */
     private function readWhatAMoveTakesAway(BeforeMove $event): void
@@ -879,6 +916,187 @@ final class Scheduling
         }
 
         $this->readWhatLeavesAt($event->from());
+    }
+
+    /**
+     * §3.2.3.3's and §3.2.3.4's note (1): what a transfer into a calendar
+     * collection has to be measured against, and everything about it that can
+     * still be refused.
+     *
+     * Both tables have the row, and in both it is the one whose source lies
+     * outside every calendar collection and whose destination lies inside one:
+     *
+     * > | Non-calendar          | Calendar collection    | (1)              |
+     * > | collection            |                        |                  |
+     *
+     * > Note (1):  The rules in Section 3.2.3.1 are applied for the
+     * >            destination of the COPY request.
+     *
+     * — so the operation is §3.2.3.1's table, read off the resource that is
+     * there and the one that is arriving. {@see self::deliverOnArrival()}
+     * carries it out; what is left here is the two things that cannot be done
+     * afterwards.
+     *
+     * **The resource that is there is read here**, because it is the table's
+     * first column and because an overwrite destroys it:
+     * {@see \DavServices\Dav\Method\Transfer::makeRoom()} deletes what is at
+     * the destination before the transfer, so by the time the transfer has
+     * happened there is nothing left to compare against.
+     *
+     * **And every refusal is raised here**, because §6.2.2 wants its privilege
+     * "in order to be allowed to create, modify, or delete scheduling object
+     * resources in a way that will trigger the CalDAV server to deliver
+     * scheduling messages to 'Attendees'" — a refusal after the resource has
+     * arrived would refuse something that has happened. That is where note (2)
+     * already asks the same two ({@see self::readWhatLeavesAt()}), and RFC
+     * 4918 §10.6 puts authorization ahead of every conditional header in any
+     * case: "The server MUST do authorization checks before checking this or
+     * any conditional header."
+     *
+     * **A source already under a calendar is one of the other rows.** Which
+     * calendar carries a path is {@see self::calendarOver()}'s question and it
+     * walks up, RFC 4791 §4.2 letting a calendar collection hold "collections
+     * that are not calendar collections" — so a plain folder inside one is
+     * inside it, and carrying an event up out of that folder is not carrying it
+     * in from outside.
+     *
+     * **And a collection is no row of §3.2.3.1's table at all.** Note (1)
+     * applies the rules "for the destination of the COPY request", which is
+     * the one path the `Destination` field names, and that table knows only
+     * `None`, a calendar object resource and a scheduling object resource.
+     * §3.2.3.2 is where a collection does get a sentence of its own — "the
+     * Remove operation on all scheduling object resources contained in the
+     * calendar collection" — and §3.2.3.1 was given none, a `PUT` making no
+     * collections.
+     *
+     * @throws BadRequest If §8.1's header says something its grammar has not
+     * @throws Forbidden If what is arriving answers for somebody else (§3.2.1)
+     * @throws IHttpFailure If §6.2.2's or §6.2.3's privilege is wanted and not
+     *                      held
+     */
+    private function readWhatIsArriving(BeforeCopy|BeforeMove $event): void
+    {
+        $to = $event->to();
+
+        // **And what an earlier attempt read is dropped first**, for the reason
+        // {@see self::readWhatAMoveTakesAway()} gives about the other half: a
+        // transfer refused between the two seams leaves a note behind, and a
+        // `None` row has to clear the slot to mean `None`.
+        unset($this->arrivingAt[$to]);
+
+        if ($this->calendarOver($event->from()) !== null) {
+            return;
+        }
+
+        $calendar = $this->calendarOver($to);
+
+        if ($calendar === null) {
+            return;
+        }
+
+        $object = CalendarObject::of($this->server->tree()->node($event->from()));
+
+        if ($object === null) {
+            return;
+        }
+
+        [$where, $collection] = $calendar;
+        $owner = $this->ownerAt($where, $collection);
+
+        // **A calendar this server names no owner of holds no scheduling
+        // object resources**, §3.1 deciding both kinds by comparing against
+        // "one of the calendar user addresses of the owner of the calendar
+        // collection" — so neither what is there nor what is arriving can be
+        // one.
+        if ($owner === null) {
+            return;
+        }
+
+        $addresses = $this->addressesOf($owner);
+        $original = $this->theOneAlreadyAt($to);
+
+        // Asked before the slot is filled, because a refusal means no transfer
+        // and so no seam on the other side to empty it again.
+        $this->mustBeAllowedToSendWhatArrives($owner, $addresses, $original, $object);
+
+        $this->arrivingAt[$to] = [$owner, $addresses, $original];
+    }
+
+    /**
+     * Every refusal §3.2.3.1's rules raise, and none of what they send.
+     *
+     * The same three rows {@see self::carryOutTheOperationOn()} walks, asked
+     * only for what each of them would refuse: §3.2.1's SHOULD about answering
+     * for somebody else, and §6.2.2's and §6.2.3's privileges wherever the
+     * operation would set a message off. Nothing is delivered and nothing is
+     * written on the resource, those being the parts that have to wait until
+     * it really is at the destination.
+     *
+     * **Which is why what would go is worked out twice.** §6.2.2's privilege
+     * hangs on whether the operation triggers anything at all — "in a way that
+     * will trigger" is a condition and not decoration — so the question cannot
+     * be asked without building what would go; and what finally goes is built
+     * from the resource the transfer left, which does not exist until it has.
+     * The two readings answer two questions about the same content at two
+     * moments, and neither can stand in for the other.
+     *
+     * @param array{string, Principal} $owner Whose collection it is, as
+     *                                        {@see self::ownerAt()} found them
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     * @param Component|null $original The resource at the destination, which
+     *                                 is the table's first column
+     * @param Component $object The resource that is arriving, which is its
+     *                          second
+     *
+     * @throws BadRequest If §8.1's header says something its grammar has not
+     * @throws Forbidden If what is arriving answers for somebody else (§3.2.1)
+     * @throws IHttpFailure If §6.2.2's or §6.2.3's privilege is wanted and not
+     *                      held
+     */
+    private function mustBeAllowedToSendWhatArrives(
+        array $owner,
+        array $addresses,
+        ?Component $original,
+        Component $object,
+    ): void {
+        $was = $original === null ? null : SchedulingObject::in($original, $addresses);
+        $becoming = SchedulingObject::in($object, $addresses);
+
+        if ($becoming === SchedulingObject::Organizers) {
+            $theirs = $was === SchedulingObject::Organizers ? $original : null;
+
+            self::mustLeaveTheirAnswersAlone($theirs, $object, $addresses);
+
+            if (self::whatTheAttendeesAreTold($theirs, $object, $addresses) !== []) {
+                $this->mustBeAllowedToSend($owner, Privileges::SEND_INVITE);
+            }
+
+            return;
+        }
+
+        if ($becoming === SchedulingObject::Attendees) {
+            $theirs = $was === SchedulingObject::Attendees ? $original : null;
+            $answered = self::whatTheOrganizerIsAnswered(
+                $theirs,
+                $object,
+                $addresses,
+                ForceSend::takenOutOf($object),
+            );
+
+            if ($answered !== []) {
+                $this->mustBeAllowedToSend($owner, Privileges::SEND_REPLY);
+            }
+
+            return;
+        }
+
+        // "Scheduling object resource → Calendar object resource: Remove", and
+        // what it owes is what asks for the privilege — built here and thrown
+        // away, {@see self::whatARemovalOwes()} being where both sections' own
+        // guard sits.
+        if ($original !== null) {
+            $this->whatARemovalOwes($owner, $was, $original, $addresses);
+        }
     }
 
     /**
@@ -965,6 +1183,64 @@ final class Scheduling
     private function sendOnMove(AfterMove $event): void
     {
         $this->sendWhatLeftAt($event->from());
+    }
+
+    /**
+     * §3.2.3.3's and §3.2.3.4's note (1), now that the transfer has carried:
+     * §3.2.3.1's rules, applied for the destination.
+     *
+     * **What arrived is read back out of the store**, which is the table's own
+     * second column — the "Resulting Destination Resource". A `MOVE` has taken
+     * the source away by now, so there is nowhere else to read it from, and
+     * reading it here is what makes the two methods one answer.
+     *
+     * **And §3.2.9's status is written on it in a second store**, there being
+     * no `writeInstead()` on this door: §3.2.1.1 has the operation leave "the
+     * created calendar object resource differing from the calendar data sent
+     * in the HTTP request", and a transfer carries the data before any
+     * listener sees where it landed. Nothing is written where the table's
+     * operation wrote nothing, which is what {@see
+     * self::carryOutTheOperationOn()} answers.
+     *
+     * {@see \DavServices\Dav\Method\Transfer} raises this seam only where
+     * the transfer carried, which is the half of the careful order this end
+     * holds up: nothing goes out for a transfer a store would not make.
+     */
+    private function deliverOnArrival(AfterCopy|AfterMove $event): void
+    {
+        $to = $event->to();
+        $arriving = $this->arrivingAt[$to] ?? null;
+
+        if ($arriving === null) {
+            return;
+        }
+
+        unset($this->arrivingAt[$to]);
+
+        [$owner, $addresses, $original] = $arriving;
+        $node = $this->server->tree()->node($to);
+
+        // **A backend that did the transfer itself is under no promise about
+        // what it made of the resource** (R-TREE-06,
+        // {@see \DavServices\Dav\ICopyTarget}), and §3.2.3.1's table has no
+        // row for a collection: there is nothing at the destination for that
+        // table to be about, and nothing to write a status on.
+        if (!$node instanceof IFile) {
+            return;
+        }
+
+        $object = CalendarObject::in($node->get());
+
+        // And one that stored something no server can read as a calendar
+        // object resource has left the table its `None` — neither of the two
+        // kinds §3.1 names.
+        if ($object === null) {
+            return;
+        }
+
+        if ($this->carryOutTheOperationOn($owner, $addresses, $original, $object)) {
+            $node->put((new Serializer())->write($object));
+        }
     }
 
     /**
@@ -1159,9 +1435,9 @@ final class Scheduling
      */
     private function theDeclineOf(array $owner, Component $object, array $addresses): array
     {
-        $organizer = self::organizersOf($object)[0] ?? null;
+        $organizer = self::theOrganizersThisServerAnswers($object)[0] ?? null;
 
-        if ($organizer === null || ScheduleAgent::on($organizer) !== ScheduleAgent::Server) {
+        if ($organizer === null) {
             return [];
         }
 
@@ -1532,7 +1808,45 @@ final class Scheduling
         }
 
         $addresses = $this->addressesOf($owner);
-        $original = $this->theOneAlreadyAt($path);
+
+        if ($this->carryOutTheOperationOn($owner, $addresses, $this->theOneAlreadyAt($path), $object)) {
+            $event->writeInstead((new Serializer())->write($object));
+        }
+    }
+
+    /**
+     * §3.2.3.1's table, carried out on what a write or a transfer has made of
+     * a resource.
+     *
+     * **One table and so one method**, which is note (1) of §3.2.3.3 and
+     * §3.2.3.4 in as many words: "The rules in Section 3.2.3.1 are applied for
+     * the destination of the MOVE request." What differs between the two doors
+     * is where the resource comes from and how the status is written back, and
+     * both of those are the caller's — {@see self::deliverOnWrite()} has
+     * `writeInstead()`, {@see self::deliverOnArrival()} stores a second time.
+     *
+     * @param array{string, Principal} $owner Whose collection it is, as
+     *                                        {@see self::ownerAt()} found them
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     * @param Component|null $original The existing resource, which is the
+     *                                 table's first column; null is its `None`
+     * @param Component $object What the resource has become, which is its
+     *                          second
+     *
+     * @throws BadRequest If §8.1's header says something its grammar has not
+     * @throws Forbidden If the write answers for somebody else (§3.2.1)
+     * @throws IHttpFailure If §6.2.2's or §6.2.3's privilege is wanted and not
+     *                      held
+     *
+     * @return bool Whether anything was written on the resource, and it has to
+     *              be stored as it now stands
+     */
+    private function carryOutTheOperationOn(
+        array $owner,
+        array $addresses,
+        ?Component $original,
+        Component $object,
+    ): bool {
         $was = $original === null ? null : SchedulingObject::in($original, $addresses);
         $becoming = SchedulingObject::in($object, $addresses);
 
@@ -1576,22 +1890,14 @@ final class Scheduling
             $forced = ForceSend::takenOutOf($object);
             $told = $this->tellTheAttendeesOf($owner, $theirs, $object, $addresses, $forced);
 
-            if ($told || $reset || $forced->wasThere()) {
-                $event->writeInstead((new Serializer())->write($object));
-            }
-
-            return;
+            return $told || $reset || $forced->wasThere();
         }
 
         if ($becoming === SchedulingObject::Attendees) {
             $theirs = $was === SchedulingObject::Attendees ? $original : null;
             $forced = ForceSend::takenOutOf($object);
 
-            if ($this->tellTheOrganizerOf($owner, $theirs, $object, $addresses, $forced) || $forced->wasThere()) {
-                $event->writeInstead((new Serializer())->write($object));
-            }
-
-            return;
+            return $this->tellTheOrganizerOf($owner, $theirs, $object, $addresses, $forced) || $forced->wasThere();
         }
 
         // "Scheduling object resource → Calendar object resource: Remove", and
@@ -1614,12 +1920,14 @@ final class Scheduling
         // its own data, and a server that tidied it would be editing a resource
         // it has no part in.
         if ($original === null) {
-            return;
+            return false;
         }
 
         [$sender] = $owner;
 
         $this->sendWhatIsGoing($sender, $this->whatARemovalOwes($owner, $was, $original, $addresses));
+
+        return false;
     }
 
     /**
@@ -1717,6 +2025,68 @@ final class Scheduling
     }
 
     /**
+     * What each calendar user on the attendee list is to be sent, and the
+     * properties of theirs §7.3's status then goes on.
+     *
+     * §3.2.1.2's table read per calendar user: a cancellation where the
+     * modification took them off instances they were on, a `REQUEST` where
+     * there is anything for them to be told, and both where both.
+     *
+     * **The owner is left out altogether**, which is §3.2.1's MUST NOT — "the
+     * server MUST NOT send a scheduling message to the 'Attendee' that matches
+     * the 'Organizer'" — and what matches there is a calendar user rather than
+     * a property value, so every address of theirs is them.
+     *
+     * **Built apart from being sent**, because §6.2.2 asks its privilege of a
+     * write "in a way that will trigger the CalDAV server to deliver
+     * scheduling messages", and whether this one triggers any is the question
+     * this list answers. {@see self::mustBeAllowedToSendWhatArrives()} asks it
+     * of a transfer before the transfer, where nothing may be sent yet.
+     *
+     * @param Component|null $original The resource as it stands, where it is
+     *                                 the owner's to send; null makes every
+     *                                 attendee `<Absent>`, which is §3.2.1.1
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     *
+     * @return list<array{string, list<SchedulingMessage>, list<Property>}>
+     */
+    private static function whatTheAttendeesAreTold(
+        ?Component $original,
+        Component $object,
+        array $addresses,
+    ): array {
+        $sending = [];
+
+        foreach (Modification::whatEachCalendarUserIsTold($original, $object) as $told) {
+            [$address, $requested, $cancelled, $properties] = $told;
+
+            if (in_array($address, $addresses, true)) {
+                continue;
+            }
+
+            $messages = [];
+
+            // A cancellation says somebody is off a list they were on, so it is
+            // built from the side that still has them on it.
+            if ($original !== null && $cancelled !== []) {
+                $messages[] = SchedulingMessage::uninviting($original, $cancelled, $address);
+            }
+
+            // Built per calendar user, because §3.2.6 makes it a different
+            // message for each of them.
+            if ($requested) {
+                $messages[] = SchedulingMessage::requesting(Restriction::whatTheyMayBeTold($object, $address));
+            }
+
+            if ($messages !== []) {
+                $sending[] = [$address, $messages, $properties];
+            }
+        }
+
+        return $sending;
+    }
+
+    /**
      * Sends what §3.2.1.2's table asks for, and writes back what came of it.
      *
      * **Each calendar user is told once per message and stamped everywhere.**
@@ -1798,33 +2168,7 @@ final class Scheduling
         array $addresses,
         ForceSend $forced,
     ): bool {
-        $sending = [];
-
-        foreach (Modification::whatEachCalendarUserIsTold($original, $object) as $told) {
-            [$address, $requested, $cancelled, $properties] = $told;
-
-            if (in_array($address, $addresses, true)) {
-                continue;
-            }
-
-            $messages = [];
-
-            // A cancellation says somebody is off a list they were on, so it is
-            // built from the side that still has them on it.
-            if ($original !== null && $cancelled !== []) {
-                $messages[] = SchedulingMessage::uninviting($original, $cancelled, $address);
-            }
-
-            // Built per calendar user, because §3.2.6 makes it a different
-            // message for each of them.
-            if ($requested) {
-                $messages[] = SchedulingMessage::requesting(Restriction::whatTheyMayBeTold($object, $address));
-            }
-
-            if ($messages !== []) {
-                $sending[] = [$address, $messages, $properties];
-            }
-        }
+        $sending = self::whatTheAttendeesAreTold($original, $object, $addresses);
 
         if ($sending !== []) {
             $this->mustBeAllowedToSend($owner, Privileges::SEND_INVITE);
@@ -1851,6 +2195,59 @@ final class Scheduling
     }
 
     /**
+     * What an attendee's copy answers the organizer, which is nothing where it
+     * answers nothing new.
+     *
+     * §3.2.2.2's creation and §3.2.2.3's modification, as {@see Answer} reads
+     * them off the two revisions — and §3.2.7's forced reply as the one case
+     * where a copy that answers nothing new answers all the same: "a situation
+     * where the server would not normally send a scheduling message" is then
+     * read as §3.2.2.2's creation reads it, every instance answered as though
+     * for the first time.
+     *
+     * **Built apart from being sent**, for the sentence §6.2.3 is on this side
+     * of the exchange: {@see self::mustBeAllowedToSendWhatArrives()} has to
+     * know whether a transfer will set a `REPLY` off before it lets the
+     * transfer happen.
+     *
+     * **And §7.1's table is asked of the resource before any of it**, by
+     * {@see self::theOrganizersThisServerAnswers()}: an `ORGANIZER` whose
+     * `SCHEDULE-AGENT` is `CLIENT` or `NONE` gets "no special processing of
+     * the resource", so there is nothing to answer and nothing for §6.2.3's
+     * privilege to guard. Both callers would otherwise ask it for themselves,
+     * and the one that sends would then ask it twice.
+     *
+     * @param Component|null $original The resource as it stands, where it is
+     *                                 the owner's own copy; null makes every
+     *                                 answer new, which is §3.2.2.2
+     * @param list<string> $addresses The owner's own addresses (§2.4.1)
+     * @param ForceSend $forced What §7.2's parameter asked for before it was
+     *                          taken away
+     *
+     * @return list<array{Component, ?Property, Property}>
+     */
+    private static function whatTheOrganizerIsAnswered(
+        ?Component $original,
+        Component $object,
+        array $addresses,
+        ForceSend $forced,
+    ): array {
+        $organizer = self::theOrganizersThisServerAnswers($object)[0] ?? null;
+
+        if ($organizer === null) {
+            return [];
+        }
+
+        $answered = Answer::whatTheOrganizerIsTold($original, $object, $addresses);
+
+        if ($answered === [] && $forced->asksForAReplyTo($organizer->value())) {
+            return Answer::whatTheOrganizerIsTold(null, $object, $addresses);
+        }
+
+        return $answered;
+    }
+
+    /**
      * Sends the organizer what §3.2.2.3 asks for, and writes back what came of
      * it.
      *
@@ -1861,12 +2258,13 @@ final class Scheduling
      * travels in the one message, RFC 5546 §3.2.3 having `VEVENT | 1+`.
      *
      * **Whether anything is sent at all is the organizer's parameter to
-     * decide.** The table §3.2.2.3 shares with §3.2.2.2 and §3.2.2.4 has
+     * decide**, and {@see self::theOrganizersThisServerAnswers()} is where
+     * that is read: the table §3.2.2.3 shares with §3.2.2.2 and §3.2.2.4 has
      * `SERVER` — the default — "attempt to process the update", and `CLIENT`
-     * and `NONE` each do "no special processing of the resource". §7.1 adds
-     * the reading that lets one property answer for the resource: "The
-     * parameter value MUST be the same on every 'ORGANIZER' property in a
-     * scheduling object resource."
+     * and `NONE` each do "no special processing of the resource". Which is why
+     * the properties to write on are taken from there too: a resource with
+     * none of them left to this server is one with nothing to send and nothing
+     * to stamp, and both answers come of the one reading.
      *
      * **And the status goes on every one of them**, which is where §3.2.2.3
      * puts it: "'SCHEDULE-STATUS' iCalendar property parameters are added or
@@ -1915,20 +2313,16 @@ final class Scheduling
         array $addresses,
         ForceSend $forced,
     ): bool {
-        $organizers = self::organizersOf($object);
+        $organizers = self::theOrganizersThisServerAnswers($object);
         $organizer = $organizers[0] ?? null;
 
-        if ($organizer === null || ScheduleAgent::on($organizer) !== ScheduleAgent::Server) {
+        if ($organizer === null) {
             return false;
         }
 
         $address = $organizer->value();
-        $answered = Answer::whatTheOrganizerIsTold($original, $object, $addresses);
+        $answered = self::whatTheOrganizerIsAnswered($original, $object, $addresses, $forced);
         $ignored = $forced->wasIgnoredOnTheOrganizer($address);
-
-        if ($answered === [] && $forced->asksForAReplyTo($address)) {
-            $answered = Answer::whatTheOrganizerIsTold(null, $object, $addresses);
-        }
 
         // **Nothing to send and §7.2 still has something to say** is a case of
         // its own, and it is where that section's last MUST and §7.3's fence
@@ -2016,6 +2410,51 @@ final class Scheduling
         }
 
         return $found;
+    }
+
+    /**
+     * The same properties where RFC 6638 §7.1 leaves this server to answer for
+     * them, and nothing where it does not.
+     *
+     * §7.1 is where that is decided, and it decides it of the parameter rather
+     * than of a method: "The value determines whether or not a scheduling
+     * operation on a server will cause a scheduling message to be sent to the
+     * corresponding calendar user identified by the 'ORGANIZER' or 'ATTENDEE'
+     * property value." Under `SERVER` — the value of an absent parameter — "it
+     * is the server's responsibility to send a scheduling message as part of a
+     * scheduling operation"; under `CLIENT` "the client is handling scheduling
+     * messages with the calendar user itself"; and under `NONE` "no scheduling
+     * messages are being sent to the calendar user". So an `ORGANIZER`
+     * carrying either of the latter two is one no reply is owed to and none is
+     * ever stamped on — which is what the tables of §3.2.2.2, §3.2.2.3 and
+     * §3.2.2.4 say of this side in one word: the server "does no special
+     * processing of the resource".
+     *
+     * **The first property answers for the rest**, §7.1 allowing exactly that
+     * — "The parameter value MUST be the same on every 'ORGANIZER' property in
+     * a scheduling object resource" — and a resource with no `ORGANIZER` that
+     * {@see Instances::of()} can see is one this server answers nothing for.
+     *
+     * **Asked in one place for the three readings that ask it.** What an
+     * attendee's copy answers ({@see self::whatTheOrganizerIsAnswered()}),
+     * what its removal answers ({@see self::theDeclineOf()}) and what is
+     * written back on it ({@see self::tellTheOrganizerOf()}) are three
+     * questions about one resource, and §7.1 cannot answer them differently.
+     *
+     * @return list<Property> Every `ORGANIZER` property of the object, or
+     *                        nothing where §7.1 puts them outside this
+     *                        server's scheduling
+     */
+    private static function theOrganizersThisServerAnswers(Component $object): array
+    {
+        $organizers = self::organizersOf($object);
+        $organizer = $organizers[0] ?? null;
+
+        if ($organizer === null || ScheduleAgent::on($organizer) !== ScheduleAgent::Server) {
+            return [];
+        }
+
+        return $organizers;
     }
 
     /**

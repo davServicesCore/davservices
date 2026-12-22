@@ -101,16 +101,18 @@ use PHPUnit\Framework\TestCase;
  * events into a folder leaves everybody else's copy saying the event is still
  * on — and a `MOVE` is how more than one client archives.
  *
- * **Note (1) is not in this chunk, and that is said rather than left to be
+ * **Note (1) was not in this chunk, and that was said rather than left to be
  * noticed.** It asks for §3.2.3.1's rules at the *destination*, which stamp
  * §3.2.9's `SCHEDULE-STATUS` back onto the stored resource — the `PUT` door
  * does that through `writeInstead()`, and `AfterCopy` carries two paths and no
- * body. The overwrite that comes with it is a question this library has
- * already written down and left open, in
- * `Dav\Method\Transfer::makeRoom()`: "What an overwrite ought to mean to RFC
- * 6638 §3.2.1.3 is a question of its own, and not one to settle by accident."
- * Note (2) needs none of that: §3.2.1.3 and §3.2.2.4 ask for no
- * `SCHEDULE-STATUS`, there being no resource left to carry one.
+ * body. Note (2) needs none of that: §3.2.1.3 and §3.2.2.4 ask for no
+ * `SCHEDULE-STATUS`, there being no resource left to carry one. Since
+ * 22.12.2026 note (1) is kept as well, which is
+ * {@see ATransferThatLeftNoStatusTest}: the rules are carried out once the
+ * transfer has carried and the status written in a second store, and the
+ * overwrite this library had written down as an open question — in
+ * `Dav\Method\Transfer::makeRoom()` — turned out to be the first column of
+ * §3.2.3.1's own table.
  *
  * 📌 Rejected is the reading that asks whether the collection a resource sits
  * in *is itself* a calendar collection. This library answers "which calendar is
@@ -223,7 +225,7 @@ final class AMoveThatCancelledNothingTest extends TestCase
 
     /**
      * **§8.1's header holds the `MOVE` too**, the operation being the same one
-     * whichever request performs it: "set to the value \"F\" (false), the
+     * whichever request performs it: "set to the value "F" (false), the
      * server MUST NOT send a scheduling message as part of its normal
      * scheduling operation processing."
      */

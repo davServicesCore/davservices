@@ -37,12 +37,44 @@ final class MemoryTransferCollection extends MemoryCollection implements ICopyTa
     /** Whether it does the work itself or hands it back to the server. */
     private bool $doesItItself = true;
 
+    /** Whether it makes a collection of a file it takes over. */
+    private bool $makesACollection = false;
+
+    /** What it stores instead of the file's own content, where not that. */
+    private ?string $writesInstead = null;
+
     /**
      * Hands the work back, as a backend does that cannot see the source.
      */
     public function handsItBack(): self
     {
         $this->doesItItself = false;
+
+        return $this;
+    }
+
+    /**
+     * Takes a file over and makes a collection of it, as a backend does that
+     * has misunderstood its own contract.
+     *
+     * `ICopyTarget` and `IMoveTarget` promise the server that the backend can
+     * do the work; nothing in either says what it ends up with, so a caller
+     * that reads the destination afterwards has to be written for this.
+     */
+    public function makesACollectionOfAFile(): self
+    {
+        $this->makesACollection = true;
+
+        return $this;
+    }
+
+    /**
+     * And takes it over to store something else, which is the same surprise
+     * one layer down: a file is there, and what it holds is not what was sent.
+     */
+    public function writesSomethingElse(string $content): self
+    {
+        $this->writesInstead = $content;
 
         return $this;
     }
@@ -55,7 +87,7 @@ final class MemoryTransferCollection extends MemoryCollection implements ICopyTa
             return false;
         }
 
-        $this->add(self::likeness($name, $source));
+        $this->add($this->likeness($name, $source));
 
         return true;
     }
@@ -68,7 +100,7 @@ final class MemoryTransferCollection extends MemoryCollection implements ICopyTa
             return false;
         }
 
-        $this->add(self::likeness($name, $source));
+        $this->add($this->likeness($name, $source));
         $source->delete();
 
         return true;
@@ -77,10 +109,14 @@ final class MemoryTransferCollection extends MemoryCollection implements ICopyTa
     /**
      * What the backend would have made of it, near enough for a test.
      */
-    private static function likeness(string $name, INode $source): IMember
+    private function likeness(string $name, INode $source): IMember
     {
-        if (!$source instanceof IFile) {
+        if (!$source instanceof IFile || $this->makesACollection) {
             return new MemoryCollection($name);
+        }
+
+        if ($this->writesInstead !== null) {
+            return new MemoryFile($name, $this->writesInstead);
         }
 
         $content = $source->get();
