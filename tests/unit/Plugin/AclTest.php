@@ -192,7 +192,12 @@ final class AclTest extends TestCase
      */
     public function testTellsTheAskerWhatTheyMayDoHere(): void
     {
-        $body = $this->propFind('/calendars/work', 'current-user-privilege-set', who: self::ALICE);
+        $body = $this->propFind(
+            '/calendars/work',
+            'current-user-privilege-set',
+            who: self::ALICE,
+            resolver: $this->alsoMayReadTheRights(),
+        );
 
         self::assertStringContainsString('<d:privilege><d:write/></d:privilege>', $body);
         self::assertStringContainsString('<d:privilege><d:bind/></d:privilege>', $body);
@@ -212,7 +217,12 @@ final class AclTest extends TestCase
      */
     public function testTellsTheAskerOnlyWhatTheyMayDo(): void
     {
-        $body = $this->propFind('/calendars/work', 'current-user-privilege-set', who: 'principals/bob');
+        $body = $this->propFind(
+            '/calendars/work',
+            'current-user-privilege-set',
+            who: 'principals/bob',
+            resolver: $this->alsoMayReadTheRights(),
+        );
 
         self::assertStringContainsString('<d:privilege><d:read/></d:privilege>', $body);
         self::assertStringNotContainsString('<d:write/>', $body);
@@ -225,7 +235,12 @@ final class AclTest extends TestCase
      */
     public function testSaysWhoHoldsSomethingHere(): void
     {
-        $body = $this->propFind('/calendars/work', 'acl', who: self::ALICE);
+        $body = $this->propFind(
+            '/calendars/work',
+            'acl',
+            who: self::ALICE,
+            resolver: $this->alsoMayReadTheRights(),
+        );
 
         self::assertStringContainsString('<d:href>/principals/alice</d:href>', $body);
         self::assertStringContainsString('<d:href>/principals/bob</d:href>', $body);
@@ -238,7 +253,12 @@ final class AclTest extends TestCase
      */
     public function testWritesTheEntriesAsTheyWereGranted(): void
     {
-        $body = $this->propFind('/calendars/work', 'acl', who: self::ALICE);
+        $body = $this->propFind(
+            '/calendars/work',
+            'acl',
+            who: self::ALICE,
+            resolver: $this->alsoMayReadTheRights(),
+        );
 
         self::assertStringContainsString('<d:privilege><d:write/></d:privilege>', $body);
         self::assertStringNotContainsString('<d:privilege><d:write-content/></d:privilege>', $body);
@@ -246,18 +266,22 @@ final class AclTest extends TestCase
 
     /**
      * A resource nobody holds anything on has an **empty** access control
-     * list, which is a different statement from having none.
+     * list, which is a different statement from having none — and since the
+     * guard of RFC 3744 §3.6 that empty list cannot be reached through the
+     * protocol at all, because **whoever may read the list is named in it**:
+     * the entry that grants `DAV:read-acl` is itself an entry. So what is
+     * left to state about such a resource is the refusal.
+     *
+     * The same holds for §5.4's empty set, and for the same reason — see
+     * {@see self::testTellsTheAskerOnlyWhatTheyMayDo()}.
      */
-    public function testAResourceNobodyHoldsHasAnEmptyList(): void
+    public function testAResourceNobodyHoldsAnythingOnRefusesTheList(): void
     {
         $result = new PropFindResult('calendars/private', PropFindForm::Named, ['{DAV:}acl']);
 
         $this->plugin()->describe(new PropertiesRequested($result, new MemoryFile('private', '')));
 
-        $list = $result->byStatus()[200]['{DAV:}acl'] ?? null;
-
-        self::assertInstanceOf(Element::class, $list);
-        self::assertSame([], $list->children());
+        self::assertSame(['{DAV:}acl' => null], $result->byStatus()[403] ?? []);
     }
 
     /**
@@ -318,6 +342,11 @@ final class AclTest extends TestCase
     /**
      * Each of the five asked directly, so that Xdebug sees the decisions
      * every test takes.
+     *
+     * **All five of them, and a refusal is one of the answers** (R-DAV-04).
+     * Nobody is signed in here, so RFC 3744 §3.6 and §3.7 refuse their two
+     * and the other three are handed over — which is the whole of what those
+     * two sentences change about this method.
      */
     public function testAnswersAllOfThemWhenAskedDirectly(): void
     {
@@ -334,12 +363,14 @@ final class AclTest extends TestCase
         self::assertSame(
             [
                 '{DAV:}supported-privilege-set',
-                '{DAV:}current-user-privilege-set',
-                '{DAV:}acl',
                 '{DAV:}acl-restrictions',
                 '{DAV:}inherited-acl-set',
             ],
             array_keys($result->byStatus()[200] ?? []),
+        );
+        self::assertSame(
+            ['{DAV:}current-user-privilege-set', '{DAV:}acl'],
+            array_keys($result->byStatus()[403] ?? []),
         );
     }
 
@@ -377,7 +408,9 @@ final class AclTest extends TestCase
 
     /**
      * Without a request there is nobody asking, and nobody holds anything —
-     * which is the same answer as for somebody who has not signed in.
+     * which is the same answer as for somebody who has not signed in, and
+     * since RFC 3744 §3.7 that answer is a refusal: holding nothing is
+     * holding no `DAV:read-current-user-privilege-set` either.
      */
     public function testNobodyMayDoAnythingWhereThereIsNoRequestAtAll(): void
     {
@@ -385,10 +418,10 @@ final class AclTest extends TestCase
 
         $this->plugin()->describe(new PropertiesRequested($result, new MemoryFile('work', '')));
 
-        $answer = $result->byStatus()[200]['{DAV:}current-user-privilege-set'] ?? null;
-
-        self::assertInstanceOf(Element::class, $answer);
-        self::assertSame([], $answer->children());
+        self::assertSame(
+            ['{DAV:}current-user-privilege-set' => null],
+            $result->byStatus()[403] ?? [],
+        );
     }
 
     /**
@@ -398,7 +431,7 @@ final class AclTest extends TestCase
     public function testAsksWhoIsThereOnceTheRequestHasBeenSeen(): void
     {
         $server = new Server(new Tree($this->tree()));
-        $plugin = new Acl($server, ArrayPrivilegeResolver::asTheContractExpects());
+        $plugin = new Acl($server, $this->alsoMayReadTheRights());
 
         $plugin->register(new Report($server));
         $server->events()->on(
@@ -462,6 +495,33 @@ final class AclTest extends TestCase
         self::assertSame(1, $asked);
     }
 
+    /**
+     * Alice and Bob, holding the two privileges RFC 3744 §3.6 and §3.7 guard
+     * their properties with.
+     *
+     * **The tests about what those two properties *say* need it.** Before the
+     * guard they could read both from a principal holding `DAV:read` alone,
+     * which is what {@see APrivilegeThatGuardedNothingTest} is about; what
+     * they are here to state is the shape of the answer, so they are given a
+     * principal who may have it.
+     */
+    private function alsoMayReadTheRights(): ArrayPrivilegeResolver
+    {
+        return new ArrayPrivilegeResolver([
+            '/' . self::ALICE => [
+                'calendars/work' => [
+                    '{DAV:}read',
+                    '{DAV:}write',
+                    '{DAV:}read-acl',
+                    '{DAV:}read-current-user-privilege-set',
+                ],
+            ],
+            '/principals/bob' => [
+                'calendars/work' => ['{DAV:}read', '{DAV:}read-current-user-privilege-set'],
+            ],
+        ]);
+    }
+
     private function tree(): MemoryCollection
     {
         $root = new MemoryCollection('');
@@ -490,10 +550,11 @@ final class AclTest extends TestCase
         string $property,
         ?string $who = null,
         ?Privilege $privileges = null,
+        ?ArrayPrivilegeResolver $resolver = null,
     ): string {
         $server = new Server(new Tree($this->tree()));
 
-        (new Acl($server, ArrayPrivilegeResolver::asTheContractExpects(['calendars/own']), $privileges))->register(new Report($server));
+        (new Acl($server, $resolver ?? ArrayPrivilegeResolver::asTheContractExpects(['calendars/own']), $privileges))->register(new Report($server));
 
         // Somebody has to be signed in for any of this to be answered at
         // all: the plugin refuses a `PROPFIND` from whoever may not read

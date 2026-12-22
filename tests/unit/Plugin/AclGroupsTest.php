@@ -155,14 +155,22 @@ final class AclGroupsTest extends TestCase
     }
 
     /**
-     * RFC 3744 §5.4: `DAV:current-user-privilege-set` is "the exact set of
-     * privileges that the current authenticated HTTP user has on this
-     * resource" — so it has to include what the groups gave, or a client is
-     * told it may not do what it then does successfully.
+     * RFC 3744 §5.4: `DAV:current-user-privilege-set` holds "the exact set
+     * of privileges (as computed by the server) granted to the currently
+     * authenticated HTTP user" — so it has to include what the groups gave,
+     * or a client is told it may not do what it then does successfully.
+     *
+     * **And the privilege that guards the property is a group's to give as
+     * well** (§3.7): the grant that lets this be read at all is made to
+     * `everyone`, not to alice.
      */
     public function testTheCurrentUserPrivilegeSetCountsTheGroupsToo(): void
     {
-        $server = $this->server([self::EVERYONE => ['calendars/work.ics' => ['{DAV:}read']]]);
+        $server = $this->server([
+            self::EVERYONE => [
+                'calendars/work.ics' => ['{DAV:}read', '{DAV:}read-current-user-privilege-set'],
+            ],
+        ]);
         $propFind = new PropFind($server);
 
         $server->onMethod('PROPFIND', $propFind(...));
