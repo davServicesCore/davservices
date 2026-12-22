@@ -143,8 +143,9 @@ final class Instances
      * components".
      *
      * Only the object's own components, never what is inside them: a `VALARM`
-     * has attendees of its own — RFC 5545 §3.6.6 makes them "the attendees… to
-     * be sent an email" — and a reminder is nobody's invitation.
+     * has attendees of its own — RFC 5545 §3.6.6 has its `ATTENDEE` properties
+     * "contain the email address of attendees to receive the message" — and a
+     * reminder is nobody's invitation.
      *
      * @return list<Component>
      */

@@ -254,7 +254,7 @@ the chunk that found it.
 | 1.1 | Terminology | ◻ | — | — |
 | 1.2 | Notational conventions | ◻ | — | — |
 | 1.3 | XML namespaces, and the `urn:ietf:params:xml:ns:caldav` prefix | ✔ | `Xml\Writer` | `WriterTest` |
-| 2 | A server announces `calendar-auto-schedule` in `DAV` | ✔ | `Plugin\Scheduling` | `SchedulingTest` |
+| 2 | A server announces `calendar-auto-schedule` in `DAV` | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::announce()`. It waited on what the token is read for rather than on §2's wording — a client that sees it stops scheduling itself — and the last thing standing behind it was §3.2.10 | `SchedulingTest` |
 | 2.1 | Scheduling Outbox collection: resource type, what it may hold, not under a calendar | ✔ | `CalDav\Schedule\Outbox` | `OutboxTest` |
 | 2.1.1 | `CALDAV:schedule-outbox-URL` on a principal | ✔ | `Plugin\Scheduling::describe()` | `SchedulingTest` |
 | 2.2 | Scheduling Inbox collection: resource type, only calendar object resources, no collections, not under a calendar — and the eight `calendar-access` properties that "MAY also be defined" on one | ✔ | `CalDav\Schedule\Inbox`; `Plugin\Scheduling::publishTheLimits()` answers five of the eight, §11.1's three on the Inbox and the two date limits on the Outbox, the other three being a MAY and the deployment's to store | `InboxTest`, `SchedulingLimitsTest` |
@@ -293,9 +293,9 @@ the chunk that found it.
 | 3.2.9.1 | `1.0`, pending | ◻ | Never answered: this server delivers within the request, so nothing is ever pending | — |
 | 3.2.9.2 | `1.1`, sent without knowing | ◻ | Never answered: there is no store-and-forward transport yet, so a delivery is known either way | — |
 | 3.2.9.3 | `1.2`, delivered | ✔ | `DeliveryStatus::Delivered` | `SchedulingDeliveryTest` |
-| 3.2.10 | `CALDAV:schedule-tag`, and avoiding conflicts | ⚠ | Deferred with reasons: it needs a place for per-resource **server** state, and it does not slice into shippable parts — a tag that changed on an inconsequential update would be worse than none | — |
-| 3.2.10.1 | `PUT` with `If-Schedule-Tag-Match` | ⚠ | Open, with §3.2.10 | — |
-| 3.2.10.2 | `DELETE`, `COPY` or `MOVE` with it | ⚠ | Open, with §3.2.10 | — |
+| 3.2.10 | `CALDAV:schedule-tag`, and avoiding conflicts | ✔ | **Since 22.12.2026**: `CalDav\Schedule\ScheduleTag`, `Plugin\Scheduling::tellWhatTheTagIs()`. The value is worked out from the resource rather than stored, over everything except the `PARTSTAT` and `SCHEDULE-STATUS` of every `ATTENDEE` **other than the owner** — the line §3.2.10 draws twice ("the user's own participation status", "a reply from another 'Attendee'") and §3.2.10.1 a third time ("other than the owner"). So the five change rules follow from the value instead of being kept one by one, and §9.3's own purpose is what it measures. A component a reply brought into being (§4.2) carries none of it and is left out. Nothing is stored, which §9.3 allows in so many words: "This property value is determined by the server and MAY be different from the value on the source resource" | `ATagThatWasNeverGivenTest` |
+| 3.2.10.1 | `PUT` with `If-Schedule-Tag-Match` | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::mergeWhatTheTagGuards()`, `ScheduleTag::carriedOver()`. On a match the others' answers are carried from the stored resource onto the one being stored, before anything is delivered; otherwise `412`. The mask and the merge are each other's complement, so what the tag hides is exactly what the merge keeps | `ATagThatWasNeverGivenTest` |
+| 3.2.10.2 | `DELETE`, `COPY` or `MOVE` with it | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::holdWhatTheTagGuards()` and `::holdATransferToTheTag()`. Asked at the Request-URI alone, which §3.2.10's own sentence asks for and the seams keep: a transfer is weighed at `BeforeCopy::from()` and never at its destination | `ATagThatWasNeverGivenTest` |
 | 4 | Incoming messages are processed before they appear in the Inbox | ✔ | `Plugin\Scheduling::processedForTheRecipient()` | `SchedulingProcessingTest` |
 | 4.1 | An organizer's message updates the recipient's copy | ✔ | `Plugin\Scheduling::copyForTheRecipient()` | `SchedulingProcessingTest` |
 | 4.2 | An attendee's reply updates the organizer's copy, and the other attendees are told of the change in participation status | ✔ | `CalDav\Schedule\Reply::whoseAnswerItChanges()` names the attendees whose `PARTSTAT` moved; `Plugin\Scheduling::tellTheOtherAttendeesOf()` sends them the unsolicited `REQUEST` of RFC 5546 §3.2.2.2, whose unchanged `SEQUENCE` is what marks it an update and not a rescheduling — §3.2.2.7 says so outright for its own — and each message cut to §3.2.6's instances | `ReplyTest`, `SchedulingAnsweredTest`, `AReplyTheOthersNeverHeardOfTest` |
@@ -324,14 +324,14 @@ the chunk that found it.
 | 7.1 | `SCHEDULE-AGENT` | ✔ | `CalDav\Schedule\ScheduleAgent` | `ScheduleAgentTest` |
 | 7.2 | `SCHEDULE-FORCE-SEND` | ✔ | `CalDav\Schedule\ForceSend` | `ForceSendTest` |
 | 7.3 | `SCHEDULE-STATUS` | ✔ | `CalDav\Schedule\DeliveryStatus::NAME` | `SchedulingDeliveryTest` |
-| 8 | The three new header fields | ⚠ | One of three is kept: `Schedule-Reply` since 14.12.2026 (§8.1). `Schedule-Tag` and `If-Schedule-Tag-Match` are open with §3.2.10 | `ARemovalNobodyRepliedToTest` |
+| 8 | The three new header fields | ✔ | all three: `Schedule-Reply` since 14.12.2026 (§8.1), the other two since 22.12.2026 | `ARemovalNobodyRepliedToTest`, `ATagThatWasNeverGivenTest` |
 | 8.1 | `Schedule-Reply` request header | ✔ | **Since 14.12.2026**: `Plugin\Scheduling::aReplyWasAskedFor()`. `T` or absent sends §3.2.2.4's reply, `F` sends nothing, and the letters are compared without regard to case. A value the grammar has not is `400`, as RFC 4918 §10.6's `Overwrite` already is here — neither of this section's two MUSTs covers a third value, and a reply sent against a client's wish cannot be taken back. The field is read only where a message would otherwise go | `ARemovalNobodyRepliedToTest` |
-| 8.2 | `Schedule-Tag` response header | ⚠ | Open, with §3.2.10 | — |
-| 8.3 | `If-Schedule-Tag-Match` request header | ⚠ | Open, with §3.2.10 | — |
-| 9 | The three new WebDAV properties | ✔ | two of three; §9.3 is open with §3.2.10 | `SchedulingTest` |
+| 8.2 | `Schedule-Tag` response header | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::TAG_FIELD`. On every 2xx answer to a `GET`, `HEAD` or `PUT` at a scheduling object resource and to a `COPY` or `MOVE` that names a destination, the destination's value being the one §3.2.10 asks for there. `HEAD` is RFC 9110 §9.3.2's doing, not this section's | `ATagThatWasNeverGivenTest` |
+| 8.3 | `If-Schedule-Tag-Match` request header | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::whatTheTagGuards()`. Compared as the text arrived, §8.3's grammar being an `opaque-tag` with no weak form. A resource with no such property has none to match, so the field is answered `412` there rather than passed over | `ATagThatWasNeverGivenTest` |
+| 9 | The three new WebDAV properties | ✔ | all three, §9.3 since 22.12.2026 | `SchedulingTest`, `ATagThatWasNeverGivenTest` |
 | 9.1 | `CALDAV:schedule-calendar-transp`, including its `SHOULD NOT` for allprop and its MAY to be protected | ✔ | `Plugin\Scheduling::WITHHELD_FROM_ALLPROP`, `Plugin\DeadProperties` | `DeadPropertiesTest`, `SchedulingFreeBusyTest` |
 | 9.2 | `CALDAV:schedule-default-calendar-URL` | ✔ | read through `Answers`, so a store answers it | `SchedulingProcessingTest` |
-| 9.3 | `CALDAV:schedule-tag` | ⚠ | Open, with §3.2.10 | — |
+| 9.3 | `CALDAV:schedule-tag` | ✔ | **Since 22.12.2026**: `Plugin\Scheduling::SCHEDULE_TAG`, answered on a scheduling object resource and nowhere else. Protected, which RFC 4918 §9.2.1's `403` and `cannot-modify-protected-property` answer for — a removal counted as a change. Asked for by name only, RFC 4918 §14.2's `DAV:allprop` covering "the live properties defined by this document" and §9.3 saying nothing to widen it | `ATagThatWasNeverGivenTest` |
 | 10 | The four XML elements of the `POST` response | ✔ | `CalDav\Schedule\ScheduleResponse` | `ScheduleResponseTest` |
 | 10.1 | `CALDAV:schedule-response` | ✔ | `ScheduleResponse::NAME` | `ScheduleResponseTest` |
 | 10.2 | `CALDAV:response` | ✔ | `ScheduleResponse::asElement()`; its optional `DAV:error` is deliberately left out — see the §6.1.4 chunk | `ScheduleResponseTest` |

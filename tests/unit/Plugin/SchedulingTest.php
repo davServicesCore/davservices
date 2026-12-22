@@ -19,6 +19,7 @@ use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\Dav\Acl\PrincipalInfo;
+use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\Method\Delete;
 use DavServices\Dav\Method\Options;
@@ -419,24 +420,28 @@ final class SchedulingTest extends TestCase
     }
 
     /**
-     * **It announces no `calendar-auto-schedule`, and that is deliberate.**
-     * §2 puts the token on "any resource that supports any scheduling
-     * operations, properties, privileges, or methods" — and on its own words
-     * these two properties would be enough.
+     * **It announces `calendar-auto-schedule` since 22.12.2026**, §2 asking
+     * for the token "as a field in the DAV response header from an OPTIONS
+     * request on any resource that supports any scheduling operations,
+     * properties, privileges, or methods".
      *
-     * **It is withheld anyway**, because of what the token is read for: a
-     * client that sees it stops sending invitations itself and leaves that to
-     * the server, and §3.2.1.1's "the server MUST send scheduling messages" is
-     * not here yet. Nothing would be delivered, and nobody would be told —
-     * which is worse than silence by a wider margin than any other promise in
-     * this library, because what goes missing is somebody's invitation rather
-     * than a feature.
+     * **The token waited on what it is read for**: a client that sees it
+     * stops sending invitations itself and leaves that to the server, so
+     * anything the server did not do was then done by nobody. Two things
+     * stood named in that place and both are gone — §6's privileges are
+     * asked wherever a message would go out, and §3.2.10's
+     * `CALDAV:schedule-tag` is answered with both of its header fields. No
+     * row of RFC 6638 is open behind it any more.
      *
-     * The same judgement {@see \DavServices\Plugin\CalDav} makes about
-     * `calendar-access` and {@see \DavServices\Plugin\Sharing} made twice
-     * about `calendarserver-sharing`. The token comes with the phase.
+     * 📌 Rejected is holding it back until a deployment registers §5's
+     * `POST`, which is the one thing a client may find missing behind the
+     * token. §2's own condition is a disjunction — "any scheduling
+     * operations, properties, privileges, **or** methods" — so one of the
+     * four is enough, and the two harms are not of one size: a `405` on a
+     * busy-time lookup costs that one lookup, while silence costs every
+     * client its own second copy of every invitation.
      */
-    public function testItAnnouncesNoAutoSchedulingYet(): void
+    public function testItAnnouncesAutoScheduling(): void
     {
         $server = $this->server();
 
@@ -444,8 +449,22 @@ final class SchedulingTest extends TestCase
 
         $answer = $server->handle(new Request('OPTIONS', '/calendars/bernard/outbox'));
 
-        self::assertStringNotContainsString('calendar-auto-schedule', $answer->headers()->first('DAV') ?? '');
-        self::assertSame('1', $answer->headers()->first('DAV'));
+        self::assertSame('1, calendar-auto-schedule', $answer->headers()->first('DAV'));
+    }
+
+    /**
+     * And asked of the plugin itself, because that is where §2's sentence is
+     * kept: `OPTIONS` is only where it gets written down, and the method is
+     * part of what a deployment registering this plugin may call.
+     */
+    public function testItAnnouncesAutoSchedulingAskedDirectly(): void
+    {
+        $server = $this->server();
+        $event = new OptionsRequested(new Request('OPTIONS', '/'));
+
+        (new Scheduling($server))->announce($event);
+
+        self::assertSame(['calendar-auto-schedule'], $event->compliance());
     }
 
     /**
