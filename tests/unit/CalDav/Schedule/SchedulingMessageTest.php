@@ -779,8 +779,14 @@ final class SchedulingMessageTest extends TestCase
      * §3.2.2.1 lets an attendee keep there — their own `TRANSP`, their alarms.
      * So the Inbox notice is the whole message, which is what §4 puts there
      * for: "an indicator to the client that a scheduling operation has taken
-     * place". Doing better wants the merge §3.2.10's `CALDAV:schedule-tag` is
-     * for, and that is not here yet.
+     * place". Doing better wants RFC 5546 §3.2.5's rules for applying a
+     * `CANCEL` to a resource that is already there — the memo §4 hands the
+     * processing to, "using the rules defined by [RFC5546]" — and those are not
+     * here yet. **Not** RFC 6638 §3.2.10's
+     * merge, which is a different one and is here: that section weighs a
+     * client's own changes against changes a scheduling operation made, and
+     * has nothing to say about applying an incoming message to a stored
+     * resource.
      */
     public function testTheRecipientKeepsNothingOfAnUninvitation(): void
     {

@@ -35,9 +35,11 @@ use DavServices\CalDav\Schedule\Reschedule;
 use DavServices\CalDav\Schedule\Restriction;
 use DavServices\CalDav\Schedule\ScheduleAgent;
 use DavServices\CalDav\Schedule\ScheduleResponse;
+use DavServices\CalDav\Schedule\ScheduleTag;
 use DavServices\CalDav\Schedule\SchedulingMessage;
 use DavServices\CalDav\Schedule\SchedulingObject;
 use DavServices\Dav\Event\AfterCopy;
+use DavServices\Dav\Event\AfterMethod;
 use DavServices\Dav\Event\AfterMove;
 use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeCopy;
@@ -46,6 +48,7 @@ use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\BeforeWriteContent;
+use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
@@ -65,6 +68,7 @@ use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\PayloadTooLarge;
+use DavServices\Exception\PreconditionFailed;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Uri\MalformedPath;
@@ -161,40 +165,29 @@ use Generator;
  * only when a client names one: `wasNamed()` is what keeps that off every
  * `PROPFIND`.
  *
- * ## Four things this deliberately does not do
+ * ## The token no longer waits
  *
- * **No `calendar-auto-schedule` token**, although both sides of the exchange
- * are answered now and both directions of §4's processing with them. §2 puts
- * the token on "any resource that supports any scheduling operations,
- * properties, privileges, or methods", and on those words this plugin has
- * earned it several times over. It is withheld all the same, because of what
- * the token is *read for*: a client that sees it stops doing the scheduling
- * itself and leaves it to the server, so anything this server does not do is
- * then done by nobody.
+ * §2 puts it on "any resource that supports any scheduling operations,
+ * properties, privileges, or methods", and {@see self::announce()} answers
+ * that since 22.12.2026. **What it waited for was never §2's wording but
+ * what the token is *read for***: a client that sees it stops doing the
+ * scheduling itself and leaves it to the server, so anything this server did
+ * not do was then done by nobody. Four things stood in this place in turn and
+ * each of them left it — §3.2.8's reschedule ({@see Reschedule}), §5's
+ * `POST` ({@see self::busyTime()}), §6's privileges, asked now wherever a
+ * message would go out, and §3.2.10's `CALDAV:schedule-tag`
+ * ({@see ScheduleTag}) with both of its header fields. No row of RFC 6638 is
+ * open behind it.
  *
- * **And §3.2 is kept now, but the document is more than §3.2.** The reason
- * this token waited was §3.2.8, and {@see Reschedule} is that section. §5's
- * `POST` stood here after it and no longer does — {@see self::busyTime()} is
- * that section — so two stand in their place, each of them something a client
- * that had handed the scheduling over would then find nobody doing:
+ * **What the waiting cost is worth writing down**, because it is the argument
+ * for not letting it run longer than it must: a client that keeps sending its
+ * own invitations while this server also delivers makes two messages out of
+ * one. §7.1 is the brake the document provides for that —
+ * `SCHEDULE-AGENT=CLIENT` on an attendee, and nothing is sent — and of the
+ * two ways to be wrong, an invitation too many is the one a calendar user can
+ * see and tick off.
  *
- * - **§3.2.10's `CALDAV:schedule-tag`**, with §8.2's and §8.3's header fields.
- *   It is how a client writes over its own copy and not over an answer that
- *   arrived while it was editing — "Avoiding Conflicts when Updating
- *   Scheduling Object Resources" is the section's own title, and the conflict
- *   is the one a client stops guarding against once the server schedules.
- * - **§6's scheduling privileges enforced**, which is how a calendar user says
- *   who may schedule with them. The eight are defined and reported on the
- *   collections §6 gives them to, but nothing asks them yet: a delivery still
- *   goes through without permission, and §3.2.9's `3.8` is nobody's — the same
- *   gap {@see self::register()} names below about what a client may write into
- *   an Inbox.
- *
- * **The price of waiting is named too**: a client that keeps sending its own
- * invitations while this server also delivers makes two messages out of one.
- * §7.1 is the brake the document provides for that — `SCHEDULE-AGENT=CLIENT`
- * on an attendee, and nothing is sent — and of the two ways to be wrong, an
- * invitation too many is the one a calendar user can see and tick off.
+ * ## Three things this deliberately does not do
  *
  * **No `CALDAV:calendar-user-address-set`**, although §2.4.1 is this memo's
  * too. It is answered by {@see CalDav}, and it stays there: it is the map from
@@ -228,6 +221,22 @@ final class Scheduling
      * §2.1.1's property, which says where their Outbox is.
      */
     public const OUTBOX_URL = '{urn:ietf:params:xml:ns:caldav}schedule-outbox-URL';
+
+    /**
+     * §2's field in the `DAV` header of an `OPTIONS` answer.
+     */
+    public const COMPLIANCE = 'calendar-auto-schedule';
+
+    /**
+     * §9.3's property, which says whether a scheduling object resource has
+     * had a consequential change made to it.
+     */
+    public const SCHEDULE_TAG = '{urn:ietf:params:xml:ns:caldav}schedule-tag';
+
+    /**
+     * §8.2's header field, which carries that value with an answer.
+     */
+    public const TAG_FIELD = 'Schedule-Tag';
 
     /**
      * The limits of RFC 4791 an Inbox carries here, out of the eight §2.2
@@ -361,6 +370,17 @@ final class Scheduling
      * collection".
      */
     private const VALID_DEFAULT_CALENDAR = '{urn:ietf:params:xml:ns:caldav}valid-schedule-default-calendar-URL';
+
+    /**
+     * RFC 4918 §9.2.1's precondition for a property only the server writes.
+     */
+    private const CANNOT_MODIFY_PROTECTED = '{DAV:}cannot-modify-protected-property';
+
+    /**
+     * §8.3's header field, by which a client guards a request with the tag it
+     * last saw.
+     */
+    private const MATCH_FIELD = 'If-Schedule-Tag-Match';
 
     private const OWNER = '{DAV:}owner';
 
@@ -517,8 +537,10 @@ final class Scheduling
         $events = $this->server->events();
 
         $events->on(BeforeMethod::class, $this->rememberTheRequest(...));
+        $events->on(OptionsRequested::class, $this->announce(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
         $events->on(PropertiesChanging::class, $this->guardTheDefaultCalendarURL(...));
+        $events->on(PropertiesChanging::class, $this->guardTheTag(...));
         $events->on(BeforeUnbind::class, $this->guardTheCollections(...));
         $events->on(BeforeUnbind::class, $this->readWhatIsGoing(...));
         $events->on(AfterUnbind::class, $this->sendOnRemove(...));
@@ -530,10 +552,35 @@ final class Scheduling
         $events->on(AfterMove::class, $this->deliverOnArrival(...));
         $events->on(BeforeCreateFile::class, $this->limitWhatAnInboxTakes(...));
         $events->on(BeforeWriteContent::class, $this->limitWhatAnInboxTakes(...));
+        $events->on(BeforeCreateFile::class, $this->holdWhatTheTagGuards(...));
+        $events->on(BeforeUnbind::class, $this->holdWhatTheTagGuards(...));
+        $events->on(BeforeCopy::class, $this->holdATransferToTheTag(...));
+        $events->on(BeforeMove::class, $this->holdATransferToTheTag(...));
+        $events->on(BeforeWriteContent::class, $this->mergeWhatTheTagGuards(...));
         $events->on(BeforeCreateFile::class, $this->deliverOnWrite(...));
         $events->on(BeforeWriteContent::class, $this->deliverOnWrite(...));
+        $events->on(AfterMethod::class, $this->tellWhatTheTagIs(...));
 
         $post?->forBodyOfType(Limits::MEDIA_TYPE, $this->busyTime(...));
+    }
+
+    /**
+     * §2's field in the `DAV` header.
+     *
+     * > Servers include "calendar-auto-schedule" as a field in the DAV
+     * > response header from an OPTIONS request on any resource that supports
+     * > any scheduling operations, properties, privileges, or methods.
+     *
+     * **It waited, and what it waited for is what the token is read for**: a
+     * client that sees it stops sending invitations itself and leaves them to
+     * the server, so anything the server did not do was then done by nobody.
+     * Two things stood named in this place, and both are gone — §6's
+     * privileges are asked wherever a message would go out, and §3.2.10's
+     * `CALDAV:schedule-tag` is answered with both of its header fields.
+     */
+    public function announce(OptionsRequested $event): void
+    {
+        $event->addCompliance(self::COMPLIANCE);
     }
 
     /**
@@ -2805,9 +2852,16 @@ final class Scheduling
      * **An update keeps the resource's name**, so that a client watching that
      * URL sees it change rather than losing one and gaining another. What goes
      * with it is the attendee's own `PARTSTAT`: RFC 5546 §3.2.2.2 lets an
-     * organizer's `REQUEST` carry participation status, and the merge that
-     * would keep an answer through an inconsequential change is §3.2.10's
-     * `CALDAV:schedule-tag`, which is not here yet.
+     * organizer's `REQUEST` carry participation status, and what arrived is
+     * what is written.
+     *
+     * **§3.2.10 is what tells their client about it**, and it is the one
+     * thing that section calls consequential without qualification — an
+     * inconsequential change being "one that does not directly impact the
+     * user's own participation status". So the `CALDAV:schedule-tag` moves
+     * here ({@see ScheduleTag}), a client guarding a write with the value it
+     * last saw is answered `412`, and the old answer is not written back over
+     * the question.
      *
      * @return DeliveryStatus|null What came of it, or null where it was done
      */
@@ -3153,6 +3207,258 @@ final class Scheduling
     }
 
     /**
+     * §3.2.10's header field, on every answer that owes one.
+     *
+     * Three sentences, and each of them a MUST about a successful answer:
+     *
+     * > A response to any successful GET or PUT request targeting a
+     * > scheduling object resource MUST include a Schedule-Tag response header
+     * > with the value set to the same value as the CALDAV:schedule-tag
+     * > WebDAV property of the resource.
+     * >
+     * > A response to any successful COPY or MOVE request that specifies a
+     * > Destination request header targeting a scheduling object resource
+     * > MUST include a Schedule-Tag response header with the value set to the
+     * > same value as the CALDAV:schedule-tag WebDAV property of the
+     * > destination resource.
+     *
+     * **"Successful" is read as 2xx**, which is what RFC 9110 §15.3 calls
+     * that class: "the client's request was successfully received, understood,
+     * and accepted" — asked of the hundreds digit, there being no status below
+     * `200` this server ever answers with. The one neighbour worth naming is
+     * `304`, which a conditional
+     * `GET` may be answered with and which §15.4.5 gives its own closed list
+     * of fields — "the server generating a 304 response MUST generate any of
+     * the following header fields that would have been sent in a 200 response
+     * to the same request: Content-Location, Date, ETag, Vary,
+     * Cache-Control, Expires" — a list this field is not on.
+     *
+     * **`HEAD` is carried along by RFC 9110 §9.3.2**, which §3.2.10 leaves to
+     * it: "The server SHOULD send the same header fields in response to a
+     * HEAD request as it would have sent if the request method had been GET."
+     * A client that reads the tag with a `HEAD` is doing exactly what §8.3
+     * then asks of it.
+     */
+    private function tellWhatTheTagIs(AfterMethod $event): void
+    {
+        $response = $event->response();
+
+        if (intdiv($response->status(), 100) !== 2) {
+            return;
+        }
+
+        $path = $this->whichResourceIsOwedTheTag($event->request());
+        $tag = $path === null ? null : $this->tagAt($path);
+
+        if ($tag === null) {
+            return;
+        }
+
+        $event->answerWith($response->withHeader(self::TAG_FIELD, $tag));
+    }
+
+    /**
+     * Which path the answer's tag is taken from, or null where the method is
+     * not one of the four.
+     *
+     * The Request-URI for the two that read it and the one that stores it;
+     * the destination for the two that carry it, §3.2.10 asking there for
+     * "the CALDAV:schedule-tag WebDAV property of the destination resource"
+     * and the source of a `MOVE` being gone by now anyway.
+     */
+    private function whichResourceIsOwedTheTag(Request $request): ?string
+    {
+        $method = $request->method();
+
+        if (in_array($method, ['GET', 'HEAD', 'PUT'], true)) {
+            return $this->server->path($request);
+        }
+
+        if (!in_array($method, ['COPY', 'MOVE'], true)) {
+            return null;
+        }
+
+        $destination = $request->headers()->first('Destination');
+
+        return $destination === null ? null : $this->server->pathOfUrl($destination, $request);
+    }
+
+    /**
+     * The tag of whatever is at that path, or null where nothing there is
+     * owed one.
+     *
+     * §9.3 and §8.2 each name the same resources and no others — "The
+     * CALDAV:schedule-tag property MUST be defined on all scheduling object
+     * resources" and "All scheduling object resources MUST support the
+     * Schedule-Tag header" — so a path outside a calendar collection, one
+     * holding no calendar object at all, and one holding a calendar object
+     * that is neither of §3.1's two kinds are each answered with nothing.
+     *
+     * **A calendar this server names no owner of holds no scheduling object
+     * resources**, the same reading {@see self::readWhatIsArriving()} makes:
+     * §3.1 decides both kinds by comparing against "one of the calendar user
+     * addresses of the owner of the calendar collection", and with no owner
+     * there is nothing to compare.
+     */
+    private function tagAt(string $path): ?string
+    {
+        $found = $this->theSchedulingObjectAt($path);
+
+        return $found === null ? null : ScheduleTag::of($found[0], $found[1]);
+    }
+
+    /**
+     * The scheduling object resource at that path together with the addresses
+     * that make it one, or null where there is none.
+     *
+     * Both halves travel because both are needed wherever this is asked: the
+     * tag is worked out from the resource against the owner's own addresses,
+     * and so is §3.2.10.1's merge.
+     *
+     * @return array{Component, list<string>}|null
+     */
+    private function theSchedulingObjectAt(string $path): ?array
+    {
+        $calendar = $this->calendarOver($path);
+
+        if ($calendar === null) {
+            return null;
+        }
+
+        $object = $this->theOneAlreadyAt($path);
+
+        if ($object === null) {
+            return null;
+        }
+
+        [$where, $collection] = $calendar;
+        $owner = $this->ownerAt($where, $collection);
+
+        if ($owner === null) {
+            return null;
+        }
+
+        $addresses = $this->addressesOf($owner);
+
+        return SchedulingObject::in($object, $addresses) === null ? null : [$object, $addresses];
+    }
+
+    /**
+     * §8.3's header field, held to at the Request-URI.
+     *
+     * §3.2.10.1 and §3.2.10.2 give it the same two outcomes in the same
+     * words — "If the value of the If-Schedule-Tag-Match header matches the
+     * current value of the CALDAV:schedule-tag property" the request goes on,
+     * and "Otherwise, the server MUST fail the request with a 412
+     * Precondition Failed status code" — so one guard answers for all five
+     * methods they name between them.
+     *
+     * **A resource with no such property has none to match.** §9.3 defines
+     * the property on scheduling object resources, so a `PUT` that would
+     * create a resource, a path holding a calendar object that is neither of
+     * §3.1's two kinds, and a path holding nothing at all each take the
+     * second outcome. The alternative — passing the field over where it
+     * cannot be weighed — is the thing a conditional header may never be: a
+     * condition the server silently pretends to have honoured.
+     *
+     * **Compared as the text arrived.** §8.3's grammar is
+     * `If-Schedule-Tag-Match = "If-Schedule-Tag-Match" ":" opaque-tag`, and
+     * an `opaque-tag` (RFC 2616 §3.11) is a `quoted-string` with no weak
+     * form, so there is nothing to normalise away and a value carrying `W/`
+     * is not one this field can hold.
+     *
+     * **Only ever the Request-URI**, which §3.2.10 asks for in a sentence of
+     * its own: "The If-Schedule-Tag-Match request header applies only to the
+     * Request-URI, and not to the destination of a COPY or MOVE." That is
+     * kept by where this is asked rather than by a test inside it — the three
+     * seams that reach it carry the path the method was addressed to, a
+     * transfer being asked at {@see BeforeCopy::from()} and never at its
+     * destination.
+     *
+     * @throws PreconditionFailed If the field is there and names another value
+     *
+     * @return array{Component, list<string>}|null What the tag was matched
+     *                                             against, or null where the
+     *                                             field was not sent at all
+     */
+    private function whatTheTagGuards(string $path): ?array
+    {
+        $given = $this->request?->headers()->first(self::MATCH_FIELD);
+
+        if ($given === null) {
+            return null;
+        }
+
+        $found = $this->theSchedulingObjectAt($path);
+
+        if ($found !== null && ScheduleTag::of($found[0], $found[1]) === $given) {
+            return $found;
+        }
+
+        throw new PreconditionFailed(sprintf(
+            'The If-Schedule-Tag-Match header of this request names a value "%s" does not carry.',
+            $path,
+        ));
+    }
+
+    /**
+     * §3.2.10.2 at the three methods that carry no content: `DELETE`, and the
+     * `PUT` that would create where §3.2.10.1 has nothing to merge into.
+     *
+     * `DELETE` is the method the gap cost most: a request naming a value the
+     * resource never had removed it all the same.
+     */
+    private function holdWhatTheTagGuards(BeforeCreateFile|BeforeUnbind $event): void
+    {
+        $this->whatTheTagGuards($event->path());
+    }
+
+    /**
+     * And §3.2.10.2 at the two that move one somewhere else, where the value
+     * is weighed against the resource being carried and never against where
+     * it is going.
+     */
+    private function holdATransferToTheTag(BeforeCopy|BeforeMove $event): void
+    {
+        $this->whatTheTagGuards($event->from());
+    }
+
+    /**
+     * §3.2.10.1, which is the one place the field does more than refuse:
+     *
+     * > If the value of the If-Schedule-Tag-Match header matches the current
+     * > value of the CALDAV:schedule-tag property, the server MUST take any
+     * > "ATTENDEE" property changes for all "Attendees" other than the owner
+     * > of the scheduling object resource and apply those to the new resource
+     * > being stored.
+     *
+     * **Before anything is delivered**, and the order is why this is a seam
+     * of its own rather than part of {@see self::deliverOnWrite()}: what
+     * §3.2.3.1's table is applied to is "what the resource has become", and
+     * what it has become is the merged resource. An invitation sent from the
+     * client's own body would tell the attendees their answers had been
+     * thrown away.
+     *
+     * A body this server cannot read is left for whoever can refuse it
+     * honestly — RFC 4791 §5.3.2's `CALDAV:valid-calendar-data` precondition,
+     * which {@see CalDav} answers — rather than being merged into on a guess.
+     */
+    private function mergeWhatTheTagGuards(BeforeWriteContent $event): void
+    {
+        $found = $this->whatTheTagGuards($event->path());
+
+        if ($found === null) {
+            return;
+        }
+
+        $incoming = CalendarObject::in(self::bytesIn($event));
+
+        if ($incoming !== null && ScheduleTag::carriedOver($incoming, $found[0], $found[1])) {
+            $event->writeInstead((new Serializer())->write($incoming));
+        }
+    }
+
+    /**
      * Answers whatever a node of this plugin's was asked for by name.
      *
      * A principal is asked where its two collections are (§2.1.1, §2.2.1);
@@ -3176,6 +3482,12 @@ final class Scheduling
             return;
         }
 
+        if ($node instanceof IFile) {
+            $this->publishTheTag($event->result());
+
+            return;
+        }
+
         if (!$node instanceof Principal) {
             return;
         }
@@ -3184,6 +3496,61 @@ final class Scheduling
 
         $this->nameTheCollection($result, $node, self::INBOX_URL, Inbox::INBOX);
         $this->nameTheCollection($result, $node, self::OUTBOX_URL, Outbox::OUTBOX);
+    }
+
+    /**
+     * §9.3's protection: "This property MUST be protected, as only the server
+     * can update the value."
+     *
+     * The status and the precondition are RFC 4918 §9.2.1's, which names a
+     * property of exactly this kind in its own example: "403 (Forbidden): The
+     * client has attempted to set a protected property, such as DAV:getetag.
+     * If returning this error, the server SHOULD use the precondition code
+     * 'cannot-modify-protected-property' inside the response body."
+     *
+     * **A removal is a change**, the same reading
+     * {@see \DavServices\Dav\Property\ProtectedProperties} makes of §14.23:
+     * `DAV:remove` is an instruction of the same `DAV:propertyupdate` as
+     * `DAV:set`, and a property only the server can update is one no client
+     * may take away either. So the name is answered wherever it is named.
+     */
+    private function guardTheTag(PropertiesChanging $event): void
+    {
+        $result = $event->result();
+
+        if (array_key_exists(self::SCHEDULE_TAG, $result->mutations())) {
+            $result->set(self::SCHEDULE_TAG, 403, self::CANNOT_MODIFY_PROTECTED);
+        }
+    }
+
+    /**
+     * §9.3's property, where the resource is one that has it.
+     *
+     * **Asked for by name only.** RFC 4918 §14.2 says what `DAV:allprop`
+     * covers: "Specifies that all names and values of dead properties and the
+     * live properties defined by this document existing on the resource are
+     * to be returned." A property this memo defines is neither of those, and
+     * §9.3 — unlike §9.1 and §9.2, which each carry the sentence — says
+     * nothing to widen it. {@see PropFindResult::wasNamed()} is what keeps
+     * that, and counts both a `DAV:include` and a `DAV:propname` request as
+     * naming one, so nothing is hidden from a client that asks.
+     *
+     * The value is never set to anything a client wrote: §9.3 has "Protected:
+     * This property MUST be protected, as only the server can update the
+     * value", which is kept where every other protected name is kept
+     * ({@see \DavServices\Dav\Property\ProtectedProperties}).
+     */
+    private function publishTheTag(PropFindResult $result): void
+    {
+        if (!$result->wasNamed(self::SCHEDULE_TAG)) {
+            return;
+        }
+
+        $tag = $this->tagAt($result->path());
+
+        if ($tag !== null) {
+            $result->set(self::SCHEDULE_TAG, $tag);
+        }
     }
 
     /**
