@@ -392,6 +392,11 @@ final class AclTest extends TestCase
      * when asked directly announces nothing at all. `Plugin\Principals` says
      * the same class, so this is asked of a server that has **only** this
      * one.
+     *
+     * **Nobody is signed in here, so the answer is a refusal** — since
+     * RFC 3744 §3.1's `MUST` was kept, `OPTIONS` on a resource needs
+     * `DAV:read` — and it carries the header all the same, which is what
+     * RFC 4918 §10.1 asks of "all OPTIONS responses".
      */
     public function testAServerWithThisPluginSaysItIsOfClassThree(): void
     {
@@ -403,7 +408,10 @@ final class AclTest extends TestCase
 
         $server->onMethod('OPTIONS', $options(...));
 
-        self::assertSame('1, 3, access-control', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
+        $response = $server->handle(new Request('OPTIONS', '/'));
+
+        self::assertSame(403, $response->status());
+        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
     }
 
     /**

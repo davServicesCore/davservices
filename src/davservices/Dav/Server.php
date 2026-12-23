@@ -17,6 +17,7 @@ use Closure;
 use DavServices\Dav\Event\AfterMethod;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\ExceptionRaised;
+use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Precondition\RequestConditions;
 use DavServices\Event\EventEmitter;
 use DavServices\Exception\BadRequest;
@@ -72,6 +73,25 @@ final class Server
      * stores films raises it, and `null` lifts it altogether.
      */
     public const DEFAULT_MAXIMUM_UPLOAD_BYTES = 10_485_760;
+
+    /**
+     * The method a client discovers everything else with.
+     *
+     * Read as it arrived, which is how this server dispatches and what
+     * RFC 9110 §9.1 asks for: "The method token is case-sensitive because it
+     * might be used as a gateway to object-based systems with case-sensitive
+     * method names."
+     */
+    private const DISCOVERY = 'OPTIONS';
+
+    /**
+     * The method whose registration is itself a compliance class.
+     *
+     * {@see Method\MkCol} reads an extended body whenever one arrives, so a
+     * server that has the handler supports RFC 5689 and one that has not does
+     * not. There is nothing else to ask.
+     */
+    private const EXTENDED = 'MKCOL';
 
     /** @var array<string, Closure(Request): Response> */
     private array $handlers = [];
@@ -397,6 +417,42 @@ final class Server
     }
 
     /**
+     * What this server says it supports, asked of every plugin.
+     *
+     * {@see Method\Options} answers a request with it, and
+     * {@see self::sayWhatIsSupported()} puts it on the answers that method
+     * never gave. It is raised here rather than in either of them because
+     * both need the same two facts, and both read them off the register this
+     * class keeps: the class `1` a server is by being a WebDAV server at all
+     * (RFC 4918 §18.1), and the `extended-mkcol` of one that has the `MKCOL`
+     * handler. Whether this server answers the method is a question the one
+     * caller that can be there without it asks for itself.
+     *
+     * **Everything beyond those two is somebody else's to claim** — the lock
+     * plugin names class `2`, access control `3` and `access-control`, CalDAV
+     * `calendar-access` — and a server without them names none of it
+     * (R-HTTP-11).
+     */
+    public function whatIsSupported(Request $request): OptionsRequested
+    {
+        $event = new OptionsRequested($request);
+
+        $event->allowMethod(self::DISCOVERY, ...$this->methods());
+        $event->addCompliance('1');
+
+        // **RFC 5689 §3.1 wants the token "on any URI that supports use of
+        // the extended MKCOL method"**, and what makes that true here is that
+        // a handler is registered at all. Without it a client never offers to
+        // create an address book or a calendar; with it on a server that
+        // answers `501` it would send a body nothing reads.
+        if (in_array(self::EXTENDED, $this->methods(), true)) {
+            $event->addCompliance('extended-mkcol');
+        }
+
+        return $this->events->emit($event);
+    }
+
+    /**
      * Answers one request.
      *
      * Nothing thrown below this line reaches the caller: whatever happens, a
@@ -407,7 +463,7 @@ final class Server
         try {
             return $this->answer($request);
         } catch (Throwable $failure) {
-            $answer = $this->sayWhatIsAllowed($request, $this->answerFailure($request, $failure));
+            $answer = $this->sayWhatIsOwed($request, $this->answerFailure($request, $failure));
 
             return $this->afterTheMethod($request, $answer);
         }
@@ -440,6 +496,77 @@ final class Server
         } catch (Throwable) {
             return $response;
         }
+    }
+
+    /**
+     * The header fields an answer owes whoever asked, whichever way it came
+     * about.
+     *
+     * Both of them are duties a memo lays on **every** answer to a method and
+     * not on the ones the method itself gave, so both are discharged here,
+     * where the answer a handler built and the answer a refusal above it
+     * became pass alike.
+     */
+    private function sayWhatIsOwed(Request $request, Response $response): Response
+    {
+        return $this->sayWhatIsSupported($request, $this->sayWhatIsAllowed($request, $response));
+    }
+
+    /**
+     * Says what the server supports, where an `OPTIONS` answer does not.
+     *
+     * **RFC 4918 §10.1: "All DAV-compliant resources MUST return the DAV
+     * header with compliance-class "1" on all OPTIONS responses."** On *all*
+     * of them — and §18.2 says the same of class 2 in the same words ("on all
+     * responses to the OPTIONS method"), RFC 3744 §7.2 of `access-control`
+     * ("from an OPTIONS request on any resource implemented by that server"),
+     * RFC 5689 §3.1 of `extended-mkcol`. Not one of the four is qualified by
+     * the answer having been a success, and since RFC 3744 §3.1 made the read
+     * privilege control the method, the refusal above it is an answer to it
+     * as surely as the `200` below.
+     *
+     * It belongs here for the reason {@see self::sayWhatIsAllowed()} gives of
+     * itself: the method builds the one answer it gives, and a plugin may
+     * refuse or answer a request before any method runs. What a client reads
+     * off the field is what the **server** supports, which is why a refusal
+     * can carry it whole and tell a stranger nothing about the resource it
+     * was refused — while `Allow`, which RFC 9110 §10.2.1 has listing "the
+     * set of methods advertised as supported by the target resource", is
+     * exactly what §3.1 withholds.
+     *
+     * **A server that does not answer the method promises nothing.** Class 1
+     * is claimed on the strength of a registered handler, so a `501` for a
+     * method nobody registered goes out bare rather than carrying a promise
+     * about a protocol this server has not been given the means to speak.
+     *
+     * **An answer that says it already is left alone**, which is every
+     * `OPTIONS` the method itself answered: the field is built there from the
+     * same event, and asking the plugins twice would raise it twice for one
+     * request.
+     *
+     * **And a plugin that fails while naming what it keeps does not take the
+     * answer with it.** The reading is {@see self::afterTheMethod()}'s and
+     * the reason {@see self::handle()}'s own promise, that nothing thrown
+     * below it reaches the caller: this runs on the path that answers a
+     * failure, so a throw of its own would be the one thing that got out.
+     * What a client loses by it is a header; what it would lose is the
+     * answer.
+     */
+    private function sayWhatIsSupported(Request $request, Response $response): Response
+    {
+        if ($request->method() !== self::DISCOVERY
+            || $response->headers()->has('DAV')
+            || !in_array(self::DISCOVERY, $this->methods(), true)) {
+            return $response;
+        }
+
+        try {
+            $compliance = $this->whatIsSupported($request)->compliance();
+        } catch (Throwable) {
+            return $response;
+        }
+
+        return $response->withHeader('DAV', implode(', ', $compliance));
     }
 
     /**
@@ -543,7 +670,7 @@ final class Server
             $response = $this->invoke($request);
         }
 
-        $response = $this->sayWhatIsAllowed($request, $response);
+        $response = $this->sayWhatIsOwed($request, $response);
 
         return $this->events->emit(new AfterMethod($request, $response))->response();
     }

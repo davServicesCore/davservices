@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace DavServices\Dav\Method;
 
-use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Server;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
@@ -32,6 +31,12 @@ use DavServices\Http\Response;
  * built without the lock plugin says nothing about class 2, and a client then
  * never asks it for something it cannot do.
  *
+ * **What the header says is asked of {@see Server::whatIsSupported()} rather
+ * than worked out here**, because RFC 4918 §10.1 owes it "on all OPTIONS
+ * responses" and this method builds only the one it answers itself: since
+ * RFC 3744 §3.1 made the read privilege control the method, a refusal above
+ * it is an answer to it too, and that one the server finishes.
+ *
  * Registered like any other method:
  *
  *     $options = new Options($server);
@@ -39,15 +44,6 @@ use DavServices\Http\Response;
  */
 final class Options
 {
-    /**
-     * The method whose registration is itself a compliance class.
-     *
-     * {@see MkCol} reads an extended body whenever one arrives, so a server
-     * that has the handler supports RFC 5689 and one that has not does not.
-     * There is nothing else to ask.
-     */
-    private const EXTENDED = 'MKCOL';
-
     public function __construct(private readonly Server $server)
     {
     }
@@ -61,26 +57,7 @@ final class Options
      */
     public function __invoke(Request $request): Response
     {
-        $event = new OptionsRequested($request);
-
-        // The server answers OPTIONS itself, and is class 1 by being a WebDAV
-        // server at all (RFC 4918 §18.1). Everything beyond that is somebody
-        // else's to claim.
-        $event->allowMethod('OPTIONS', ...$this->server->methods());
-        $event->addCompliance('1');
-
-        // **Except this one, which belongs to the method rather than to a
-        // plugin.** RFC 5689 §3.1 makes the token owed "on any URI that
-        // supports use of the extended MKCOL method", and the `MKCOL` this
-        // library ships is the extended one — so what makes the promise true
-        // is that a handler is registered at all. Without it a client never
-        // offers to create an address book or a calendar; with it on a server
-        // that answers `501` it would send a body nothing reads.
-        if (in_array(self::EXTENDED, $this->server->methods(), true)) {
-            $event->addCompliance('extended-mkcol');
-        }
-
-        $answered = $this->server->events()->emit($event);
+        $answered = $this->server->whatIsSupported($request);
 
         return (new Response(200))
             ->withHeader('DAV', implode(', ', $answered->compliance()))

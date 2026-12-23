@@ -195,6 +195,15 @@ final class Acl
     private const READING = [
         'GET' => '{DAV:}read',
         'HEAD' => '{DAV:}read',
+        // **§3.1: "Additionally, the read privilege MUST control the OPTIONS
+        // method."** The sentence is tacked on to a privilege about "methods
+        // that return information about the state of the resource", and what
+        // `OPTIONS` returns of that is the `Allow` of RFC 9110 §10.2.1 — "the
+        // set of methods advertised as supported by the target resource".
+        // Appendix B, which is normative, pairs the method with `DAV:read` in
+        // its table and says what the pairing comes to: "Note that the
+        // privileges listed, if denied, MUST cause access to be denied."
+        'OPTIONS' => '{DAV:}read',
         'PROPFIND' => '{DAV:}read',
         'REPORT' => '{DAV:}read',
         // A `COPY` reads its source — that is what its request target is —
@@ -211,6 +220,17 @@ final class Acl
      * for what it needs and why `UNLOCK` needs nothing.
      */
     private const TAKING_A_LOCK = 'LOCK';
+
+    /**
+     * The one reading method that may also be asked of nothing at all.
+     */
+    private const DISCOVERY = 'OPTIONS';
+
+    /**
+     * What a client puts in place of a resource to ask about the server
+     * itself (RFC 9110 §7.1).
+     */
+    private const THE_SERVER_ITSELF = '*';
 
     private readonly Privilege $privileges;
 
@@ -361,6 +381,22 @@ final class Acl
         $this->identities = null;
 
         $method = $event->request()->method();
+
+        // **RFC 9110 §9.3.7: "An OPTIONS request with an asterisk ("*") as
+        // the request target (Section 7.1) applies to the server in general
+        // rather than to a specific resource."** A privilege is held on a
+        // resource, and RFC 3744's Appendix B says of its whole table:
+        // "Privileges required refer to the current resource being processed
+        // unless otherwise specified" — of which this request names none. A
+        // server that asked for `DAV:read` on its root instead would put
+        // §7.2's discovery behind a privilege on a resource the client never
+        // asked about. The target is read rather than the path it resolves
+        // to, because `*` resolves to the root like any other target and this
+        // is the one method it means something else for.
+        if ($method === self::DISCOVERY && $event->request()->target() === self::THE_SERVER_ITSELF) {
+            return;
+        }
+
         $needed = self::READING[$method] ?? null;
 
         if ($needed !== null) {
