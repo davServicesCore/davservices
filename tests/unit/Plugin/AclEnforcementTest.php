@@ -502,13 +502,21 @@ final class AclEnforcementTest extends TestCase
     }
 
     /**
-     * A method that neither reads nor writes — `OPTIONS` describes the
-     * server, not the resource — passes the guard without a question being
-     * asked at all.
+     * A method whose privilege depends on **which** path it touches —
+     * `PROPPATCH` is RFC 3744 §3.3's `DAV:write-properties` on the properties
+     * it names — passes this guard without a question being asked at all,
+     * and is asked at the seam that knows what it touches.
+     *
+     * It used to be `OPTIONS` standing here, on the reading that the method
+     * "describes the server, not the resource". §3.1 refutes it in a sentence
+     * — "Additionally, the read privilege MUST control the OPTIONS method" —
+     * and RFC 9110 §10.2.1 says what of the resource the answer describes:
+     * `Allow` lists "the set of methods advertised as supported by the target
+     * resource".
      */
     public function testAMethodThatAsksAboutNothingIsNotGuarded(): void
     {
-        $this->plugin([])->guardTheRequest(new BeforeMethod(new Request('OPTIONS', '/calendars/work.ics')));
+        $this->plugin([])->guardTheRequest(new BeforeMethod(new Request('PROPPATCH', '/calendars/work.ics')));
 
         self::expectNotToPerformAssertions();
     }
@@ -596,6 +604,12 @@ final class AclEnforcementTest extends TestCase
      * The plugin on a server of its own, with Alice signed in and holding
      * what the test says she holds.
      *
+     * The request it is primed with is `OPTIONS *`, which asks about the
+     * server rather than about a resource (RFC 9110 §9.3.7) and so is the one
+     * request the guard passes without asking the resolver anything. Until
+     * RFC 3744 §3.1's `MUST` was kept, `OPTIONS` on a path did the same, and
+     * these cases were green on the strength of the gap.
+     *
      * @param array<string, list<string>> $granted What Alice holds, by path
      * @param array<string, array<string, list<string>>> $others What anybody
      *                                                           else holds,
@@ -618,7 +632,7 @@ final class AclEnforcementTest extends TestCase
         $acl = new Acl($server, new ArrayPrivilegeResolver([self::ALICE => $granted, ...$others]));
 
         $acl->register(new Report($server));
-        $acl->guardTheRequest(new BeforeMethod(new Request('OPTIONS', '/calendars/work.ics')));
+        $acl->guardTheRequest(new BeforeMethod(new Request('OPTIONS', '*')));
 
         return $acl;
     }
