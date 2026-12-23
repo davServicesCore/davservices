@@ -26,10 +26,15 @@ use InvalidArgumentException;
  * than a walk. That is more than tidiness: a `PROPFIND` over two hundred
  * members asks this two hundred times.
  *
- * **What was granted and what it reaches are both kept**, because two
- * properties ask two different questions of the same set. `DAV:acl` reports
- * the entries as somebody wrote them; `DAV:current-user-privilege-set`
- * reports what they come to.
+ * **What was granted, what it reaches, and what of that may be written down
+ * are all three kept**, because three questions are asked of the same set.
+ * `DAV:acl` reports the entries as somebody wrote them (§5.5); a guard asks
+ * what they reach (§5.4.1 reaches an abstract `DAV:read-acl` through
+ * `DAV:read`); and `DAV:current-user-privilege-set` reports what of that "may
+ * be set on this resource" (§5.4), which leaves the abstract ones out. The
+ * third list is not the second with a filter in front of it: `has()` is asked
+ * once per resource of a listing, and a walk of the tree there would undo
+ * what flattening once bought.
  *
  * **An empty set is "no access", and it is a proper answer** (R-PRIV-03): a
  * request from nobody in particular gets one, and every check reads it as a
@@ -40,10 +45,12 @@ final class PrivilegeSet
     /**
      * @param list<string> $granted
      * @param list<string> $flattened
+     * @param list<string> $settable
      */
     private function __construct(
         private readonly array $granted,
         private readonly array $flattened,
+        private readonly array $settable,
     ) {
     }
 
@@ -54,7 +61,7 @@ final class PrivilegeSet
      */
     public static function nothing(): self
     {
-        return new self([], []);
+        return new self([], [], []);
     }
 
     /**
@@ -66,12 +73,25 @@ final class PrivilegeSet
      *                                  request would go through on a
      *                                  permission nobody could have revoked —
      *                                  it being in no list, no report and no
-     *                                  tree
+     *                                  tree. **Or if it is abstract**, which
+     *                                  RFC 3744 §5.3 says twice over: "An
+     *                                  abstract privilege MUST NOT be used in
+     *                                  an ACE for that resource. Servers MUST
+     *                                  fail an attempt to set an abstract
+     *                                  privilege." This is the one door such a
+     *                                  grant could come through, and a server
+     *                                  that took it would write the name into
+     *                                  a `DAV:grant` against §5.5.2 and report
+     *                                  it against §5.4 — so it fails here,
+     *                                  where the deployment that wrote the
+     *                                  rule can still be told which name was
+     *                                  wrong
      */
     public static function of(Privilege $tree, string ...$names): self
     {
         $granted = [];
         $flattened = [];
+        $settable = [];
 
         foreach ($names as $name) {
             $privilege = $tree->find($name);
@@ -80,14 +100,24 @@ final class PrivilegeSet
                 throw new InvalidArgumentException(sprintf('No privilege "%s" is granted by this server.', $name));
             }
 
+            if ($privilege->isAbstract()) {
+                throw new InvalidArgumentException(
+                    sprintf('The privilege "%s" is abstract and may not be granted to anybody.', $name),
+                );
+            }
+
             self::addOnce($granted, $name);
 
             foreach ($privilege->flattened() as $reached) {
                 self::addOnce($flattened, $reached);
             }
+
+            foreach ($privilege->settable() as $reached) {
+                self::addOnce($settable, $reached);
+            }
         }
 
-        return new self($granted, $flattened);
+        return new self($granted, $flattened, $settable);
     }
 
     /**
@@ -121,14 +151,35 @@ final class PrivilegeSet
     }
 
     /**
-     * Everything that comes to, aggregates and all — which is what
-     * `DAV:current-user-privilege-set` reports.
+     * Everything this comes to, aggregates and all — which is what every
+     * guard asks.
      *
      * @return list<string>
      */
     public function flattened(): array
     {
         return $this->flattened;
+    }
+
+    /**
+     * What of that may be written down — which is what
+     * `DAV:current-user-privilege-set` reports (RFC 3744 §5.4).
+     *
+     * **It is narrower than {@see self::flattened()} by exactly the abstract
+     * privileges**, and §5.4.1 prints both halves in one paragraph: khare,
+     * granted `DAV:read` alone, "can read the ACL property" through the
+     * abstract `DAV:read-acl` that privilege contains, and yet `DAV:read-acl`
+     * is "not listed in the value of DAV:current-user-privilege-set, since
+     * (for this example) they are abstract privileges".
+     *
+     * Nothing this server ships is abstract, so for every tree but a
+     * deployment's own this is {@see self::flattened()} to the name.
+     *
+     * @return list<string>
+     */
+    public function settable(): array
+    {
+        return $this->settable;
     }
 
     /**
@@ -142,6 +193,7 @@ final class PrivilegeSet
     {
         $granted = $this->granted;
         $flattened = $this->flattened;
+        $settable = $this->settable;
 
         foreach ($other->granted as $name) {
             self::addOnce($granted, $name);
@@ -151,7 +203,11 @@ final class PrivilegeSet
             self::addOnce($flattened, $name);
         }
 
-        return new self($granted, $flattened);
+        foreach ($other->settable as $name) {
+            self::addOnce($settable, $name);
+        }
+
+        return new self($granted, $flattened, $settable);
     }
 
     /**

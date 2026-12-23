@@ -134,7 +134,18 @@ final class Privilege
      * `DAV:write` is a privilege RFC 3744 §3.2 defines in its own right, and
      * an administrator who means to grant it should be able to write it down
      * rather than list its four. The flag is here for a deployment or an
-     * extension that needs one.
+     * extension that needs one — §3 gives the use: "if a server is incapable
+     * of separating the read resource capability from the read ACL
+     * capability, it can still model the DAV:read and DAV:read-acl privileges
+     * defined in this specification by declaring them abstract, and containing
+     * them within a non-abstract aggregate privilege".
+     *
+     * **Setting it means something since 23.12.2026.** Until then it was
+     * written into `DAV:supported-privilege-set` and nothing else:
+     * {@see PrivilegeSet::of()} took such a name like any other, and both of
+     * the properties §5.4 and §5.5.2 govern went on reporting it. RFC 6638 §6
+     * forbids the flag outright for the scheduling privileges, so nothing
+     * this server ships carries it.
      */
     public function isAbstract(): bool
     {
@@ -174,6 +185,9 @@ final class Privilege
      * client reading that is being shown the shape of what this server
      * grants.
      *
+     * This is what a guard asks, abstract privileges and all; what a report
+     * may name is {@see self::settable()}.
+     *
      * @return list<string>
      */
     public function flattened(): array
@@ -182,6 +196,40 @@ final class Privilege
 
         foreach ($this->aggregates as $child) {
             foreach ($child->flattened() as $name) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The same walk, leaving out everything that is abstract.
+     *
+     * **What a privilege reaches and what may be written down are two
+     * lists**, and RFC 3744 §5.4 is where they part company: "If the current
+     * user is granted a specific privilege, that privilege must belong to the
+     * set of privileges that may be set on this resource. Therefore, each
+     * element in the DAV:current-user-privilege-set property MUST identify a
+     * non-abstract privilege from the DAV:supported-privilege-set property."
+     *
+     * An abstract one is still **reached** — §5.4.1 grants khare `DAV:read`
+     * alone and says he "can read the ACL property" through the abstract
+     * `DAV:read-acl` it contains — so {@see self::flattened()} is what a guard
+     * asks and this is what a report may name.
+     *
+     * The same list answers §5.5.2 for `DAV:acl`, which "MUST only contain
+     * non-abstract elements specified in the DAV:supported-privilege-set of
+     * that resource".
+     *
+     * @return list<string>
+     */
+    public function settable(): array
+    {
+        $names = $this->isAbstract ? [] : [$this->name];
+
+        foreach ($this->aggregates as $child) {
+            foreach ($child->settable() as $name) {
                 $names[] = $name;
             }
         }

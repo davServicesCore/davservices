@@ -43,6 +43,14 @@ use DavServices\Exception\NotFound;
  * **Nobody in particular holds nothing** (R-PRIV-03): a null principal is
  * answered with an empty set, not with a guess and not with an error.
  *
+ * **An abstract privilege cannot be handed over here.** RFC 3744 §5.3: "An
+ * abstract privilege MUST NOT be used in an ACE for that resource. Servers
+ * MUST fail an attempt to set an abstract privilege." A deployment that has
+ * marked one abstract and then grants it is told so by
+ * {@see PrivilegeSet::of()}, which is the only way a set can be built — and
+ * told at the rule rather than by a client reading a `DAV:acl` it should
+ * never have been shown.
+ *
  * **Asking twice gives the same answer** (R-PRIV-02). The resolution has no
  * side effects, and within one request it is memoised — see
  * {@see MemoizingPrivilegeResolver}, which any implementation may be wrapped

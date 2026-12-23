@@ -87,6 +87,9 @@ use DavServices\Xml\Element;
  * **`DAV:current-user-privilege-set` is everything the asker may do** (§5.4),
  * aggregates and all: a client greys out the buttons it must not offer from
  * this, and reporting only what was granted by name would hide half of it.
+ * All but the abstract ones, that is — §5.4 asks each element to "identify a
+ * non-abstract privilege", and §5.4.1 keeps the two apart: one is held and
+ * not named.
  *
  * **`DAV:acl` is the other direction** (§5.5), and reports the entries as
  * somebody wrote them rather than what they come to — an administrator
@@ -1079,12 +1082,22 @@ final class Acl
      * {@see self::describe()} has to work it out anyway to answer §3.7's
      * question, and a second walk would be a second resolver call per
      * resource of a listing.
+     *
+     * **An abstract privilege is held and not named** (§5.4): "each element in
+     * the DAV:current-user-privilege-set property MUST identify a non-abstract
+     * privilege from the DAV:supported-privilege-set property". §5.4.1 shows
+     * the two apart — khare, granted `DAV:read`, "can read the ACL property"
+     * through the abstract `DAV:read-acl` it contains, and the property
+     * carries `DAV:read` alone. Which is why this reads
+     * {@see PrivilegeSet::settable()} and every guard goes on reading
+     * {@see PrivilegeSet::has()}; until 23.12.2026 both read the same list and
+     * this server printed the answer §5.4.1 prints as wrong.
      */
     private static function whatTheAskerMayDo(PrivilegeSet $held): Element
     {
         $answer = new Element(self::CURRENT_USER);
 
-        foreach ($held->flattened() as $name) {
+        foreach ($held->settable() as $name) {
             $answer->append(self::holding('{DAV:}privilege', $name));
         }
 

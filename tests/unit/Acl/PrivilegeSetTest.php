@@ -36,9 +36,11 @@ use PHPUnit\Framework\TestCase;
  * as a refusal rather than as a missing answer.
  *
  * **What was granted and what that reaches are both kept.** `DAV:acl` reports
- * the entries as somebody wrote them, while
- * `DAV:current-user-privilege-set` reports what they come to — the same set
- * answering two different questions.
+ * the entries as somebody wrote them, while every guard asks what they come
+ * to — the same set answering two different questions. A third question,
+ * which of those may be named in `DAV:current-user-privilege-set` (§5.4),
+ * is asked in {@see AnAbstractPrivilegeNobodyRefusedTest}: until 23.12.2026
+ * this set answered it with the reached list, abstract privileges and all.
  *
  * **A name that is in no tree is refused** rather than kept. A set holding a
  * privilege this server does not grant would answer `has()` for it and let a
@@ -113,9 +115,8 @@ final class PrivilegeSetTest extends TestCase
 
     /**
      * **Two questions, one set.** `DAV:acl` reports what was granted, as
-     * somebody wrote it; `DAV:current-user-privilege-set` reports what that
-     * comes to. Keeping only the second would lose what an administrator
-     * actually put in the list.
+     * somebody wrote it; a guard asks what that comes to. Keeping only the
+     * second would lose what an administrator actually put in the list.
      */
     public function testKeepsWhatWasGrantedApartFromWhatItReaches(): void
     {
