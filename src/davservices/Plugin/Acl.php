@@ -14,9 +14,12 @@ declare(strict_types=1);
 namespace DavServices\Plugin;
 
 use DavServices\Acl\GroupResolver;
+use DavServices\Acl\IAclWriter;
 use DavServices\Acl\IPrivilegeResolver;
 use DavServices\Acl\IPrivileges;
+use DavServices\Acl\Method\Acl as AclMethod;
 use DavServices\Acl\Privilege;
+use DavServices\Acl\PrivilegesDefinedHere;
 use DavServices\Acl\PrivilegeSet;
 use DavServices\Acl\Report\AclPrincipalPropSet;
 use DavServices\Acl\Report\PrincipalMatch;
@@ -312,6 +315,20 @@ final class Acl
     private const TAKING_A_LOCK = 'LOCK';
 
     /**
+     * And `ACL`, which writes the one property no write seam of this library
+     * carries: `DAV:acl` is protected, so nothing reaches
+     * {@see PropertiesChanging}, and §3.8 gives it a privilege of its own —
+     * "The DAV:write-acl privilege controls use of the ACL method to modify
+     * the DAV:acl property of the resource."
+     */
+    private const CHANGING_THE_LIST = 'ACL';
+
+    /**
+     * What §3.8 asks of whoever changes it.
+     */
+    private const WRITING_THE_LIST = '{DAV:}write-acl';
+
+    /**
      * The one reading method that may also be asked of nothing at all.
      */
     private const DISCOVERY = 'OPTIONS';
@@ -349,6 +366,15 @@ final class Acl
      *                                   principals — there are then no groups
      *                                   to be in, and the recursion is empty
      *                                   rather than missing
+     * @param IAclWriter|null $aclWriter Where an `ACL` request ends up
+     *                                   (§8.1). **Null switches the method
+     *                                   off**, and that is the honest
+     *                                   default: a deployment whose rights
+     *                                   live somewhere it does not
+     *                                   administer has nowhere to put a
+     *                                   change, and a method that took the
+     *                                   request and dropped it would be worse
+     *                                   than one that says `501`
      */
     public function __construct(
         private readonly Server $server,
@@ -356,6 +382,7 @@ final class Acl
         ?Privilege $privileges = null,
         private readonly bool $unreadableIsNotFound = false,
         private readonly ?GroupResolver $groups = null,
+        private readonly ?IAclWriter $aclWriter = null,
     ) {
         $this->privileges = $privileges ?? Privilege::standard();
     }
@@ -422,6 +449,35 @@ final class Acl
         $events->on(PrivilegeNeeded::class, $this->sayWhatIsMissing(...));
 
         $this->answerTheReportsItOwes($report);
+        $this->answerTheMethodItOwes();
+    }
+
+    /**
+     * §8.1's `ACL`, where this plugin was given somewhere to put the list.
+     *
+     * **Registered here rather than by the application**, for the same reason
+     * the five reports are: §7.2's `access-control` "MUST indicate that the
+     * server supports all MUST level requirements and REQUIRED features
+     * specified in this document", and §8.1's method is one of them. A
+     * deployment that could switch access control on and leave the method
+     * unregistered would be announcing something it does not do.
+     *
+     * **And left unregistered where there is no writer**, which is the other
+     * half of the same honesty: `ACL` then answers `501` as it always did.
+     * ⚠ §7.2's field still goes out in that case, which is the untruth this
+     * slice does not yet close — it waits on the rest of §8.1.1's conditions,
+     * because announcing support for a half-built method would only be a
+     * different untruth.
+     */
+    private function answerTheMethodItOwes(): void
+    {
+        if ($this->aclWriter === null) {
+            return;
+        }
+
+        $acl = new AclMethod($this->server, $this->aclWriter, $this->privileges);
+
+        $this->server->onMethod(self::CHANGING_THE_LIST, $acl(...));
     }
 
     /**
@@ -513,6 +569,25 @@ final class Acl
 
         if ($method === self::TAKING_A_LOCK) {
             $this->guardTakingALock($this->server->path($event->request()));
+
+            return;
+        }
+
+        // **§3.8, and a `403` whatever R-ACL-06 is set to.** That choice is
+        // about a refusal *to read*; a client writing an access control list
+        // plainly knows the resource is there, so a `404` would be a lie it
+        // could see through. {@see self::refuseUnlessAllowed()} is therefore
+        // the one asked rather than {@see self::refusalToRead()}.
+        //
+        // Asked here rather than in {@see \DavServices\Acl\Method\Acl}, with
+        // every other check of this library, for the reason R-ACL-05 gives:
+        // a write that could only be caught inside a method class would mean
+        // a missing seam. And asked for every path alike, whether anything is
+        // there or not — a resolver answers an unknown path an empty set
+        // (R-PRIV-04) — so the method's `404` is only ever seen by somebody
+        // who may write the list.
+        if ($method === self::CHANGING_THE_LIST) {
+            $this->refuseUnlessAllowed($this->server->path($event->request()), self::WRITING_THE_LIST);
         }
     }
 
@@ -1032,20 +1107,19 @@ final class Acl
      * > This is a protected property that identifies the privileges defined
      * > for the resource.
      *
-     * Almost every resource has nothing of its own, and for those this is what
-     * the server grants everywhere. A node that says otherwise is asked, which
-     * is how RFC 6638 §6's scheduling privileges reach the Inbox and Outbox
-     * "on which they are defined" without this layer knowing what either is —
-     * see {@see IPrivileges}.
+     * Which tree that is, is {@see PrivilegesDefinedHere}'s one question, and
+     * it is asked there rather than here because
+     * {@see \DavServices\Acl\Method\Acl} asks the same one: §5.5.2 lets an
+     * `ACL` request name only privileges "specified in the
+     * DAV:supported-privilege-set of that resource", so two places that
+     * disagreed would offer a client a privilege in this report and refuse it
+     * in the method. See {@see IPrivileges} for the node's half of it.
      */
     private function supported(INode $node): Element
     {
         $supported = new Element(self::SUPPORTED);
-        $privileges = $node instanceof IPrivileges
-            ? $node->privilegesDefinedHere($this->privileges)
-            : $this->privileges;
 
-        $supported->append(self::describedTree($privileges));
+        $supported->append(self::describedTree(PrivilegesDefinedHere::of($node, $this->privileges)));
 
         return $supported;
     }
