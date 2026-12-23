@@ -30,8 +30,11 @@ use DavServices\Xml\Element;
  * what the person is called and how else to reach them.
  *
  * **One property is offered here, one is answered but never offered, and one
- * this node cannot know.** `DAV:displayname` came from the backend with the
- * principal, so the node has it and offers it like any other.
+ * this node cannot know.** **`DAV:displayname` is always offered and never
+ * empty**, which is RFC 3744 §4's "A principal MUST have a non-empty
+ * DAV:displayname property": the backend's answer where there is one, and the
+ * member name where nobody has said — see {@see displayName()} for why that
+ * floor is a floor and not a remedy.
  * **`DAV:principal-URL` it cannot know**: a node knows its name and nothing
  * about where it hangs ({@see INode}), and a node that guessed at its own URL
  * would send clients to a place that does not answer.
@@ -132,8 +135,10 @@ final class Principal implements INode, IProperties, IResourceType
     /**
      * What this principal offers as a property of its own.
      *
-     * A principal nobody named offers nothing at all: the list is what there
-     * is rather than what there could be.
+     * **There is no principal of which this list is empty**: RFC 3744 §4 has
+     * every one of them carry a non-empty `DAV:displayname`, and
+     * {@see displayName()} is what makes that true of a principal the backend
+     * did not name.
      *
      * `DAV:alternate-URI-set` is **not** here although
      * {@see properties()} answers it, and the class comment says why: this
@@ -145,15 +150,11 @@ final class Principal implements INode, IProperties, IResourceType
      */
     public function propertyNames(): array
     {
-        return $this->principal->displayName() === null ? [] : [self::DISPLAY_NAME];
+        return [self::DISPLAY_NAME];
     }
 
     /**
      * What it was given, for the names that were asked about.
-     *
-     * A principal nobody named is **left out** rather than answered with
-     * null: null is a value a property may hold, and "nothing here" is a
-     * different answer from "this is empty".
      *
      * @param list<string> $names
      *
@@ -162,10 +163,9 @@ final class Principal implements INode, IProperties, IResourceType
     public function properties(array $names): array
     {
         $answers = [];
-        $displayName = $this->principal->displayName();
 
-        if ($displayName !== null && in_array(self::DISPLAY_NAME, $names, true)) {
-            $answers[self::DISPLAY_NAME] = $displayName;
+        if (in_array(self::DISPLAY_NAME, $names, true)) {
+            $answers[self::DISPLAY_NAME] = $this->displayName();
         }
 
         if (in_array(self::ALTERNATE_URIS, $names, true)) {
@@ -173,6 +173,42 @@ final class Principal implements INode, IProperties, IResourceType
         }
 
         return $answers;
+    }
+
+    /**
+     * **What this principal is called, which is never nothing** (RFC 3744 §4:
+     * "A principal MUST have a non-empty DAV:displayname property").
+     *
+     * **Whoever knows keeps the word.** Where the backend answered, that is
+     * the answer; a server that put a login over a chosen name would be doing
+     * the very thing §1 asks it to remedy.
+     *
+     * **An empty answer is nobody having answered.** §4 does not ask for the
+     * property but for a *non-empty* one, and a value of spaces is no more
+     * "suitable for presentation to a user" (RFC 4918 §15.2) than no value
+     * is — a backend reading an attribute that exists and is blank has said
+     * nothing about the person. Only the emptiness is tested, never the
+     * tidiness: a name of `0` is a name, and the spaces around a real one are
+     * a deployment's business, §15.2's value being "Any text."
+     *
+     * **And the floor is the member name**, the one name this server does
+     * know for this principal. §15.2 asks that the value "SHOULD have the
+     * same value independent of the Request-URI used to retrieve it", which
+     * holds: it is the principal's own name, not a reading of the path that
+     * reached it. {@see PrincipalInfo} refuses an empty one, which is what
+     * leaves this floor non-empty.
+     *
+     * **It is a floor and not a remedy.** §1's own example is
+     * `http://www.example.com/u/256432`, so a deployment whose member names
+     * read like that gains a name no more human-readable than its URL was.
+     * §4's MUST is kept either way, and §1's purpose stays where only a
+     * deployment can serve it.
+     */
+    private function displayName(): string
+    {
+        $given = $this->principal->displayName();
+
+        return $given === null || trim($given) === '' ? $this->principal->name() : $given;
     }
 
     /**

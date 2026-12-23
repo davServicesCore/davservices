@@ -672,9 +672,8 @@ final class SharingPostTest extends TestCase
             $this->server(
                 $calendar,
                 'principals/alice',
-                'Alice',
-                NotificationCollection::of($eric),
-                self::aDirectory(),
+                ericsNotifications: NotificationCollection::of($eric),
+                calendarUsers: self::aDirectory(),
             ),
             '<CS:set>' . self::ERIC . '<CS:read/></CS:set>',
         );
@@ -704,9 +703,8 @@ final class SharingPostTest extends TestCase
             $this->server(
                 $calendar,
                 'principals/alice',
-                'Alice',
-                NotificationCollection::of($eric),
-                new MemoryCalendarUserBackend(
+                ericsNotifications: NotificationCollection::of($eric),
+                calendarUsers: new MemoryCalendarUserBackend(
                     ['eric' => ['mailto:eric@example.com']],
                     principalsAt: 'mailto:principals/',
                 ),
@@ -1200,23 +1198,30 @@ final class SharingPostTest extends TestCase
     /**
      * §6.18 makes the sharer's `CS:common-name` optional — "In some cases
      * servers might have directory information that includes only the common
-     * name" — so a principal nobody named is named by address alone rather
-     * than with an empty element.
+     * name" — so a sharer whose node answers no `DAV:displayname` is named by
+     * address alone rather than with an empty element.
+     *
+     * **The node has to be a deployment's own**, since 23.12.2026: RFC 3744
+     * §4 has every principal carry a non-empty `DAV:displayname`, so
+     * {@see \DavServices\Acl\Principal} answers its member name where a
+     * backend said nothing and this library has no nameless principal left.
+     * A server that mounts something else under its principal collection
+     * still can, and this is that server.
      */
-    public function testASharerNobodyNamedIsNamedByAddressAlone(): void
+    public function testASharerWhoseNodeAnswersNoNameIsNamedByAddressAlone(): void
     {
         $calendar = new MemoryShareTarget('work');
         $eric = new MemoryCollection('eric');
 
         $this->shareOn(
-            $this->server($calendar, sharerIsCalled: null, ericsNotifications: NotificationCollection::of($eric)),
+            $this->server($calendar, sharerIsAPlainNode: true, ericsNotifications: NotificationCollection::of($eric)),
             '<CS:set>' . self::ERIC_HERE . '<CS:read/></CS:set>',
         );
 
         $document = self::theOneNotificationIn($eric);
 
         self::assertStringContainsString(
-            '<cs:organizer><d:href>/principals/alice</d:href></cs:organizer>',
+            '<cs:organizer><d:href>/principals/alice/</d:href></cs:organizer>',
             $document,
         );
         self::assertStringNotContainsString('common-name', $document);
@@ -1352,7 +1357,7 @@ final class SharingPostTest extends TestCase
     private function server(
         INode $calendar,
         ?string $asking = 'principals/alice',
-        ?string $sharerIsCalled = 'Alice',
+        bool $sharerIsAPlainNode = false,
         ?INode $ericsNotifications = null,
         ?ICalendarUserBackend $calendarUsers = null,
     ): Server {
@@ -1376,7 +1381,9 @@ final class SharingPostTest extends TestCase
                         $calendar instanceof MemoryShareTarget ? Calendar::of($calendar) : $calendar,
                     ))
                     ->add((new MemoryCollection('principals'))
-                        ->add(new Principal(new PrincipalInfo('alice', $sharerIsCalled)))
+                        ->add($sharerIsAPlainNode
+                            ? new MemoryCollection('alice')
+                            : new Principal(new PrincipalInfo('alice', 'Alice')))
                         ->add(new Principal(new PrincipalInfo('eric', 'Eric York')))
                         ->add(new Principal(new PrincipalInfo('wilfredo', 'Wilfredo'))))
                     ->add((new MemoryCollection('notifications'))->add(

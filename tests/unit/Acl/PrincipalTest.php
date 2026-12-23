@@ -91,13 +91,19 @@ final class PrincipalTest extends TestCase
     }
 
     /**
-     * A principal nobody has named is **left out** rather than answered with
-     * null: null is a value a property may hold, and "we have nothing here"
-     * is a different thing from "this is empty".
+     * **A principal nobody has named is called by the name this server does
+     * know**, which is RFC 3744 §4's "A principal MUST have a non-empty
+     * DAV:displayname property". Until 23.12.2026 this case asserted the
+     * opposite — that the property was left out — and so wrote the breach
+     * down as though it were a decision; {@see ADisplaynameNobodyGaveTest}
+     * carries the whole argument now.
      */
-    public function testLeavesOutANameNobodyHasGiven(): void
+    public function testIsCalledByItsMemberNameWhereNobodyHasSaid(): void
     {
-        self::assertSame([], $this->plain()->properties(['{DAV:}displayname']));
+        self::assertSame(
+            ['{DAV:}displayname' => 'plain'],
+            $this->plain()->properties(['{DAV:}displayname']),
+        );
     }
 
     /**
@@ -158,12 +164,13 @@ final class PrincipalTest extends TestCase
     }
 
     /**
-     * And one with no name to give offers nothing at all: the list is what
-     * there is, not what there could be.
+     * **And one the backend did not name offers the same one name**, because
+     * §4 has every principal carry it — so there is no principal of which
+     * the list is empty.
      */
-    public function testOffersNoNameItDoesNotHave(): void
+    public function testAndOneTheBackendDidNotNameOffersItToo(): void
     {
-        self::assertSame([], $this->plain()->propertyNames());
+        self::assertSame(['{DAV:}displayname'], $this->plain()->propertyNames());
     }
 
     /**

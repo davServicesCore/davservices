@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace DavServices\Dav\Acl;
 
+use InvalidArgumentException;
+
 /**
  * One principal, as a backend hands it over (RFC 3744 §2).
  *
@@ -44,12 +46,21 @@ final class PrincipalInfo
 
     /**
      * @param string $name The member name inside the principal collection,
-     *                     which is what a path is built from
+     *                     which is what a path is built from. **Never
+     *                     empty**: a principal without one has no URL, and
+     *                     RFC 3744 §4 wants a non-empty `DAV:displayname`,
+     *                     which {@see \DavServices\Acl\Principal} falls back
+     *                     to this for
      * @param string|null $displayName What a person is called, where the
-     *                                 backend knows; null rather than the
-     *                                 name itself, because a name invented
-     *                                 from a login is shown to people as
-     *                                 though somebody had chosen it
+     *                                 backend knows; null where nobody has
+     *                                 said, which is a different answer from
+     *                                 a name. A deployment is asked to give a
+     *                                 real one all the same: RFC 3744 §1 has
+     *                                 the property exist because "There is no
+     *                                 guarantee that the URLs identifying
+     *                                 principals will be meaningful to a
+     *                                 human", and the member name the node
+     *                                 falls back to is part of that URL
      * @param list<string> $alternateUris Other ways to reach the same actor —
      *                                    `mailto:` above all (RFC 3744 §4.1)
      * @param list<string> $memberOf The groups this principal is **directly**
@@ -68,6 +79,9 @@ final class PrincipalInfo
      *                                   directory that will not hand out
      *                                   rosters should not thereby claim every
      *                                   group is empty
+     *
+     * @throws InvalidArgumentException If the member name is empty or nothing
+     *                                  but space
      */
     public function __construct(
         private readonly string $name,
@@ -76,6 +90,10 @@ final class PrincipalInfo
         array $memberOf = [],
         ?array $members = null,
     ) {
+        if (trim($name) === '') {
+            throw new InvalidArgumentException('A principal needs a member name: it is what its URL is built from.');
+        }
+
         $this->alternateUris = $alternateUris;
         $this->memberOf = $memberOf;
         $this->members = $members;
