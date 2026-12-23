@@ -141,21 +141,43 @@ final class PrincipalTest extends TestCase
         );
     }
 
+    /**
+     * **And `alternate-URI-set` is not on that list**, though
+     * {@see \DavServices\Acl\Principal::properties()} answers it. This list
+     * is what an `allprop` request learns a resource has
+     * ({@see \DavServices\Dav\Property\Answers}), and RFC 3744 §4 asks for
+     * the four properties it defines to be left out of exactly that: "the
+     * name and value of these properties SHOULD NOT be returned by a PROPFIND
+     * allprop request". Which form is being answered is not a thing a node is
+     * told, so the name is kept off the list and
+     * {@see \DavServices\Plugin\Principals} offers it where it is owed.
+     */
     public function testSaysWhichPropertiesItHas(): void
     {
-        self::assertSame(
-            ['{DAV:}displayname', '{DAV:}alternate-URI-set'],
-            $this->principal()->propertyNames(),
-        );
+        self::assertSame(['{DAV:}displayname'], $this->principal()->propertyNames());
     }
 
     /**
-     * And one with no name to give does not offer `displayname` under
-     * `propname` either: the list is what there is, not what there could be.
+     * And one with no name to give offers nothing at all: the list is what
+     * there is, not what there could be.
      */
     public function testOffersNoNameItDoesNotHave(): void
     {
-        self::assertSame(['{DAV:}alternate-URI-set'], $this->plain()->propertyNames());
+        self::assertSame([], $this->plain()->propertyNames());
+    }
+
+    /**
+     * **And the name it keeps off that list it still answers**, which is the
+     * other half of the same arrangement: RFC 3744 §4 withholds the property
+     * from one form of question and from no other, so a request that names it
+     * is answered exactly as before.
+     */
+    public function testAndStillAnswersTheOneItKeepsOffThatList(): void
+    {
+        $answers = $this->principal()->properties(['{DAV:}alternate-URI-set']);
+
+        self::assertArrayHasKey('{DAV:}alternate-URI-set', $answers);
+        self::assertNotContains('{DAV:}alternate-URI-set', $this->principal()->propertyNames());
     }
 
     /**
