@@ -3188,11 +3188,20 @@ final class Scheduling
      * this server would not hand over. The same reading
      * {@see Sharing::sharerOf()} makes of §5.5.5.
      *
-     * **It has to be a principal**, which is what the property is for: RFC
-     * 3744 §5.1 has `DAV:owner` "identif[y] the principal resource". An href
-     * naming anything else has named no owner, and whose a calendar is decides
-     * both who may send from it (§3.1) and whose Inbox says which of their
-     * calendars is the default one (§4.3).
+     * **It has to be a principal**, which is what the property is for. RFC
+     * 3744 §5.1 opens on it:
+     *
+     * > This property identifies a particular principal as being the "owner"
+     * > of the resource.
+     *
+     * Its grammar admits one thing, `<!ELEMENT owner (href?)>`, so an href
+     * naming anything but a principal has named no owner — and whose a
+     * calendar is decides both who may send from it (§3.1) and whose Inbox
+     * says which of their calendars is the default one (§4.3).
+     *
+     * **And nobody may name themselves it**, which is what makes the reading
+     * worth anything: {@see Acl} refuses a `PROPPATCH` of the property under
+     * the second MAY of RFC 3744 §5.1.
      *
      * @return array{string, Principal}|null
      */

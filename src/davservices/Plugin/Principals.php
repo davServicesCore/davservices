@@ -17,6 +17,7 @@ use Closure;
 use DavServices\Acl\Principal;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
+use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\PropFindResult;
 use DavServices\Dav\Server;
@@ -42,7 +43,10 @@ use DavServices\Xml\Element;
  *
  * **`DAV:principal-collection-set`** is where the principals live, answered
  * on every resource: it is how a client finds the people before it knows any
- * of them.
+ * of them. It is also the one of the three this plugin **refuses to let a
+ * client write**, RFC 3744 §5.8 opening on "This protected property of a
+ * resource" — see {@see self::refuseWhatIsProtected()} for why the refusal
+ * belongs to whoever computes the answer.
  *
  * **`DAV:current-user-principal`** (RFC 5397) is who you are. Who that is
  * comes from the application, because authentication is not this plugin's
@@ -62,6 +66,11 @@ final class Principals
     private const GROUP_MEMBERSHIP = '{DAV:}group-membership';
 
     private const GROUP_MEMBER_SET = '{DAV:}group-member-set';
+
+    /**
+     * RFC 4918 §16, which RFC 3744 §5.1.2 marshals a refusal with.
+     */
+    private const CANNOT_MODIFY_PROTECTED = '{DAV:}cannot-modify-protected-property';
 
     /** @var Closure(Request): ?string */
     private readonly Closure $whoIsThere;
@@ -115,6 +124,7 @@ final class Principals
 
         $events->on(BeforeMethod::class, $this->rememberTheRequest(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
+        $events->on(PropertiesChanging::class, $this->refuseWhatIsProtected(...));
 
         // What the application knows about who is signed in is answered on
         // the one event everything asks, rather than kept here: more than one
@@ -146,6 +156,39 @@ final class Principals
     public function rememberTheRequest(BeforeMethod $event): void
     {
         $this->request = $event->request();
+    }
+
+    /**
+     * **§5.8's property is protected, and this is the plugin that computes
+     * it**, so this is where a client is told so.
+     *
+     * The section opens on it: "This protected property of a resource
+     * contains a set of URLs that identify the root collections that contain
+     * the principals that are available on the server that implements this
+     * resource." RFC 4918 §15 settles what that means for a `PROPPATCH` —
+     * "A protected property is one that cannot be changed with a PROPPATCH
+     * request" — and RFC 3744 §5.1.2 shows the marshalling for a sibling
+     * property of the same section: a `207` whose `propstat` for the name
+     * carries `403` and `DAV:cannot-modify-protected-property`.
+     *
+     * **A stored value would have been read by nobody and believed by
+     * everybody.** {@see self::describe()} answers this property on every
+     * resource, before a node or a property store is asked, so a client whose
+     * write was taken would be told it had moved the principal collection and
+     * then be handed the real location on the next `PROPFIND`.
+     *
+     * **It is this plugin's and not {@see Acl}'s**, though the property is
+     * §5's: a plugin refuses what it answers. The other seven are refused
+     * there, where they are computed, so a server mounting one plugin and not
+     * the other never refuses a write it cannot make good on.
+     */
+    private function refuseWhatIsProtected(PropertiesChanging $event): void
+    {
+        $result = $event->result();
+
+        if (array_key_exists(self::PRINCIPAL_COLLECTION_SET, $result->mutations())) {
+            $result->set(self::PRINCIPAL_COLLECTION_SET, 403, self::CANNOT_MODIFY_PROTECTED);
+        }
     }
 
     /**

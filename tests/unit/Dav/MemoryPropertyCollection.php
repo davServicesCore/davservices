@@ -30,6 +30,12 @@ use DavServices\Xml\Element;
  */
 final class MemoryPropertyCollection extends MemoryCollection implements IProperties
 {
+    /**
+     * How often values were asked for, which is what tells a question that
+     * only wanted the names from one that paid for them.
+     */
+    public int $valuesAsked = 0;
+
     /** @var array<string, Element|string|null> */
     private array $kept = ['{DAV:}displayname' => 'Contacts'];
 
@@ -40,6 +46,8 @@ final class MemoryPropertyCollection extends MemoryCollection implements IProper
 
     public function properties(array $names): array
     {
+        $this->valuesAsked++;
+
         return array_intersect_key($this->kept, array_flip($names));
     }
 

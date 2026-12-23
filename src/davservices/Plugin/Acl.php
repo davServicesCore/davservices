@@ -35,7 +35,10 @@ use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\INode;
+use DavServices\Dav\IProperties;
 use DavServices\Dav\Method\Report;
+use DavServices\Dav\PropFindForm;
+use DavServices\Dav\PropFindResult;
 use DavServices\Dav\Report\ExpandProperty;
 use DavServices\Dav\Server;
 use DavServices\Event\EventEmitter;
@@ -109,11 +112,21 @@ use DavServices\Xml\Element;
  * protocol any more: the entry that grants the privilege is itself an entry,
  * and a set holding the privilege is not empty.
  *
- * `DAV:owner` and `DAV:group` are deliberately **not** answered here. Who
- * owns a resource is the backend's to say, through
- * {@see \DavServices\Dav\IProperties}, the same way `DAV:displayname` is: a
- * plugin that invented an owner would be inventing a fact about somebody
- * else's data.
+ * **`DAV:owner` and `DAV:group` are the backend's to say, and this plugin
+ * lays the floor under them.** Who owns a resource is not something a library
+ * can work out, so whatever answers it — a listener of the deployment's, a
+ * property store, the node itself — is heard first and keeps the answer; what
+ * this adds is the empty element for a resource nobody spoke for, which is
+ * what §5.1 and §5.2 allow a server with no such information to return. The
+ * alternative was the `404` this server used to give, and §5 does not offer
+ * it: "HTTP resources that support the WebDAV Access Control Protocol MUST
+ * contain the following properties."
+ *
+ * **And none of the seven may be written** (§5.1.2, RFC 4918 §15). Five of
+ * them this server computes, so a stored value would be shadowed and the
+ * client misled; the other two are read back by {@see Sharing} and
+ * {@see Scheduling} as the truth about whose resource this is, which a sharee
+ * holding `DAV:write-properties` would otherwise get to decide.
  */
 final class Acl
 {
@@ -146,6 +159,28 @@ final class Acl
      */
     private const BEFORE_EVERY_OTHER_GUARD = EventEmitter::DEFAULT_PRIORITY - 1;
 
+    /**
+     * **A floor is not an answer, so it is laid last.**
+     *
+     * `DAV:owner` and `DAV:group` say something this library cannot work out
+     * — §5.1 has the owner be "a particular principal", and which principal
+     * that is lives in the deployment, in a property store, or in the node.
+     * Each of those answers through a listener or through {@see IProperties},
+     * and the first answer for a property stands
+     * ({@see \DavServices\Dav\Property\Answers}), so a floor registered at
+     * the usual priority would silence whoever actually knows.
+     *
+     * Hence the one number above the default. It is the mirror of
+     * {@see self::BEFORE_EVERY_OTHER_GUARD} and makes the same promise no
+     * further: a listener that names a higher number still runs later, which
+     * is a deployment's right.
+     */
+    private const AFTER_EVERY_OTHER_ANSWER = EventEmitter::DEFAULT_PRIORITY + 1;
+
+    private const OWNER = '{DAV:}owner';
+
+    private const GROUP = '{DAV:}group';
+
     private const SUPPORTED = '{DAV:}supported-privilege-set';
 
     private const CURRENT_USER = '{DAV:}current-user-privilege-set';
@@ -155,6 +190,38 @@ final class Acl
     private const RESTRICTIONS = '{DAV:}acl-restrictions';
 
     private const INHERITED = '{DAV:}inherited-acl-set';
+
+    /**
+     * The seven properties of §5 this plugin owes an answer for, which are
+     * the seven no client may write.
+     *
+     * Five of them say so in their own first sentence — §5.3 "This is a
+     * protected property that identifies the privileges defined for the
+     * resource", and §5.4, §5.5, §5.6 and §5.7 the same of themselves. For
+     * the other two it is a choice, and §5.1 and §5.2 word it identically:
+     * "Servers MAY implement DAV:owner as protected property". It is taken
+     * because both are read back as a fact about whose resource this is, and
+     * a client that could set them would be setting that fact.
+     *
+     * **§5.8 is not here.** The eighth property of the section is answered by
+     * {@see Principals}, and a plugin refuses what it answers: a server with
+     * this one mounted and not that one would otherwise refuse to write a
+     * property nothing there can read back.
+     */
+    private const ITS_OWN_OF_SECTION_FIVE = [
+        self::OWNER,
+        self::GROUP,
+        self::SUPPORTED,
+        self::CURRENT_USER,
+        self::ACL,
+        self::RESTRICTIONS,
+        self::INHERITED,
+    ];
+
+    /**
+     * RFC 4918 §16, which §5.1.2 marshals a refusal with.
+     */
+    private const CANNOT_MODIFY_PROTECTED = '{DAV:}cannot-modify-protected-property';
 
     /**
      * **RFC 3744 §3.6 and §3.7 guard one property each**, and §3.7 says why
@@ -182,6 +249,11 @@ final class Acl
      * support the WebDAV Access Control Protocol MUST contain the following
      * properties". The concealment of R-ACL-06 therefore does not reach this
      * refusal.
+     *
+     * **The same number answers a client that tries to write one**, and that
+     * is a second argument for one figure: §5.1.2 writes the exchange out as
+     * a `207` that "contains a 403 (Forbidden) status code for the act of
+     * setting DAV:owner".
      */
     private const REFUSED = 403;
 
@@ -290,6 +362,11 @@ final class Acl
         $events->on(OptionsRequested::class, $this->announce(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
 
+        // And the floor of §5.1 and §5.2, after everybody who might know an
+        // owner has had their say, for the reason
+        // {@see self::AFTER_EVERY_OTHER_ANSWER} gives.
+        $events->on(PropertiesRequested::class, $this->sayWhoseItIs(...), self::AFTER_EVERY_OTHER_ANSWER);
+
         // R-ACL-05: the checks hang on the seams that were already there.
         // Nothing here reaches into a method class — the same as the lock
         // enforcement of P3-04, and for the same reason: a write that could
@@ -308,6 +385,13 @@ final class Acl
         $events->on(BeforeUnbind::class, $this->guardUnbinding(...), self::BEFORE_EVERY_OTHER_GUARD);
         $events->on(BeforeMove::class, $this->guardMoving(...), self::BEFORE_EVERY_OTHER_GUARD);
         $events->on(PropertiesChanging::class, $this->guardChangingProperties(...), self::BEFORE_EVERY_OTHER_GUARD);
+
+        // **And one refusal on that seam which is not about the asker's
+        // rights at all**, so it takes the ordinary priority rather than the
+        // one above: a protected property is refused to everybody, and
+        // whoever may not write properties here has been told so already by
+        // the guard on the line above.
+        $events->on(PropertiesChanging::class, $this->refuseWhatIsProtected(...));
 
         // **Not this one**, and the difference is what the priority is for.
         // Concealing a member is not a refusal competing with another
@@ -546,6 +630,38 @@ final class Acl
     }
 
     /**
+     * **The seven properties of §5 this plugin answers, refused to every
+     * client that tries to write one.**
+     *
+     * RFC 4918 §15 says what protectedness comes to — "A protected property
+     * is one that cannot be changed with a PROPPATCH request" — and §5.1.2
+     * writes the whole exchange out: a `207` whose `propstat` for the name
+     * carries `403` and `DAV:cannot-modify-protected-property`. It is the
+     * request's other properties that make the `207` the right shape: the
+     * one name is refused and the rest are written, which is what
+     * {@see \DavServices\Dav\PropPatchResult::set()} is shaped for.
+     *
+     * **Which is one refusal for two different wrongs.** Five of the seven
+     * this server computes, so a stored value would be shadowed by the
+     * computed one and the client would be told its write took when nothing
+     * it writes can ever be read back. The other two would be read back — and
+     * that is worse: {@see Sharing} asks `DAV:owner` who shared a collection
+     * and {@see Scheduling} asks it whose calendar an object sits in, so a
+     * sharee holding `DAV:write-properties` could appoint themselves the
+     * owner and have both believe it.
+     */
+    private function refuseWhatIsProtected(PropertiesChanging $event): void
+    {
+        $result = $event->result();
+
+        foreach (array_keys($result->mutations()) as $name) {
+            if (in_array($name, self::ITS_OWN_OF_SECTION_FIVE, true)) {
+                $result->set($name, self::REFUSED, self::CANNOT_MODIFY_PROTECTED);
+            }
+        }
+    }
+
+    /**
      * R-ACL-06: **a member nobody may read is not in the listing of its
      * parent.** Refusing to read it is only half of hiding it — a listing
      * that still named it would have told the client the thing exists.
@@ -686,6 +802,62 @@ final class Acl
             // §5.7: nothing here inherits a list, and an empty element says
             // that where a missing property would say we do not know.
             $result->set(self::INHERITED, new Element(self::INHERITED));
+        }
+    }
+
+    /**
+     * **The two properties of §5 nobody answered**, after everybody who might
+     * have has been heard.
+     *
+     * §5 makes all eight of its properties a MUST — "HTTP resources that
+     * support the WebDAV Access Control Protocol MUST contain the following
+     * properties" — and §5.1 and §5.2 then give a server that knows no owner
+     * and no group exactly one way out, in the same words for each: it "MAY
+     * return an empty DAV:owner element as property value in case no owner
+     * information is available". §5.1's grammar is what makes that a value
+     * rather than a gap: `<!ELEMENT owner (href?)>`.
+     *
+     * **The node is asked here rather than left to answer for itself**,
+     * because {@see \DavServices\Dav\Property\Answers} asks it only once every
+     * listener is done, and a floor laid before that would be the first
+     * answer and so the only one. So this reads what the node keeps, falls
+     * back to the empty element, and leaves whatever a listener of the
+     * deployment's has already said exactly as it stands
+     * ({@see PropFindResult::set()} keeps the first answer).
+     *
+     * **Only to a client that named them** ({@see PropFindResult::wasNamed()}),
+     * which is §5's other sentence: "Since it is expensive, for many servers,
+     * to retrieve access control information, a PROPFIND allprop request […]
+     * SHOULD NOT return the names and values of the properties defined in
+     * this section."
+     *
+     * **And a `propname` request pays for no value.** It asks which
+     * properties a resource has (RFC 4918 §9.1), so the names go out and the
+     * node is not troubled — the one case where this answers without knowing
+     * what it is answering with, and the one case where that is right.
+     */
+    private function sayWhoseItIs(PropertiesRequested $event): void
+    {
+        $result = $event->result();
+        $open = [];
+
+        foreach ([self::OWNER, self::GROUP] as $name) {
+            if ($result->wasNamed($name)) {
+                $open[] = $name;
+            }
+        }
+
+        if ($open === []) {
+            return;
+        }
+
+        $node = $event->node();
+        $kept = $result->form() === PropFindForm::NamesOnly || !$node instanceof IProperties
+            ? []
+            : $node->properties($open);
+
+        foreach ($open as $name) {
+            $result->set($name, $kept[$name] ?? null);
         }
     }
 
