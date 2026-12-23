@@ -315,14 +315,43 @@ final class AclPrincipalPropSetTest extends TestCase
         self::assertSame(207, $this->ask(self::ASKING, atMost: 3)->status());
     }
 
+    /**
+     * **And the limit is the one this library names.** §9.2 leaves the number
+     * to the server — "server-specific, predefined limits" — so the only
+     * thing that can be checked is that the number the constructor promises is
+     * the number it keeps. These two cases are the boundary around it, asked
+     * without naming a limit at all.
+     */
+    public function testTheDefaultLimitAnswersExactlyTwoHundredAndFiftyPrincipals(): void
+    {
+        self::assertSame(207, $this->ask(self::ASKING, target: '/calendars/brim.ics')->status());
+    }
+
+    /**
+     * And refuses the two hundred and fifty-first.
+     */
+    public function testTheDefaultLimitRefusesOneMoreThanThat(): void
+    {
+        $this->expectException(Forbidden::class);
+
+        $this->ask(self::ASKING, target: '/calendars/over.ics');
+    }
+
     private function ask(
         string $body,
         ?string $depth = '0',
         string $target = '/calendars/work.ics',
-        int $atMost = 250,
+        ?int $atMost = null,
     ): Response {
         $server = $this->server();
-        $report = new AclPrincipalPropSet($server, $atMost);
+
+        // **Where no limit is named, none is passed.** The default lives in
+        // the report, and a test that handed it the same number back would
+        // measure its own constant instead of the library's — which is what
+        // let two mutants on that default walk away.
+        $report = $atMost === null
+            ? new AclPrincipalPropSet($server)
+            : new AclPrincipalPropSet($server, $atMost);
         $headers = $depth === null ? new Headers() : new Headers(['Depth' => $depth]);
 
         $request = new Request('REPORT', $target, headers: $headers, body: new Body($body));
@@ -350,6 +379,8 @@ final class AclPrincipalPropSetTest extends TestCase
         $calendars->add(new MemoryFile('quiet.ics', 'BEGIN:VCALENDAR'));
         $calendars->add(new MemoryFile('plain.ics', 'BEGIN:VCALENDAR'));
         $calendars->add(new MemoryFile('odd.ics', 'BEGIN:VCALENDAR'));
+        $calendars->add(new MemoryFile('brim.ics', 'BEGIN:VCALENDAR'));
+        $calendars->add(new MemoryFile('over.ics', 'BEGIN:VCALENDAR'));
         $root->add($calendars);
         $root->add(new PrincipalCollection('principals', new MemoryPrincipalBackend(
             new PrincipalInfo('alice', 'Alice Ashton'),
@@ -370,6 +401,9 @@ final class AclPrincipalPropSetTest extends TestCase
                 $list = match ($result->path()) {
                     'calendars/work.ics' => self::theList(),
                     'calendars/odd.ics' => self::theOddList(),
+                    // Exactly the default limit, and one over it.
+                    'calendars/brim.ics' => self::aListOf(250),
+                    'calendars/over.ics' => self::aListOf(251),
                     // And `plain.ics` gets nothing at all: most resources on
                     // most servers have no list, and that is not a failure.
                     'calendars/plain.ics' => null,
@@ -383,6 +417,21 @@ final class AclPrincipalPropSetTest extends TestCase
         );
 
         return $server;
+    }
+
+    /**
+     * A list naming however many principals, each of them once and each a
+     * path this server could resolve.
+     */
+    private static function aListOf(int $many): Element
+    {
+        $acl = new Element('{DAV:}acl');
+
+        for ($i = 0; $i < $many; ++$i) {
+            $acl->append(self::entry(self::href(sprintf('/principals/p%d', $i))));
+        }
+
+        return $acl;
     }
 
     /**

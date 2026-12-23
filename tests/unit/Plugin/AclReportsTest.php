@@ -295,7 +295,12 @@ final class AclReportsTest extends TestCase
             $server,
             new ArrayPrivilegeResolver([
                 self::ALICE => [
-                    'principals' => ['{DAV:}read'],
+                    // **§9.2's report reads `DAV:acl`**, and since the guard of
+                    // §3.6 that needs `DAV:read-acl` on the resource asked about
+                    // — see {@see APrivilegeThatGuardedNothingTest}. Before it,
+                    // this report answered `207` to a principal holding
+                    // `DAV:read` alone, which is what that guard is about.
+                    'principals' => ['{DAV:}read', '{DAV:}read-acl'],
                     'principals/alice' => ['{DAV:}read'],
                     'principals/staff' => ['{DAV:}read'],
                     'principals/bob' => ['{DAV:}read'],

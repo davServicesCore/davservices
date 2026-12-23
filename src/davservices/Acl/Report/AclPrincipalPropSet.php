@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Acl\Report;
 
+use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\Property\Answers;
 use DavServices\Dav\PropFindForm;
 use DavServices\Dav\ReportDepth;
@@ -75,6 +76,29 @@ use DavServices\Xml\MultiStatus;
 final class AclPrincipalPropSet
 {
     private const ACL = '{DAV:}acl';
+
+    /**
+     * **RFC 3744 §3.6 names `PROPFIND`, and this report is the same
+     * information by another door.** §9.2 defines it entirely in terms of
+     * the property: it "returns, for all principals in the DAV:acl property
+     * (of the Request-URI) […] the value of the properties specified in the
+     * REPORT request body". So a client that may not read the list would
+     * need one request more and nothing else to mount the "exhaustive search
+     * for those resources that have inadvertently left themselves in a
+     * vulnerable state" that §12.2 is a security section about.
+     *
+     * **§3's first sentence decides it**: "Ability to perform a given method
+     * on a resource MUST be controlled by one or more privileges" — the
+     * ability is the same ability, and this is the privilege the memo
+     * defines for it.
+     *
+     * The question is put through {@see PrivilegeNeeded} rather than asked
+     * of a resolver here, so that a server without
+     * {@see \DavServices\Plugin\Acl} answers exactly as it did before
+     * (R-ARC-02) and the refusal carries §7.1.1's body wherever one is
+     * given.
+     */
+    private const READING_THE_LIST = '{DAV:}read-acl';
 
     private const ACE = '{DAV:}ace';
 
@@ -153,12 +177,27 @@ final class AclPrincipalPropSet
     /**
      * The principals the `DAV:acl` of a path names, each once and in order.
      *
+     * **Whoever may not read that property is refused the report**, for the
+     * reason {@see self::READING_THE_LIST} gives. An empty answer would be
+     * the wrong one: it says this resource names nobody, where the truth is
+     * that the asker may not be told — the same distinction RFC 3744 §5.7
+     * draws between an empty element and no property at all.
+     *
      * @throws Forbidden If there are more of them than will be reported
+     * @throws IHttpFailure If the asker may not read the list
      *
      * @return list<string>
      */
     private function principalsListedAt(string $path, Request $request): array
     {
+        $refusal = $this->server->events()->emit(
+            new PrivilegeNeeded($path, self::READING_THE_LIST),
+        )->refusal();
+
+        if ($refusal !== null) {
+            throw $refusal;
+        }
+
         $tree = $this->server->tree();
         $node = $tree->node($path);
         $acl = Answers::about($this->server->events(), $path, $node, PropFindForm::Named, [self::ACL])

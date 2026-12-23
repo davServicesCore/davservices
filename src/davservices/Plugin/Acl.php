@@ -93,6 +93,22 @@ use DavServices\Xml\Element;
  * this library inherits a list, and an empty element says so where a `404`
  * would say the server does not know the question.
  *
+ * **Two of the five are guarded by a privilege of their own**, and the memo
+ * gives each of them one sentence: §3.6 has "The DAV:read-acl privilege
+ * controls the use of PROPFIND to retrieve the DAV:acl property of the
+ * resource", §3.7 the same for `DAV:current-user-privilege-set`. Whoever does
+ * not hold the privilege is answered `403` for that property and gets the
+ * other four as before, because §3.6 controls the retrieval of *that
+ * property* and not the use of `PROPFIND`. §12.2 is a security section about
+ * what the first of them protects: a world-readable `DAV:acl` allows "an
+ * exhaustive search for those resources that have inadvertently left
+ * themselves in a vulnerable state".
+ *
+ * **Whoever may read the list is named in it**, so the empty `DAV:acl` and the
+ * empty `DAV:current-user-privilege-set` cannot be reached through the
+ * protocol any more: the entry that grants the privilege is itself an entry,
+ * and a set holding the privilege is not empty.
+ *
  * `DAV:owner` and `DAV:group` are deliberately **not** answered here. Who
  * owns a resource is the backend's to say, through
  * {@see \DavServices\Dav\IProperties}, the same way `DAV:displayname` is: a
@@ -139,6 +155,35 @@ final class Acl
     private const RESTRICTIONS = '{DAV:}acl-restrictions';
 
     private const INHERITED = '{DAV:}inherited-acl-set';
+
+    /**
+     * **RFC 3744 §3.6 and §3.7 guard one property each**, and §3.7 says why
+     * they are two rather than one: "there is a need to allow most users
+     * access to the privileges permitted the current user (due to its use in
+     * creating the UI), while the full ACL contains information that may not
+     * be appropriate for the current authenticated user."
+     *
+     * So a deployment handing out one and withholding the other is the
+     * expected case, and the two questions are asked separately.
+     */
+    private const READING_THE_LIST = '{DAV:}read-acl';
+
+    private const READING_THE_SET = '{DAV:}read-current-user-privilege-set';
+
+    /**
+     * What a property nobody may read is answered with.
+     *
+     * **`403` and never `404`.** §3: "Servers MUST report a 403 'Forbidden'
+     * error if access is denied, except in the case where the privilege
+     * restricts the ability to know the resource exists, in which case 404
+     * 'Not Found' may be returned." Neither of these two privileges restricts
+     * that — the client is holding the resource already — and a `404` would
+     * say the property is not there, against §5's "HTTP resources that
+     * support the WebDAV Access Control Protocol MUST contain the following
+     * properties". The concealment of R-ACL-06 therefore does not reach this
+     * refusal.
+     */
+    private const REFUSED = 403;
 
     /**
      * What each method has to be allowed before it runs at all.
@@ -552,21 +597,49 @@ final class Acl
      * **Nothing is worked out that nobody asked for.** Each of these costs a
      * question to the resolver, and a `PROPFIND` over two hundred members
      * would ask two hundred times for nothing.
+     *
+     * **Two of the five are guarded, and the memo guards them one property
+     * each.** RFC 3744 §3.6: "The DAV:read-acl privilege controls the use of
+     * PROPFIND to retrieve the DAV:acl property of the resource", and §3.7
+     * the same for `DAV:current-user-privilege-set`. What is refused is the
+     * property and not the request — §3.6 controls the use of `PROPFIND` to
+     * retrieve *that property*, so the rest of the same request is answered
+     * as before and the refusal rides in the `207` as a `propstat` of its
+     * own, which {@see PropFindResult::set()} is shaped for.
+     *
+     * **The question is asked once per resource**, not once per property:
+     * both guards and §5.4's own answer come from the same
+     * {@see self::heldOn()}, so asking for all five costs what asking for one
+     * of them did.
      */
     public function describe(PropertiesRequested $event): void
     {
         $result = $event->result();
+
+        // One question for both guards and for §5.4's own answer, and none
+        // at all where neither property was asked for.
+        $held = $result->wants(self::CURRENT_USER) || $result->wants(self::ACL)
+            ? $this->heldOn($result->path())
+            : PrivilegeSet::nothing();
 
         if ($result->wants(self::SUPPORTED)) {
             $result->set(self::SUPPORTED, $this->supported($event->node()));
         }
 
         if ($result->wants(self::CURRENT_USER)) {
-            $result->set(self::CURRENT_USER, $this->whatTheAskerMayDo($result->path()));
+            if ($held->has(self::READING_THE_SET)) {
+                $result->set(self::CURRENT_USER, self::whatTheAskerMayDo($held));
+            } else {
+                $result->set(self::CURRENT_USER, null, self::REFUSED);
+            }
         }
 
         if ($result->wants(self::ACL)) {
-            $result->set(self::ACL, $this->accessControlList($result->path()));
+            if ($held->has(self::READING_THE_LIST)) {
+                $result->set(self::ACL, $this->accessControlList($result->path()));
+            } else {
+                $result->set(self::ACL, null, self::REFUSED);
+            }
         }
 
         if ($result->wants(self::RESTRICTIONS)) {
@@ -723,10 +796,14 @@ final class Acl
 
     /**
      * RFC 3744 §5.4: everything the asker may do here, aggregates and all.
+     *
+     * **What they hold is passed in rather than asked for again**, because
+     * {@see self::describe()} has to work it out anyway to answer §3.7's
+     * question, and a second walk would be a second resolver call per
+     * resource of a listing.
      */
-    private function whatTheAskerMayDo(string $path): Element
+    private static function whatTheAskerMayDo(PrivilegeSet $held): Element
     {
-        $held = $this->heldOn($path);
         $answer = new Element(self::CURRENT_USER);
 
         foreach ($held->flattened() as $name) {
