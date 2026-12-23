@@ -1270,9 +1270,10 @@ final class CardDavTest extends TestCase
      * response, is what that line exists to prevent.
      *
      * **And `DAV:include` is how a client asks for one anyway**, which is why
-     * the same case checks both: RFC 4918 §9.1 gives it "to define the
-     * properties to be returned in addition to those defined by DAV:allprop",
-     * so withholding them without that would cost a client a second request.
+     * the same case checks both: RFC 4918 §9.1 has that element "used with
+     * 'allprop' to instruct the server to also include additional live
+     * properties that may not have been returned otherwise", so withholding
+     * them without that would cost a client a second request.
      *
      * @param string $property The property name the case is about
      * @param bool $principal Whether it hangs on a principal rather than an

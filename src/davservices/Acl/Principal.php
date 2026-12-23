@@ -29,13 +29,21 @@ use DavServices\Xml\Element;
  * access control entry points at one of them. A `PROPFIND` on this answers
  * what the person is called and how else to reach them.
  *
- * Two properties are answered here and one deliberately is not.
- * `DAV:displayname` and `DAV:alternate-URI-set` came from the backend with
- * the principal, so the node has them. **`DAV:principal-URL` it cannot
- * know**: a node knows its name and nothing about where it hangs
- * ({@see INode}), and a node that guessed at its own URL would send clients
- * to a place that does not answer. {@see \DavServices\Plugin\Principals}
- * answers that one, where the path is known.
+ * **One property is offered here, one is answered but never offered, and one
+ * this node cannot know.** `DAV:displayname` came from the backend with the
+ * principal, so the node has it and offers it like any other.
+ * **`DAV:principal-URL` it cannot know**: a node knows its name and nothing
+ * about where it hangs ({@see INode}), and a node that guessed at its own URL
+ * would send clients to a place that does not answer.
+ * **`DAV:alternate-URI-set` it knows and does not offer**, which is a
+ * different reason for a similar arrangement: RFC 3744 §4 has the name and
+ * value of its four properties "SHOULD NOT be returned by a PROPFIND allprop
+ * request", and under that form a node is asked for everything
+ * {@see propertyNames()} lists. So this node keeps that name off *that* list
+ * and answers it like any other when a request names it — which is the only
+ * form it is owed to. Deciding the form is nobody's business here:
+ * {@see \DavServices\Plugin\Principals} does it, being the one that knows
+ * which question was asked.
  *
  * **Nothing here is written through WebDAV.** Who exists is the application's
  * business — a directory, an identity provider, a table somebody else owns —
@@ -122,18 +130,22 @@ final class Principal implements INode, IProperties, IResourceType
     }
 
     /**
-     * What this principal has, which is what it was given.
+     * What this principal offers as a property of its own.
      *
-     * A principal nobody named offers no `DAV:displayname`: the list is what
-     * there is rather than what there could be.
+     * A principal nobody named offers nothing at all: the list is what there
+     * is rather than what there could be.
+     *
+     * `DAV:alternate-URI-set` is **not** here although
+     * {@see properties()} answers it, and the class comment says why: this
+     * list is what an `allprop` request learns a resource has, and RFC 3744
+     * §4 asks for that one to be left out of exactly that. A request that
+     * names it is answered as before.
      *
      * @return list<string>
      */
     public function propertyNames(): array
     {
-        return $this->principal->displayName() === null
-            ? [self::ALTERNATE_URIS]
-            : [self::DISPLAY_NAME, self::ALTERNATE_URIS];
+        return $this->principal->displayName() === null ? [] : [self::DISPLAY_NAME];
     }
 
     /**
@@ -180,7 +192,8 @@ final class Principal implements INode, IProperties, IResourceType
     /**
      * RFC 3744 §4.1, as hrefs. Empty where there is no other address — which
      * says "none", while a missing property would say "this server does not
-     * know the question".
+     * know the question", against §4.1's own "the value is empty if no
+     * alternate URI exists for the principal".
      */
     private function alternateUris(): Element
     {

@@ -70,9 +70,9 @@ final class PropFindResultTest extends TestCase
      * `allprop` response there is.
      *
      * `DAV:include` is how RFC 4918 §9.1 lets a client ask for one anyway:
-     * "DAV:include […] to define the properties to be returned in addition to
-     * those defined by DAV:allprop" — so a name that arrives that way was
-     * named.
+     * that element is "used with 'allprop' to instruct the server to also
+     * include additional live properties that may not have been returned
+     * otherwise" — so a name that arrives that way was named.
      */
     public function testKnowsWhatWasNamed(): void
     {

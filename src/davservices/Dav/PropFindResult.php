@@ -109,15 +109,27 @@ final class PropFindResult
      * listing them on every resource of a response is what that sentence
      * exists to prevent. Everything else asks {@see wants()}.
      *
-     * **`DAV:include` counts as naming one.** RFC 4918 §9.1 gives a client
-     * that element "to define the properties to be returned in addition to
-     * those defined by DAV:allprop", so one of these can still be had in an
-     * `allprop` request — which is what keeps withholding them from costing a
-     * client a second round trip.
+     * **`DAV:include` counts as naming one.** RFC 4918 §9.1 has that element
+     * "used with 'allprop' to instruct the server to also include additional
+     * live properties that may not have been returned otherwise" — which is
+     * this very case in the memo's words. So one of these can still be had in
+     * an `allprop` request, and withholding them never costs a client a
+     * second round trip.
      *
-     * **A `propname` request is owed every name.** It carries the names a
-     * resource has and no values at all (§9.1), so there is nothing to hold
-     * back: the request is *about* the names.
+     * **A `propname` request is owed every name**, and §9.1 says so of
+     * exactly these properties:
+     *
+     * > Note that 'allprop' does not return values for all live properties.
+     * > WebDAV servers increasingly have expensively-calculated or lengthy
+     * > properties (see [RFC3253] and [RFC3744]) and do not return all
+     * > properties already. Instead, WebDAV clients can use propname requests
+     * > to discover what live properties exist, and request named properties
+     * > when retrieving values.
+     *
+     * That is the whole arrangement this method serves, written down by the
+     * memo the properties are withheld under: the names are how a client
+     * finds out that the expensive ones are there, so withholding a *name*
+     * would take away the remedy §9.1 offers for withholding the value.
      */
     public function wasNamed(string $name): bool
     {

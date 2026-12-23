@@ -122,6 +122,13 @@ use DavServices\Xml\Element;
  * it: "HTTP resources that support the WebDAV Access Control Protocol MUST
  * contain the following properties."
  *
+ * **None of the eight is offered to an `allprop` request** (§5), which says
+ * why in the same breath: retrieving access control information "is
+ * expensive, for many servers". A client that names one is answered, and a
+ * `propname` request is given the names without any of them being worked out
+ * — that form carries no values at all (RFC 4918 §9.1), so working them out
+ * would be paying the price the memo warns of for an answer nobody reads.
+ *
  * **And none of the seven may be written** (§5.1.2, RFC 4918 §15). Five of
  * them this server computes, so a stored value would be shadowed and the
  * client misled; the other two are read back by {@see Sharing} and
@@ -192,6 +199,22 @@ final class Acl
     private const INHERITED = '{DAV:}inherited-acl-set';
 
     /**
+     * The five of §5.3 to §5.7, which this plugin works out for itself.
+     *
+     * They are a list rather than five `if`s because three questions are
+     * asked of all five together: whether a `propname` request has to pay for
+     * them, whether an `allprop` request is offered them, and whether a
+     * client may write them.
+     */
+    private const WHAT_IT_COMPUTES = [
+        self::SUPPORTED,
+        self::CURRENT_USER,
+        self::ACL,
+        self::RESTRICTIONS,
+        self::INHERITED,
+    ];
+
+    /**
      * The seven properties of §5 this plugin owes an answer for, which are
      * the seven no client may write.
      *
@@ -208,15 +231,7 @@ final class Acl
      * this one mounted and not that one would otherwise refuse to write a
      * property nothing there can read back.
      */
-    private const ITS_OWN_OF_SECTION_FIVE = [
-        self::OWNER,
-        self::GROUP,
-        self::SUPPORTED,
-        self::CURRENT_USER,
-        self::ACL,
-        self::RESTRICTIONS,
-        self::INHERITED,
-    ];
+    private const ITS_OWN_OF_SECTION_FIVE = [self::OWNER, self::GROUP, ...self::WHAT_IT_COMPUTES];
 
     /**
      * RFC 4918 §16, which §5.1.2 marshals a refusal with.
@@ -744,11 +759,24 @@ final class Acl
     }
 
     /**
-     * Answers whichever of the five was asked for.
+     * Answers whichever of the five a client **named**.
      *
-     * **Nothing is worked out that nobody asked for.** Each of these costs a
+     * **Nothing is worked out that nobody named.** Each of these costs a
      * question to the resolver, and a `PROPFIND` over two hundred members
      * would ask two hundred times for nothing.
+     *
+     * **Named, and not merely wanted**, which is §5's second sentence:
+     *
+     * > Since it is expensive, for many servers, to retrieve access control
+     * > information, a PROPFIND allprop request (as defined in Section
+     * > 12.14.1 of [RFC2518]) SHOULD NOT return the names and values of the
+     * > properties defined in this section.
+     *
+     * So an `allprop` request is offered none of them and a client that names
+     * one — in a `DAV:prop`, or in the `DAV:include` of an `allprop` request
+     * (RFC 4918 §9.1) — is answered as before.
+     * {@see PropFindResult::wasNamed()} is the one question that tells those
+     * apart.
      *
      * **Two of the five are guarded, and the memo guards them one property
      * each.** RFC 3744 §3.6: "The DAV:read-acl privilege controls the use of
@@ -768,17 +796,25 @@ final class Acl
     {
         $result = $event->result();
 
+        // A `propname` request is owed the names and nothing else, so none of
+        // the five is worked out for it — see {@see self::nameWhatItHolds()}.
+        if ($result->form() === PropFindForm::NamesOnly) {
+            $this->nameWhatItHolds($result);
+
+            return;
+        }
+
         // One question for both guards and for §5.4's own answer, and none
-        // at all where neither property was asked for.
-        $held = $result->wants(self::CURRENT_USER) || $result->wants(self::ACL)
+        // at all where neither property was named.
+        $held = $result->wasNamed(self::CURRENT_USER) || $result->wasNamed(self::ACL)
             ? $this->heldOn($result->path())
             : PrivilegeSet::nothing();
 
-        if ($result->wants(self::SUPPORTED)) {
+        if ($result->wasNamed(self::SUPPORTED)) {
             $result->set(self::SUPPORTED, $this->supported($event->node()));
         }
 
-        if ($result->wants(self::CURRENT_USER)) {
+        if ($result->wasNamed(self::CURRENT_USER)) {
             if ($held->has(self::READING_THE_SET)) {
                 $result->set(self::CURRENT_USER, self::whatTheAskerMayDo($held));
             } else {
@@ -786,7 +822,7 @@ final class Acl
             }
         }
 
-        if ($result->wants(self::ACL)) {
+        if ($result->wasNamed(self::ACL)) {
             if ($held->has(self::READING_THE_LIST)) {
                 $result->set(self::ACL, $this->accessControlList($result->path()));
             } else {
@@ -794,14 +830,48 @@ final class Acl
             }
         }
 
-        if ($result->wants(self::RESTRICTIONS)) {
+        if ($result->wasNamed(self::RESTRICTIONS)) {
             $result->set(self::RESTRICTIONS, self::restrictions());
         }
 
-        if ($result->wants(self::INHERITED)) {
+        if ($result->wasNamed(self::INHERITED)) {
             // §5.7: nothing here inherits a list, and an empty element says
             // that where a missing property would say we do not know.
             $result->set(self::INHERITED, new Element(self::INHERITED));
+        }
+    }
+
+    /**
+     * **The five names, for a request that asked which properties there are.**
+     *
+     * RFC 4918 §9.1 has `propname` carry the names and no values, and
+     * {@see PropFindResult::byStatus()} drops every value under that form —
+     * so a server that worked them out would be paying the price §4 and §5
+     * both name ("expensive … to retrieve access control information") for an
+     * answer nobody reads. Measured on 23.12.2026 against `5f0a499`, a bare
+     * `propname` on one collection cost the resolver two questions it had no
+     * use for: what the asker holds here, and who holds anything here at all.
+     *
+     * **Named all the same**, because the names are what the request asked
+     * for: §5's resource "MUST contain the following properties", and a
+     * `propname` answer that left them out would say the resource has not got
+     * them.
+     *
+     * **And named to everybody**, the two guards above notwithstanding. §3.6
+     * gives `DAV:read-acl` control over "the use of PROPFIND to retrieve the
+     * DAV:acl property of the resource" and §3.7 the same of its fellow —
+     * over the value, which this form never carries. RFC 4918 §9.1 draws the
+     * line this one falls on the far side of: it is "the right to know whether
+     * a particular property exists" that could withhold a name here, and §5
+     * has settled that for every resource of this protocol. Where that right
+     * *is* wanting, §9.1 has the property "MAY be silently excluded from the
+     * response" — so even then a refusal would be the wrong answer, and a
+     * refusal is what this server gave until 23.12.2026.
+     */
+    private function nameWhatItHolds(PropFindResult $result): void
+    {
+        foreach (self::WHAT_IT_COMPUTES as $name) {
+            $result->set($name, null);
         }
     }
 

@@ -82,9 +82,10 @@ final class DeadProperties
     /**
      * @param list<string> $withheldFromEverything Names this plugin keeps out
      *                                             of an `allprop` answer, as `{namespace}localname`.
-     *                                             Empty by default, because RFC 4918 §9.1 asks for
-     *                                             "all custom properties" there and a deployment's
-     *                                             own are exactly what that means — see
+     *                                             Empty by default, because RFC 4918 §9.1 has an
+     *                                             `allprop` request ask for that specification's
+     *                                             properties "plus dead properties", which is
+     *                                             what a deployment's own are — see
      *                                             {@see self::theNamesKeptAt()} for the ones that
      *                                             ask to be left out.
      * @param list<string> $protectedFromChange Names a client may not change,

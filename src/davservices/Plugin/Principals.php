@@ -33,8 +33,16 @@ use DavServices\Xml\Element;
  *
  *     (new Principals($server, 'principals'))->register();
  *
- * Each of these is answered by a plugin rather than by a node, and for the
- * same reason: a node knows its name and nothing about where it hangs.
+ * Each of these is answered by a plugin rather than by a node, and mostly for
+ * the same reason: a node knows its name and nothing about where it hangs.
+ *
+ * **The four of RFC 3744 §4 are answered only to a client that names them**,
+ * which is that section's own sentence about the properties it defines: "the
+ * name and value of these properties SHOULD NOT be returned by a PROPFIND
+ * allprop request". `DAV:alternate-URI-set` is among them and is the one
+ * whose value a node really does know — {@see \DavServices\Acl\Principal}
+ * answers it when asked by name and keeps it off its own `propname` list,
+ * because which form a request has is not a thing a node is told.
  *
  * **`DAV:principal-URL`** is the canonical URL of a principal. A client puts
  * it in an access control entry, so it has to be the URL this server answers
@@ -57,6 +65,8 @@ use DavServices\Xml\Element;
  */
 final class Principals
 {
+    private const ALTERNATE_URIS = '{DAV:}alternate-URI-set';
+
     private const PRINCIPAL_URL = '{DAV:}principal-URL';
 
     private const PRINCIPAL_COLLECTION_SET = '{DAV:}principal-collection-set';
@@ -203,13 +213,19 @@ final class Principals
             $this->describeThePrincipal($result, $node);
         }
 
-        if ($result->wants(self::PRINCIPAL_COLLECTION_SET)) {
+        if ($result->wasNamed(self::PRINCIPAL_COLLECTION_SET)) {
             $result->set(
                 self::PRINCIPAL_COLLECTION_SET,
                 $this->holdingHref(self::PRINCIPAL_COLLECTION_SET, $this->principalsAt),
             );
         }
 
+        // **Not this one**, and that is the scope of both sentences rather
+        // than an exception to them. `DAV:current-user-principal` is
+        // RFC 5397's, so neither §4's "the following additional properties"
+        // nor §5's "the properties defined in this section" reaches it — and
+        // neither does the reason both give, "expensive … to retrieve access
+        // control information": it is one href this server is holding already.
         if ($result->wants(self::CURRENT_USER)) {
             $result->set(self::CURRENT_USER, $this->currentUser());
         }
@@ -233,17 +249,31 @@ final class Principals
      */
     private function describeThePrincipal(PropFindResult $result, Principal $node): void
     {
-        if ($result->wants(self::PRINCIPAL_URL)) {
+        if ($result->wasNamed(self::ALTERNATE_URIS)) {
+            // §4.1's value is the node's own, and it is asked for it here
+            // rather than through its own `propertyNames()`, which keeps the
+            // name off an `allprop` answer. A `propname` request is asked for
+            // too, costing one array read the node has the answer to already:
+            // nothing of §4's "expensive … to retrieve access control
+            // information" is paid, and {@see PropFindResult::byStatus()}
+            // drops the value that form carries none of.
+            $result->set(
+                self::ALTERNATE_URIS,
+                $node->properties([self::ALTERNATE_URIS])[self::ALTERNATE_URIS] ?? null,
+            );
+        }
+
+        if ($result->wasNamed(self::PRINCIPAL_URL)) {
             $result->set(self::PRINCIPAL_URL, $this->holdingHref(self::PRINCIPAL_URL, $result->path()));
         }
 
-        if ($result->wants(self::GROUP_MEMBERSHIP)) {
+        if ($result->wasNamed(self::GROUP_MEMBERSHIP)) {
             $result->set(self::GROUP_MEMBERSHIP, $this->holdingMembers(self::GROUP_MEMBERSHIP, $node->memberOf()));
         }
 
         $members = $node->members();
 
-        if ($members !== null && $result->wants(self::GROUP_MEMBER_SET)) {
+        if ($members !== null && $result->wasNamed(self::GROUP_MEMBER_SET)) {
             $result->set(self::GROUP_MEMBER_SET, $this->holdingMembers(self::GROUP_MEMBER_SET, $members));
         }
     }
