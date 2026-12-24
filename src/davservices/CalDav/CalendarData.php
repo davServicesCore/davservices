@@ -60,7 +60,7 @@ use DavServices\Xml\Element;
  * {@see Limits} rather than written out again, so the property that publishes
  * the list and the report held to it cannot come apart.
  *
- * ## Three ways to ask for less, and one still to come
+ * ## Four ways to ask for less
  *
  * **Which parts of which components** is {@see CalendarDataFilter} (§9.6.1 to
  * §9.6.4).
