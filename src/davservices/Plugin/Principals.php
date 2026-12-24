@@ -19,8 +19,10 @@ use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
+use DavServices\Dav\PropFindForm;
 use DavServices\Dav\PropFindResult;
 use DavServices\Dav\Server;
+use DavServices\Exception\Forbidden;
 use DavServices\Http\Request;
 use DavServices\Uri\Path;
 use DavServices\Xml\Element;
@@ -62,6 +64,19 @@ use DavServices\Xml\Element;
  * which is what the RFC gives for exactly this case. **Guessing at a
  * principal would be worse than saying nothing:** a client that believed it
  * was somebody would show that person's calendars.
+ *
+ * **A service clients configure from SRV records owes the other thing**, and
+ * says so in one argument:
+ *
+ *     (new Principals($server, 'principals', $whoIsThere, authenticationIsForced: true))
+ *         ->register();
+ *
+ * RFC 6764 §7 then has its way instead: a `PROPFIND` that would carry the
+ * property is refused to a stranger rather than answered, and whoever
+ * authenticates turns that refusal into a challenge. It is off until it is
+ * asked for, because the same answer RFC 5397 requires is the one a plain
+ * WebDAV server owes — {@see self::theForcingReaches()} is where the two
+ * memos are kept apart, and why the scope is as narrow as it is.
  */
 final class Principals
 {
@@ -72,6 +87,12 @@ final class Principals
     private const PRINCIPAL_COLLECTION_SET = '{DAV:}principal-collection-set';
 
     private const CURRENT_USER = '{DAV:}current-user-principal';
+
+    /**
+     * The one method RFC 6764 §6 step 5 describes its bootstrap request with,
+     * and the one §7's second bullet names in quotes.
+     */
+    private const BOOTSTRAP = 'PROPFIND';
 
     private const GROUP_MEMBERSHIP = '{DAV:}group-membership';
 
@@ -103,11 +124,23 @@ final class Principals
      *                                                      what changes; null
      *                                                      answers
      *                                                      `DAV:unauthenticated`
+     * @param bool $authenticationIsForced Whether RFC 6764 §7 has its way
+     *                                     over RFC 5397 §3: a `PROPFIND`
+     *                                     that would carry
+     *                                     `DAV:current-user-principal` is
+     *                                     refused to a stranger rather
+     *                                     than answered. **A service
+     *                                     clients configure from SRV
+     *                                     records owes this**; a plain
+     *                                     WebDAV server owes the
+     *                                     opposite, which is why it is
+     *                                     off until it is asked for
      */
     public function __construct(
         private readonly Server $server,
         private readonly string $principalsAt = 'principals',
         ?callable $whoIsThere = null,
+        private readonly bool $authenticationIsForced = false,
     ) {
         $this->whoIsThere = $whoIsThere === null
             ? static fn (Request $request): ?string => null
@@ -227,7 +260,7 @@ final class Principals
         // neither does the reason both give, "expensive … to retrieve access
         // control information": it is one href this server is holding already.
         if ($result->wants(self::CURRENT_USER)) {
-            $result->set(self::CURRENT_USER, $this->currentUser());
+            $this->describeTheCurrentUser($result);
         }
     }
 
@@ -301,23 +334,111 @@ final class Principals
 
     /**
      * RFC 5397: the principal of whoever is signed in, or
-     * `DAV:unauthenticated` where nobody is.
+     * `DAV:unauthenticated` where nobody is — **unless this is the one
+     * request RFC 6764 §7 will not have answered to a stranger**, and then
+     * nothing is answered at all.
+     *
+     * §7's second bullet: "Servers MUST force authentication for "PROPFIND"
+     * requests that retrieve the DAV:current-user-principal property to
+     * ensure that the value of the DAV:current-user-principal property
+     * returned corresponds to the principal-URL of the user making the
+     * request." RFC 5397 §3 says the other thing of the same property: "When
+     * authentication has not been done or has failed, this property MUST
+     * contain the DAV:unauthenticated pseudo-principal." Both are MUSTs, and
+     * {@see self::theForcingReaches()} is where the two are kept apart.
+     *
+     * **It refuses rather than raising a `401`.** RFC 9110 §15.5.2 will not
+     * have that status without "at least one challenge applicable to the
+     * target resource", and this plugin knows no scheme to challenge with;
+     * {@see \DavServices\Plugin\Auth\Basic} turns a refusal met by a
+     * stranger into the challenge where there is one to make. 📌 **Not
+     * `Unauthorized`**, then, though the status is what a client should end
+     * up with: raised here it would promise a header this plugin cannot
+     * write, and a `401` without one breaks the memo that defines it.
+     *
+     * **And it names no privilege**, which is a MUST kept rather than one
+     * skipped. RFC 3744 §7.1.1: "If an HTTP method fails due to insufficient
+     * privileges, the response body to the "403 Forbidden" error MUST contain
+     * the <DAV:error> element, which in turn contains the
+     * <DAV:need-privileges> element". Nothing failed for want of a privilege
+     * here, so the antecedent is false — and the element wants "which
+     * resource had insufficient privileges, and what the lacking privileges
+     * were", of which there are none to name. A client told it needed
+     * `DAV:read` would go looking for an access control entry that was never
+     * the matter.
      */
-    private function currentUser(): Element
+    private function describeTheCurrentUser(PropFindResult $result): void
     {
-        $path = $this->request === null
-            ? null
-            : $this->server->events()->emit(new CurrentPrincipalRequested($this->request))->principal();
+        $path = $this->whoIsSignedIn();
 
-        if ($path === null) {
-            $answer = new Element(self::CURRENT_USER);
+        if ($path !== null) {
+            $result->set(self::CURRENT_USER, $this->holdingHref(self::CURRENT_USER, $path));
 
-            $answer->append(new Element('{DAV:}unauthenticated'));
-
-            return $answer;
+            return;
         }
 
-        return $this->holdingHref(self::CURRENT_USER, $path);
+        if ($this->theForcingReaches($result)) {
+            // One literal rather than two joined: how a sentence is wrapped
+            // in the source is not a promise, and a mutant that only swaps
+            // the halves of a concatenation is a mutant no case can tell from
+            // the original.
+            throw new Forbidden(
+                'RFC 6764 §7: this server authenticates a PROPFIND that retrieves DAV:current-user-principal, so that the principal it names is the one who asked.',
+            );
+        }
+
+        $answer = new Element(self::CURRENT_USER);
+
+        $answer->append(new Element('{DAV:}unauthenticated'));
+
+        $result->set(self::CURRENT_USER, $answer);
+    }
+
+    /**
+     * Whether RFC 6764 §7's forcing reaches the request being answered, with
+     * nobody signed in.
+     *
+     * **The scope is §6 step 5's own request**, which is where the bullet's
+     * "PROPFIND" is described: "The client does a "PROPFIND" [RFC4918]
+     * request with the request URI set to the initial "context path". … The
+     * server will use the HTTP authentication procedure outlined in [RFC2617]
+     * or use some other appropriate authentication schemes to authenticate
+     * the user." That sentence is the bullet seen from the client's side, and
+     * it is about one method.
+     *
+     * 📌 **So a `REPORT` asking for the property is left alone**, and so is
+     * a round of property gathering outside a request altogether. Forcing
+     * there would be forcing where §7 does not reach — and RFC 5397 §3's MUST
+     * still does, which makes over-forcing a breach rather than extra care.
+     * The purpose clause is kept all the same: `DAV:unauthenticated` names
+     * nobody, so no client is ever handed somebody else's principal-URL.
+     *
+     * 📌 **A `propname` request is left alone too.** It retrieves the name
+     * and no value, and the bullet's purpose is the value — "the value of the
+     * DAV:current-user-principal property returned". RFC 4918 §9.1 makes that
+     * form how a client finds the expensive properties at all, so refusing it
+     * would take away the remedy the memo offers for withholding a value. An
+     * `allprop` request is **not** left alone: this server answers the value
+     * to one, for the reasons written at {@see self::describe()}, so such a
+     * request does retrieve the property.
+     */
+    private function theForcingReaches(PropFindResult $result): bool
+    {
+        return $this->authenticationIsForced
+            && $result->form() !== PropFindForm::NamesOnly
+            && $this->request?->method() === self::BOOTSTRAP;
+    }
+
+    /**
+     * The principal of whoever is signed in, asked of the one event
+     * everything asks — or null, which is a stranger and a request nobody has
+     * seen alike.
+     */
+    private function whoIsSignedIn(): ?string
+    {
+        return $this->request === null
+            ? null
+            : $this->server->events()->emit(new CurrentPrincipalRequested($this->request))->principal();
     }
 
     /**

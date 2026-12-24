@@ -130,6 +130,27 @@ RFC 5397 gives for exactly that case. **Guessing at a principal would be worse
 than saying nothing** — a client that believed it was somebody would show that
 person's calendars.
 
+A service that clients configure from SRV records owes one thing more.
+RFC 6764 §7: "Servers MUST force authentication for "PROPFIND" requests that
+retrieve the DAV:current-user-principal property to ensure that the value of
+the DAV:current-user-principal property returned corresponds to the
+principal-URL of the user making the request." That is one argument:
+
+```php
+(new Principals($server, 'principals', $whoIsThere, authenticationIsForced: true))
+    ->register();
+```
+
+A `PROPFIND` that would carry the value is then refused to a stranger rather
+than answered, and `Auth\Basic` turns that refusal into the `401` challenge.
+**It is off until it is asked for**, because §7 opens on "Service providers
+wanting to offer CalDAV or CardDAV services that can be configured by clients
+using SRV records" — and this library builds plain WebDAV servers too, which
+owe the opposite in RFC 5397 §3's own words: "When authentication has not been
+done or has failed, this property MUST contain the DAV:unauthenticated
+pseudo-principal." A default that forced it would breach that memo on every
+server bearing no §7 duty at all.
+
 ## What a client is told about access control
 
 ```php
@@ -330,6 +351,13 @@ This is the one place in the project where sending a client somewhere else is
 right; everywhere else a redirect breaks DAV clients, and nothing else here
 sends one. The only other `3xx` the library answers with is the `304` of a
 conditional request, which sends nobody anywhere.
+
+**Whoever writes that line is the service provider RFC 6764 §7 addresses**, and
+the one bullet of that section a server can keep for itself is the switch shown
+further up: `authenticationIsForced`. Nothing couples the two — this plugin
+knows nothing of properties and that one nothing of redirects — so a provider
+publishing SRV records writes both lines, and this is where the second is named
+so that it is not missed.
 
 ## Writing another
 
