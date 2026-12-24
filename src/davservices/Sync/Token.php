@@ -66,10 +66,11 @@ use Stringable;
  *
  * ## Why an `https:` URI and not a `tag:` one
  *
- * §4 asks only for "any valid URI", and a tag URI (RFC 4151) would be the more
- * truthful one: §2.1 of that memo has them "not meant to be dereferenced",
- * which is what §3.2 asks of the client, said in the identifier itself rather
- * than in a sentence the client has to have read first.
+ * §4's field reads "Any valid URI", and a tag URI (RFC 4151) would be the more
+ * truthful one: §2.3 of that memo has it that "Unlike most other URIs, tags
+ * can only be used as identifiers, and are not designed to support
+ * resolution", which is what §3.2 asks of the client, said in the identifier
+ * itself rather than in a sentence the client has to have read first.
  *
  * It was **not** chosen, and the reason is interoperability rather than
  * correctness: the shape clients are known to round-trip is the one §3.2's own

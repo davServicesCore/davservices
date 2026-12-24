@@ -157,11 +157,13 @@ final class SyncCollectionTest extends TestCase
     }
 
     /**
-     * And a property nobody has is a `404` **inside** the `propstat`, the way
-     * §3.2 has the answer "follow the same behavior as PROPFIND with respect to
-     * the DAV:multistatus response elements used to return specific property
-     * results" — not a status on the response, which §3.2 reserves for a member
-     * that was removed.
+     * And a property nobody has is a `404` **inside** the `propstat`, where a
+     * `PROPFIND` puts it — not a status on the response, which §3.2 reserves
+     * for a member that was removed. **RFC 6578 nowhere asks for the
+     * `PROPFIND` behaviour by name**: the sentence that does belongs to
+     * RFC 4791 §7.8 and RFC 6352 §8.6, and what puts the answer in that shape
+     * here is §3.2's "at least one DAV:propstat element" together with §6.4's
+     * reference to RFC 4918 §14.24.
      */
     public function testAPropertyNobodyHasIsRefusedInsideThePropstat(): void
     {
@@ -816,9 +818,9 @@ final class SyncCollectionTest extends TestCase
 
     /**
      * And a collection that has not changed answers the same token twice,
-     * which is the other half of the same sentence: §3.1 has the token
-     * "define the state of the data being synchronized at a particular point
-     * in time", so two reports over one state are one state.
+     * which is the other half of the same sentence: §3.1 has it that "The
+     * token defines the state of the data being synchronized at a particular
+     * point in time", so two reports over one state are one state.
      */
     public function testAStateThatHasNotChangedAnswersTheSameToken(): void
     {
@@ -982,9 +984,9 @@ final class SyncCollectionTest extends TestCase
 
     /**
      * **The token moves on with the state**, and handing the new one straight
-     * back answers nothing: §3.1 has the token "represent the state of the
-     * data being synchronized at that point in time", so a client in step is
-     * owed an empty answer rather than a repetition.
+     * back answers nothing: §3.1 has it that "That token represents the state
+     * of the data being synchronized at that point in time", so a client in
+     * step is owed an empty answer rather than a repetition.
      */
     public function testTheTokenItAnswersWithIsTheStateTheAnswerCovers(): void
     {

@@ -132,13 +132,20 @@ use DavServices\Xml\MultiStatus;
  *
  * ## Why the properties are assembled rather than fetched
  *
- * §3.2 has the response "follow the same behavior as PROPFIND with respect to
- * the DAV:multistatus response elements used to return specific property
- * results", so they come from {@see Answers} — which is also what makes a
- * property nobody has come back as a `404` **inside** the `propstat`. That
- * matters more here than elsewhere, because §3.2 reserves a status on the
- * *response* for a member that was removed: a `404` in the wrong place would
- * tell a client a resource had been deleted.
+ * They come from {@see Answers}, which is where a `PROPFIND` gets them — and
+ * which is also what makes a property nobody has come back as a `404`
+ * **inside** the `propstat`. That matters more here than elsewhere, because
+ * §3.2 reserves a status on the *response* for a member that was removed: a
+ * `404` in the wrong place would tell a client a resource had been deleted.
+ *
+ * **This memo nowhere says to answer like a `PROPFIND`**, and that was looked
+ * for rather than assumed. §3.2 asks a changed member for "at least one
+ * DAV:propstat element", and §6.4 builds the answer out of RFC 4918's own
+ * elements — "DAV:response defined in RFC 4918, Section 14.24" — which is as
+ * near as this memo comes. The sentence that says it outright belongs to the
+ * other reports of this shape, RFC 4791 §7.8 and RFC 6352 §8.6: "the response
+ * should follow the same behavior as PROPFIND with respect to the
+ * DAV:multistatus response elements used to return specific property results."
  *
  * **The members are walked through {@see VisibleMembers}**, so a member
  * concealed from a client is not in the answer. §3.5.2 provides for it — "A
