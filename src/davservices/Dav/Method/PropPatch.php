@@ -112,7 +112,14 @@ final class PropPatch
         // on a listener a deployment may not have registered — see
         // {@see ProtectedProperties} for the sentence behind each name, and for
         // what a server that let one through hands to the next `PROPFIND`.
-        ProtectedProperties::refuseWhatIsProtectedIn($result);
+        //
+        // **The node comes with it for the sake of §15's own note**: "a given
+        // property could be protected on one type of resource, but not
+        // protected on another type of resource". What it is asked is its
+        // `DAV:resourcetype` and nothing besides, which is how a memo says
+        // what a resource is — and the names that answer brings are as much
+        // the memo's as the flat ones.
+        ProtectedProperties::refuseWhatIsProtectedIn($result, $node);
 
         // **And §4.1 for what that line left open.** "A live property has
         // its syntax and semantics enforced by the server [...] All instances

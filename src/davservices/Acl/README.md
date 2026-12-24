@@ -149,3 +149,24 @@ A principal cannot be created, renamed or removed through the protocol. Who
 exists is the application's business — a directory, an identity provider, a
 table somebody else owns — and a `PROPPATCH` that appeared to rename somebody
 while the directory kept the old name would be worse than a refusal.
+
+**Two refusals, and the difference is the client's to see.** Three of the four
+properties RFC 3744 §4 defines are protected by that memo, each section
+opening on "This protected property": §4.1 `DAV:alternate-URI-set`, §4.2
+`DAV:principal-URL` and §4.4 `DAV:group-membership`. A write to one of them is
+refused with `403` **and** `DAV:cannot-modify-protected-property`, which
+RFC 4918 §9.2.1 asks of a protected name — the refusal is the memo's, settled
+by `Dav\Property\ProtectedProperties` before this node is asked at all, and a
+deployment's own principal class is covered by it as well, because what the
+guard reads is the `DAV:resourcetype` that RFC 3744 §4 has every principal
+report.
+
+Everything else a client sends here is refused by the node, with a bare `403`
+and no precondition: `DAV:group-member-set`, which §4.3 calls protected
+nowhere, `DAV:displayname`, which RFC 4918 §15.2 says SHOULD NOT be protected,
+and any dead property of the client's own. That is §9.2.1's *other* `403` —
+"The client, for reasons the server chooses not to specify, cannot alter one
+of the properties" — and it is the honest one: RFC 3253 §3.12, which §16 sends
+the reader to, has the precondition stand for "a property that is defined by
+this document, as being protected for that kind of resource", so naming it
+here would claim a protection no memo gives.

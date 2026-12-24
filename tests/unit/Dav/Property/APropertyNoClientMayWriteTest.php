@@ -317,7 +317,7 @@ final class APropertyNoClientMayWriteTest extends TestCase
             '{DAV:}displayname' => 'Work',
         ]);
 
-        ProtectedProperties::refuseWhatIsProtectedIn($result);
+        ProtectedProperties::refuseWhatIsProtectedIn($result, new MemoryFile('work.ics', ''));
 
         self::assertSame(
             [403 => ['{DAV:}getetag' => null], 424 => ['{DAV:}displayname' => null]],
@@ -335,7 +335,7 @@ final class APropertyNoClientMayWriteTest extends TestCase
     {
         $result = new PropPatchResult('work.ics', ['{DAV:}displayname' => 'Work']);
 
-        ProtectedProperties::refuseWhatIsProtectedIn($result);
+        ProtectedProperties::refuseWhatIsProtectedIn($result, new MemoryFile('work.ics', ''));
 
         self::assertFalse($result->hasFailure());
         self::assertSame(['{DAV:}displayname' => 'Work'], $result->open());
