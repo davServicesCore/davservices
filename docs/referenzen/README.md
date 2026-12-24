@@ -72,6 +72,18 @@ Alle drei Protokolle setzen dasselbe Rechtemodell voraus.
 | Wie funktioniert `principal-property-search`? | RFC 3744 §9.4 |
 | Welches Privileg braucht welche Methode? | RFC 3744 Anhang B |
 | Wer bin ich, und was steht da, wenn niemand angemeldet ist? | RFC 5397 §3 |
+| Welche dieser Eigenschaften darf ein Client schreiben? | RFC 3744 §4.3 — und sonst keine |
+
+**Geschützt heißt: gar nicht schreibbar.** RFC 3744 §4.1, §4.2 und §4.4 öffnen
+jeweils mit „This protected property", RFC 5397 §3 sagt „Protected: This
+property is computed on a per-request basis, and therefore is protected" — und
+RFC 4918 §15 sagt, was das für einen `PROPPATCH` bedeutet: „A protected
+property is one that cannot be changed with a PROPPATCH request." Die einzige
+Eigenschaft aus §4, die ein Client setzen darf, ist `DAV:group-member-set`
+(§4.3), die als einzige den Satz nicht trägt. Seit dem 24.12.2026 weist
+`Plugin\Principals` auch `DAV:current-user-principal` ab; vorher wurde der
+Schreibversuch mit `200` bestätigt, auf dem Knoten abgelegt und beim nächsten
+Lesen vom berechneten Wert verdeckt.
 
 **Was man wissen muss:** Privilegien sind hierarchisch. `DAV:all` enthält `DAV:read` und `DAV:write`; `DAV:write` enthält `write-content`, `write-properties`, `bind` und `unbind`. Eine Implementierung, die diese Aggregation nicht korrekt auflöst, gewährt entweder zu viel oder zu wenig — beides fällt erst spät auf.
 

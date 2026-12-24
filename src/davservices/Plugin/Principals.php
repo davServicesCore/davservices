@@ -103,6 +103,26 @@ final class Principals
      */
     private const CANNOT_MODIFY_PROTECTED = '{DAV:}cannot-modify-protected-property';
 
+    /**
+     * **The two of these properties that no client may write**, each said so
+     * by the memo that defines it: RFC 3744 §5.8 opens on "This protected
+     * property of a resource", and RFC 5397 §3 has "Protected: This property
+     * is computed on a per-request basis, and therefore is protected."
+     *
+     * The other three of RFC 3744 §4 are a principal's own, and a write to
+     * one of them on a principal is refused by the principal:
+     * {@see \DavServices\Acl\Principal::patchProperties()} answers `403` to
+     * every mutation it is handed. They are not listed here, because on
+     * anything else they are a write to a name this plugin never answers
+     * there.
+     *
+     * @var list<string>
+     */
+    private const NOBODY_MAY_WRITE = [
+        self::PRINCIPAL_COLLECTION_SET,
+        self::CURRENT_USER,
+    ];
+
     /** @var Closure(Request): ?string */
     private readonly Closure $whoIsThere;
 
@@ -202,8 +222,8 @@ final class Principals
     }
 
     /**
-     * **§5.8's property is protected, and this is the plugin that computes
-     * it**, so this is where a client is told so.
+     * **These properties are protected, and this is the plugin that computes
+     * them**, so this is where a client is told so.
      *
      * The section opens on it: "This protected property of a resource
      * contains a set of URLs that identify the root collections that contain
@@ -224,13 +244,37 @@ final class Principals
      * §5's: a plugin refuses what it answers. The other seven are refused
      * there, where they are computed, so a server mounting one plugin and not
      * the other never refuses a write it cannot make good on.
+     *
+     * **And `DAV:current-user-principal` for the same reason**, which went
+     * unrefused until 24.12.2026. RFC 5397 §3: "Protected: This property is
+     * computed on a per-request basis, and therefore is protected." Measured
+     * before it was believed: a `PROPPATCH` setting it was answered `200`, the
+     * node kept an {@see Element} under the name, and the next `PROPFIND`
+     * handed back `DAV:unauthenticated` all the same, because
+     * {@see self::describe()} answers before any store or node is asked. 📌 It
+     * is the **node** that kept it rather than a property store, which is why
+     * this refusal cannot live in {@see DeadProperties}: that plugin steps
+     * aside for a node holding its own properties, and a server without it has
+     * the same hole.
+     *
+     * **A `DAV:remove` is refused on the same footing as a `DAV:set`**, and
+     * {@see \DavServices\Dav\PropPatchResult::mutations()} is what makes that
+     * so — every mutation rather than the ones still **open**, so a store that
+     * has already claimed the name does not get to keep it. RFC 4918 §15
+     * names the method and not the instruction — "A protected property is one
+     * that cannot be changed with a PROPPATCH request" — so a guard reading
+     * only what a request writes would let a client empty the property
+     * instead.
      */
     private function refuseWhatIsProtected(PropertiesChanging $event): void
     {
         $result = $event->result();
+        $mutations = $result->mutations();
 
-        if (array_key_exists(self::PRINCIPAL_COLLECTION_SET, $result->mutations())) {
-            $result->set(self::PRINCIPAL_COLLECTION_SET, 403, self::CANNOT_MODIFY_PROTECTED);
+        foreach (self::NOBODY_MAY_WRITE as $name) {
+            if (array_key_exists($name, $mutations)) {
+                $result->set($name, 403, self::CANNOT_MODIFY_PROTECTED);
+            }
         }
     }
 

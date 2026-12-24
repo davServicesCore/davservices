@@ -130,6 +130,15 @@ RFC 5397 gives for exactly that case. **Guessing at a principal would be worse
 than saying nothing** — a client that believed it was somebody would show that
 person's calendars.
 
+**No client may write it**, and that is the plugin's own doing rather than a
+property store's. RFC 5397 §3: "Protected: This property is computed on a
+per-request basis, and therefore is protected." A `PROPPATCH` naming it is
+answered `403` with `DAV:cannot-modify-protected-property`, a `DAV:remove` on
+the same footing as a `DAV:set` — RFC 4918 §15 names the method, not the
+instruction. The refusal has to live here, because `DeadProperties` steps aside
+for a node that keeps its own properties: without it, a forged value was taken,
+kept on the node, and then shadowed by the computed answer on every later read.
+
 A service that clients configure from SRV records owes one thing more.
 RFC 6764 §7: "Servers MUST force authentication for "PROPFIND" requests that
 retrieve the DAV:current-user-principal property to ensure that the value of

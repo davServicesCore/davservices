@@ -41,6 +41,7 @@ const COVERED = [
     '4918' => 'HTTP Extensions for Web Distributed Authoring and Versioning',
     '6638' => 'CalDAV Scheduling',
     '3744' => 'WebDAV Access Control Protocol',
+    '5397' => 'WebDAV Current Principal Extension',
     '4791' => 'Calendaring Extensions to WebDAV (CalDAV)',
     '6352' => 'CardDAV: vCard Extensions to WebDAV',
     '6578' => 'Collection Synchronization for WebDAV',
