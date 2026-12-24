@@ -56,14 +56,15 @@ use PHPUnit\Framework\TestCase;
  * is a chunk of its own. Until then, a property out of place is read and not
  * judged, which is the same line the reading chunks held.
  *
- * ## `VALARM` is not here
+ * ## `VALARM` is in {@see AlarmRulesTest} instead
  *
  * `alarmc = "BEGIN" ":" "VALARM" CRLF (audioprop / dispprop / emailprop)` —
  * its table is chosen by the **value** of `ACTION`, which is a different
  * mechanism from the seven here, and §3.8.6.1 admits actions this memo does
  * not define (`actionvalue = "AUDIO" / "DISPLAY" / "EMAIL" / iana-token /
- * x-name`). What to ask of those needs its own decision, so it gets its own
- * chunk rather than a guess here.
+ * x-name`). What to ask of those needed its own decision, so the alarm has a
+ * test list of its own; the two properties every alarm holds whatever its
+ * action are in the same table as the seven here.
  */
 #[CoversClass(Validator::class)]
 final class ComponentRulesTest extends TestCase
@@ -240,6 +241,8 @@ final class ComponentRulesTest extends TestCase
         yield 'an event has many CONTACTs' => ['VEVENT', 'CONTACT'];
 
         yield 'an event has many EXDATEs' => ['VEVENT', 'EXDATE'];
+
+        yield 'an event has many ATTACHes' => ['VEVENT', 'ATTACH'];
 
         yield 'a journal entry has many DESCRIPTIONs' => ['VJOURNAL', 'DESCRIPTION'];
 

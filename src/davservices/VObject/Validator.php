@@ -42,12 +42,28 @@ namespace DavServices\VObject;
  * parameters they carried are no longer there to look at. That rule belongs
  * to the reader, and is written down in the progress file rather than quietly
  * dropped.
+ *
+ * 📌 **A component's own name is compared here exactly**, so an object
+ * written `BEGIN:vevent` — which the reader accepts, matching its `END` with
+ * `strcasecmp` — is a component this memo has never heard of and is left
+ * alone. Whether that is a gap is a question the memo asks three times and
+ * answers with three different lists: RFC 5545 §2 and §3.1 have "All names of
+ * properties, property parameters, enumerated property values and property
+ * parameter values are case-insensitive", and §3.5 "Property names, parameter
+ * names, and enumerated parameter values are case-insensitive" — which leaves
+ * out the property values. A component's name is the value of a `BEGIN`
+ * property and is enumerated by §3.6's grammar, so the first two sentences
+ * reach it and the third does not. Deciding it changes two table lookups and
+ * the seventeen comparisons of a name in here, and belongs to a chunk whose
+ * cases are about spelling rather than about any one component.
  */
 final class Validator
 {
     private const CALENDAR = 'VCALENDAR';
 
     private const CARD = 'VCARD';
+
+    private const ALARM = 'VALARM';
 
     /**
      * RFC 5545 §3.1: `name = iana-token / x-name` and `param-name =
@@ -84,6 +100,11 @@ final class Validator
      * one, and the two entries of `calprops` that belong here — "calscale /
      * method — OPTIONAL, but MUST NOT occur more than once" — are checked
      * there beside it.
+     *
+     * **`VALARM` is here with what every alarm holds**, and no more: §3.6.6
+     * gives the component three grammars rather than one, and which of them
+     * applies is decided by the **value** of its `ACTION` rather than by the
+     * component's name. What that value adds is in {@see self::ALARMS}.
      *
      * @var array<string, array{required: list<string>, once: list<string>, preferablyOnce: list<string>}>
      */
@@ -134,7 +155,68 @@ final class Validator
             'once' => [],
             'preferablyOnce' => ['RRULE'],
         ],
+        'VALARM' => [
+            'required' => ['ACTION', 'TRIGGER'],
+            'once' => ['DURATION', 'REPEAT'],
+            'preferablyOnce' => [],
+        ],
     ];
+
+    /**
+     * What the value of an alarm's `ACTION` asks for beyond those two, from
+     * §3.6.6's Description.
+     *
+     * **The three grammars cannot be told apart, so the prose decides.**
+     * `alarmc = "BEGIN" ":" "VALARM" CRLF (audioprop / dispprop / emailprop)`,
+     * and all three of those end in `x-prop / iana-prop`, so every property
+     * this memo defines matches every one of them: a `DISPLAY` alarm with no
+     * `DESCRIPTION` satisfies `audioprop` as written. What an alarm must hold
+     * is in the Description instead, which keys it to the action — "When the
+     * action is "DISPLAY", the alarm MUST also include a "DESCRIPTION"
+     * property", and "When the action is "EMAIL", the alarm MUST include a
+     * "DESCRIPTION" property, …, a "SUMMARY" property, …, and one or more
+     * "ATTENDEE" properties", and "When the action is "AUDIO", the alarm can
+     * also include one and only one "ATTACH" property".
+     *
+     * **An `ATTENDEE` is not here** although an email alarm must have one,
+     * because this table counts properties that may appear at most once and
+     * `emailprop` has that one under "REQUIRED, and MAY occur more than
+     * once". {@see self::anEmailAlarmWithNobodyToMailIt()} asks for it.
+     *
+     * @var array<string, array{required: list<string>, once: list<string>, preferablyOnce: list<string>}>
+     */
+    private const ALARMS = [
+        'AUDIO' => ['required' => [], 'once' => ['ATTACH'], 'preferablyOnce' => []],
+        'DISPLAY' => ['required' => ['DESCRIPTION'], 'once' => [], 'preferablyOnce' => []],
+        'EMAIL' => ['required' => ['DESCRIPTION', 'SUMMARY'], 'once' => [], 'preferablyOnce' => []],
+    ];
+
+    /**
+     * What is asked of an alarm whose action this memo does not define, and
+     * of every component that is no alarm at all: nothing beyond §3.6.6's
+     * own two.
+     *
+     * §3.8.6.1 admits such an action — `actionvalue = "AUDIO" / "DISPLAY" /
+     * "EMAIL" / iana-token / x-name` — and none of the three sentences in
+     * {@see self::ALARMS} speaks about it, so none of them is asked of it.
+     *
+     * 📌 **The stricter reading is rejected**, that an alarm must match one
+     * of the three grammars whole and an `X-SMS` alarm must therefore hold
+     * what `audioprop` holds. It would tell an extension this memo admits
+     * that it may carry only one `ATTACH`, on the strength of a grammar whose
+     * other properties the same alarm is free to leave out.
+     *
+     * @var array{required: list<string>, once: list<string>, preferablyOnce: list<string>}
+     */
+    private const UNRECOGNISED = ['required' => [], 'once' => [], 'preferablyOnce' => []];
+
+    /**
+     * §3.6.6: "The "VALARM" calendar component MUST only appear within either
+     * a "VEVENT" or "VTODO" calendar component."
+     *
+     * @var list<string>
+     */
+    private const HOLDS_AN_ALARM = ['VEVENT', 'VTODO'];
 
     /**
      * Everything wrong with this object.
@@ -295,7 +377,12 @@ final class Validator
         foreach ($calendar->components() as $component) {
             $findings = [
                 ...$findings,
-                ...self::componentRules($component, self::CALENDAR . '/' . $component->name(), $namesAMethod),
+                ...self::componentRules(
+                    $component,
+                    self::CALENDAR . '/' . $component->name(),
+                    $namesAMethod,
+                    $calendar,
+                ),
             ];
         }
 
@@ -309,24 +396,54 @@ final class Validator
      * in prose as well: "Applications MUST ignore x-comp and iana-comp values
      * they don't recognize."
      *
+     * **The component around it is carried along**, because §3.6.6 asks two
+     * questions that cannot be answered from an alarm alone: where it stands,
+     * and whether what it hangs in says when it starts or ends.
+     *
      * @return list<Finding>
      */
-    private static function componentRules(Component $component, string $where, bool $namesAMethod): array
-    {
+    private static function componentRules(
+        Component $component,
+        string $where,
+        bool $namesAMethod,
+        Component $within,
+    ): array {
         $rules = self::COMPONENTS[$component->name()] ?? null;
         $findings = $rules === null ? [] : [
             ...self::countsIn($component, $rules, $where),
-            ...self::extraRulesOf($component, $where, $namesAMethod),
+            ...self::countsIn($component, self::whatItsActionAsksFor($component), $where),
+            ...self::whatIsWrongOf(self::whatWouldBeWrong($component, $namesAMethod, $within), $where),
         ];
 
         foreach ($component->components() as $inside) {
             $findings = [
                 ...$findings,
-                ...self::componentRules($inside, $where . '/' . $inside->name(), $namesAMethod),
+                ...self::componentRules($inside, $where . '/' . $inside->name(), $namesAMethod, $component),
             ];
         }
 
         return $findings;
+    }
+
+    /**
+     * The table {@see self::ALARMS} holds for this component's action, and
+     * {@see self::UNRECOGNISED} for anything that is no alarm or whose action
+     * this memo does not define.
+     *
+     * The value is read whatever its spelling, which §3.1 asks for: "All
+     * names of properties, property parameters, enumerated property values
+     * and property parameter values are case-insensitive." An `actionvalue`
+     * is an enumerated property value.
+     *
+     * @return array{required: list<string>, once: list<string>, preferablyOnce: list<string>}
+     */
+    private static function whatItsActionAsksFor(Component $component): array
+    {
+        $action = $component->name() === self::ALARM
+            ? strtoupper($component->property('ACTION')?->value() ?? '')
+            : '';
+
+        return self::ALARMS[$action] ?? self::UNRECOGNISED;
     }
 
     /**
@@ -356,21 +473,24 @@ final class Validator
     }
 
     /**
-     * The rules §3.6 writes out in prose beside a component's lists.
+     * The findings for the rules a specification writes out in prose beside a
+     * component's lists.
      *
      * **Each one is a named predicate and there is one finding made**, for the
      * reason P4-07 measured: sequential independent branches multiply into
-     * paths, and five copies of `if (…) { $findings[] = … }` would say the
-     * same thing five times while hiding which of the five a reader is looking
+     * paths, and a dozen copies of `if (…) { $findings[] = … }` would say the
+     * same thing a dozen times while hiding which of them a reader is looking
      * at.
+     *
+     * @param list<array{bool, string, string}> $couldBeWrong
      *
      * @return list<Finding>
      */
-    private static function extraRulesOf(Component $component, string $where, bool $namesAMethod): array
+    private static function whatIsWrongOf(array $couldBeWrong, string $where): array
     {
         $findings = [];
 
-        foreach (self::whatWouldBeWrong($component, $namesAMethod) as [$wrong, $at, $because]) {
+        foreach ($couldBeWrong as [$wrong, $at, $because]) {
             if ($wrong) {
                 $findings[] = new Finding(Severity::Error, $where . $at, $because);
             }
@@ -385,7 +505,7 @@ final class Validator
      *
      * @return list<array{bool, string, string}>
      */
-    private static function whatWouldBeWrong(Component $component, bool $namesAMethod): array
+    private static function whatWouldBeWrong(Component $component, bool $namesAMethod, Component $within): array
     {
         return [
             [
@@ -412,6 +532,41 @@ final class Validator
                 self::anEventWithNoStart($component, $namesAMethod),
                 '/DTSTART',
                 'An event in an object that names no METHOD MUST have a DTSTART (RFC 5545 §3.6.1).',
+            ],
+            [
+                self::anAlarmWhereItMayNotStand($component, $within),
+                '',
+                'A VALARM MUST only appear within a VEVENT or a VTODO (RFC 5545 §3.6.6).',
+            ],
+            [
+                self::anEmailAlarmWithNobodyToMailIt($component),
+                '/ATTENDEE',
+                'An EMAIL alarm MUST include one or more ATTENDEE properties (RFC 5545 §3.6.6).',
+            ],
+            [
+                self::anAlarmThatRepeatsByHalves($component),
+                '',
+                'An alarm with a DURATION MUST have a REPEAT, and one with a REPEAT a DURATION (RFC 5545 §3.6.6).',
+            ],
+            [
+                self::aTriggerWithNoStartToCountFrom($component, $within),
+                '/TRIGGER',
+                'A trigger relative to the START MUST have a DTSTART to count from (RFC 5545 §3.8.6.3).',
+            ],
+            [
+                self::anEventTriggerWithNoEndToCountFrom($component, $within),
+                '/TRIGGER',
+                'A trigger relative to the END MUST have a DTEND, or a DTSTART and a DURATION (RFC 5545 §3.8.6.3).',
+            ],
+            [
+                self::aTodoTriggerWithNoEndToCountFrom($component, $within),
+                '/TRIGGER',
+                'A trigger relative to the END MUST have a DUE, or a DTSTART and a DURATION (RFC 5545 §3.8.6.3).',
+            ],
+            [
+                self::aRelationOnAnAbsoluteTrigger($component),
+                '/TRIGGER',
+                'RELATED is specified only on a trigger whose value is a DURATION (RFC 5545 §3.8.6.3).',
             ],
         ];
     }
@@ -473,6 +628,151 @@ final class Validator
         return $component->name() === 'VEVENT'
             && !$namesAMethod
             && $component->property('DTSTART') === null;
+    }
+
+    /**
+     * §3.6.6: "The "VALARM" calendar component MUST only appear within either
+     * a "VEVENT" or "VTODO" calendar component."
+     *
+     * **""VALARM" calendar components cannot be nested"** is the next
+     * sentence, and it needs no rule of its own: an alarm inside an alarm is
+     * an alarm inside something that is neither of the two.
+     */
+    private static function anAlarmWhereItMayNotStand(Component $component, Component $within): bool
+    {
+        return $component->name() === self::ALARM
+            && !in_array($within->name(), self::HOLDS_AN_ALARM, true);
+    }
+
+    /**
+     * §3.6.6: "When the action is "EMAIL", the alarm MUST include … one or
+     * more "ATTENDEE" properties, which contain the email address of
+     * attendees to receive the message."
+     *
+     * Not in {@see self::ALARMS} with the rest of what an email alarm asks
+     * for, because that table counts what may appear at most once and
+     * `emailprop` has this one under "REQUIRED, and MAY occur more than
+     * once".
+     */
+    private static function anEmailAlarmWithNobodyToMailIt(Component $component): bool
+    {
+        return $component->name() === self::ALARM
+            && strtoupper($component->property('ACTION')?->value() ?? '') === 'EMAIL'
+            && $component->property('ATTENDEE') === null;
+    }
+
+    /**
+     * §3.6.6: "'duration' and 'repeat' are both OPTIONAL, and MUST NOT occur
+     * more than once each; but if one occurs, so MUST the other."
+     *
+     * A delay with no count repeats nothing, and a count with no delay puts
+     * every repeat where the first trigger already was.
+     *
+     * 📌 **The other reading is rejected**, that one of them alone is merely
+     * without effect. §3.6.6's Description does say "If one of these two
+     * properties is absent, then the alarm will not repeat beyond the initial
+     * trigger", and §3.8.6.2 "If the alarm triggers more than once, then this
+     * property MUST be specified along with the "DURATION" property" — but
+     * neither of those speaks about a file in which exactly one of them
+     * stands, and the grammar's sentence does, with no condition in it. The
+     * two live together once a finding is read for what it is: the file is
+     * wrong, and an application meeting it still triggers the alarm the once.
+     */
+    private static function anAlarmThatRepeatsByHalves(Component $component): bool
+    {
+        return $component->name() === self::ALARM
+            && ($component->property('DURATION') === null) !== ($component->property('REPEAT') === null);
+    }
+
+    /**
+     * §3.8.6.3: "If the trigger is set relative to START, then the "DTSTART"
+     * property MUST be present in the associated "VEVENT" or "VTODO" calendar
+     * component."
+     *
+     * **Asked only of a component that may hold an alarm at all**, so that an
+     * alarm somewhere it may not stand is told the one thing that is wrong
+     * with it rather than that and what follows from it.
+     */
+    private static function aTriggerWithNoStartToCountFrom(Component $component, Component $within): bool
+    {
+        return self::aTriggerCountingFrom($component, 'START')
+            && in_array($within->name(), self::HOLDS_AN_ALARM, true)
+            && $within->property('DTSTART') === null;
+    }
+
+    /**
+     * §3.8.6.3: "If an alarm is specified for an event with the trigger set
+     * relative to the END, then the "DTEND" property or the "DTSTART" and
+     * "DURATION " properties MUST be present in the associated "VEVENT"
+     * calendar component."
+     */
+    private static function anEventTriggerWithNoEndToCountFrom(Component $component, Component $within): bool
+    {
+        return self::aTriggerCountingFrom($component, 'END')
+            && $within->name() === 'VEVENT'
+            && $within->property('DTEND') === null
+            && !self::saysHowLongItLasts($within);
+    }
+
+    /**
+     * §3.8.6.3, the same sentence with the names a to-do says it in: "If the
+     * alarm is specified for a to-do with a trigger set relative to the END,
+     * then either the "DUE" property or the "DTSTART" and "DURATION "
+     * properties MUST be present in the associated "VTODO" calendar
+     * component."
+     */
+    private static function aTodoTriggerWithNoEndToCountFrom(Component $component, Component $within): bool
+    {
+        return self::aTriggerCountingFrom($component, 'END')
+            && $within->name() === 'VTODO'
+            && $within->property('DUE') === null
+            && !self::saysHowLongItLasts($within);
+    }
+
+    /**
+     * Whether a component says when it ends by saying how long it lasts,
+     * which is the second half of both of those sentences.
+     */
+    private static function saysHowLongItLasts(Component $within): bool
+    {
+        return $within->property('DTSTART') !== null && $within->property('DURATION') !== null;
+    }
+
+    /**
+     * Whether this is an alarm whose trigger is measured from the start or
+     * the end of what it hangs in, rather than being a moment of its own.
+     *
+     * §3.8.6.3: "The default value type is DURATION", and "The default
+     * duration is relative to the start of an event or to-do with which the
+     * alarm is associated", so an absent `VALUE` is a duration and an absent
+     * `RELATED` is the start. Both are read whatever their spelling, which
+     * §3.1 asks for of a parameter value.
+     */
+    private static function aTriggerCountingFrom(Component $component, string $from): bool
+    {
+        $trigger = $component->property('TRIGGER');
+
+        return $component->name() === self::ALARM
+            && $trigger !== null
+            && strtoupper($trigger->parameter('VALUE')?->value() ?? '') !== 'DATE-TIME'
+            && strtoupper($trigger->parameter('RELATED')?->value() ?? 'START') === $from;
+    }
+
+    /**
+     * §3.8.6.3: "The trigger relationship property parameter MUST only be
+     * specified when the value type is "DURATION"." The Description says it
+     * again: "The "RELATED" property parameter is not valid if the value type
+     * of the property is set to DATE-TIME (i.e., for an absolute date and
+     * time alarm trigger)."
+     */
+    private static function aRelationOnAnAbsoluteTrigger(Component $component): bool
+    {
+        $trigger = $component->property('TRIGGER');
+
+        return $component->name() === self::ALARM
+            && $trigger !== null
+            && strtoupper($trigger->parameter('VALUE')?->value() ?? '') === 'DATE-TIME'
+            && $trigger->parameter('RELATED') !== null;
     }
 
     /**
