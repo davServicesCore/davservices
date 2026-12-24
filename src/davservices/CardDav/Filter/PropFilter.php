@@ -68,9 +68,10 @@ final class PropFilter
 
     /**
      * @throws BadRequest If the `name` attribute is missing, the `test`
-     *                    attribute says something the DTD does not admit, a
-     *                    child is one the DTD does not name, or
-     *                    `is-not-defined` arrives beside anything else
+     *                    attribute says something the DTD does not admit, or
+     *                    `is-not-defined` arrives beside another child this
+     *                    production names. A child of a name it does not know
+     *                    is struck out before that choice is judged.
      */
     public static function of(Element $element): self
     {
@@ -82,32 +83,27 @@ final class PropFilter
         $parameters = [];
         $mustBeAbsent = false;
 
-        foreach ($element->children() as $child) {
+        // **The three names this production knows, and nothing else**: RFC
+        // 6352 §2 lets a client add an element anywhere, and RFC 4918 §17 has
+        // this reader process the body "as if unexpected elements […] were not
+        // there". The choice below is then judged over what is left, which is
+        // why the branch it refuses stands in this list too.
+        $children = $element->everyOneOf(self::NOT_DEFINED, TextMatch::NAME, ParamFilter::NAME);
+
+        // Three names, three branches, and none of them leaves the loop: what
+        // a `continue` would skip past, the count below refuses anyway, so the
+        // two shapes would say the same thing in different words.
+        foreach ($children as $child) {
             if ($child->name() === self::NOT_DEFINED) {
                 $mustBeAbsent = true;
-
-                continue;
-            }
-
-            if ($child->name() === TextMatch::NAME) {
+            } elseif ($child->name() === TextMatch::NAME) {
                 $matches[] = TextMatch::of($child);
-
-                continue;
-            }
-
-            if ($child->name() === ParamFilter::NAME) {
+            } else {
                 $parameters[] = ParamFilter::of($child);
-
-                continue;
             }
-
-            throw new BadRequest(sprintf(
-                '%s has no place in a CARDDAV:prop-filter of RFC 6352 §10.5.1.',
-                $child->name(),
-            ));
         }
 
-        if ($mustBeAbsent && count($element->children()) > 1) {
+        if ($mustBeAbsent && count($children) > 1) {
             throw new BadRequest('A CARDDAV:prop-filter asking that a property be absent asks nothing else: RFC 6352 §10.5.1 spells is-not-defined as a choice against the conditions, not beside them.');
         }
 

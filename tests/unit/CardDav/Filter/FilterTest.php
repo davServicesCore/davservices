@@ -90,12 +90,25 @@ final class FilterTest extends TestCase
         self::assertTrue($this->filterOf('', 'test="allof"')->holds($card));
     }
 
-    public function testRefusesAChildTheMemoDoesNotName(): void
+    /**
+     * **A child the memo does not name here is read past**, where this was a
+     * `400` until 25.12.2026. §2 lets a client add an element "anywhere,
+     * except when explicitly stated otherwise", this section states nothing of
+     * the kind, and RFC 4918 §17 counts a `CARDDAV:param-filter` standing here
+     * among the unexpected — "one that may be used in another context but is
+     * not expected here", §10.5.2 being that context.
+     *
+     * What is left is the filter with no condition in it, and the case above
+     * says what that one answers: an `anyof` over no condition is false. The
+     * argument is in
+     * {@see \DavServices\Tests\Unit\CardDav\AnExtensionNobodyAllowedTest}.
+     */
+    public function testAChildTheMemoDoesNotNameIsReadPast(): void
     {
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('param-filter');
+        $card = $this->card('FN:Simon Perreault');
 
-        $this->filterOf('<param-filter name="TYPE"/>');
+        self::assertFalse($this->filterOf('<param-filter name="TYPE"/>')->holds($card));
+        self::assertTrue($this->filterOf('<param-filter name="TYPE"/>', 'test="allof"')->holds($card));
     }
 
     public function testRefusesATestTheDtdDoesNotAdmit(): void
