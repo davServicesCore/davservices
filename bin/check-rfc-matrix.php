@@ -32,7 +32,7 @@ require __DIR__ . '/lib/Scanner.php';
 /**
  * The memos the matrix speaks for, keyed by RFC number.
  *
- * Three more are still to come — RFC 6352, 6578 and 5545 — and each is a
+ * Two more are still to come — RFC 6578 and 5545 — and each is a
  * chunk of its own, because a row is a claim and a claim has to be checked
  * against the code before it is written down.
  *
@@ -43,6 +43,7 @@ const COVERED = [
     '6638' => 'CalDAV Scheduling',
     '3744' => 'WebDAV Access Control Protocol',
     '4791' => 'Calendaring Extensions to WebDAV (CalDAV)',
+    '6352' => 'CardDAV: vCard Extensions to WebDAV',
 ];
 
 const MATRIX = __DIR__ . '/../docs/rfc-compliance.md';
