@@ -207,10 +207,7 @@ final class AStrangerNobodyChallengedTest extends TestCase
     {
         $result = $this->describeTo($this->pluginForcingIt(), method: 'REPORT');
 
-        self::assertSame(
-            '{DAV:}unauthenticated',
-            self::answered($result)?->children()[0]?->name(),
-        );
+        self::assertSame('{DAV:}unauthenticated', self::whoItNames($result));
     }
 
     /**
@@ -226,7 +223,7 @@ final class AStrangerNobodyChallengedTest extends TestCase
 
         $this->pluginForcingIt()->describe(new PropertiesRequested($result, new MemoryFile('work.ics', '')));
 
-        self::assertSame('{DAV:}unauthenticated', self::answered($result)?->children()[0]?->name());
+        self::assertSame('{DAV:}unauthenticated', self::whoItNames($result));
     }
 
     /**
@@ -266,13 +263,19 @@ final class AStrangerNobodyChallengedTest extends TestCase
     }
 
     /**
-     * The property as this server answered it, or null where it did not.
+     * Whom the property names, as the name of the one element it carries —
+     * `{DAV:}unauthenticated` or `{DAV:}href` — and null where the property
+     * was not answered at all or carries nothing.
      */
-    private static function answered(PropFindResult $result): ?Element
+    private static function whoItNames(PropFindResult $result): ?string
     {
         $answer = $result->byStatus()[200]['{DAV:}current-user-principal'] ?? null;
 
-        return $answer instanceof Element ? $answer : null;
+        if (!$answer instanceof Element) {
+            return null;
+        }
+
+        return ($answer->children()[0] ?? null)?->name();
     }
 
     /**
