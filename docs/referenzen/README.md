@@ -110,6 +110,8 @@ Alle drei Protokolle setzen dasselbe Rechtemodell voraus.
 
 **Was man wissen muss:** Ohne `.well-known` muss jeder Nutzer den vollständigen DAV-Pfad von Hand eintippen. Das ist die häufigste Hürde bei selbst gehosteten Servern. Die Weiterleitung dorthin ist die **einzige** Stelle im Projekt, an der eine externe Umleitung zulässig ist — überall sonst schadet sie DAV-Clients.
 
+Seit dem 24.12.2026 beantwortet `Plugin\Discovery` die beiden URIs aus §9.1 mit einem `307` auf den Kontextpfad, den die Anwendung dem Server übergeben hat. Die DNS-Hälfte der Diensterkennung — SRV- und TXT-Einträge aus §3 und §4 — bleibt Sache des Betriebs; §7 sagt das selbst.
+
 ## Kollationen
 
 | RFC | Inhalt |
