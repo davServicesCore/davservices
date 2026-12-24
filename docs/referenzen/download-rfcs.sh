@@ -46,6 +46,7 @@ done <<'LIST'
 8174|Praezisierung der Schluesselwoerter aus RFC 2119
 4918|WebDAV-Kern
 3744|WebDAV Access Control
+5397|Current Principal Extension
 4791|CalDAV
 6352|CardDAV
 5545|iCalendar

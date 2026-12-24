@@ -62,14 +62,16 @@ Alle drei Protokolle setzen dasselbe Rechtemodell voraus.
 | RFC | Inhalt |
 |---|---|
 | [3744](https://www.rfc-editor.org/rfc/rfc3744.txt) | WebDAV Access Control Protocol |
+| [5397](https://www.rfc-editor.org/rfc/rfc5397.txt) | Current Principal Extension — welcher Principal zum angemeldeten Benutzer gehört |
 
 | Frage | Fundstelle |
 |---|---|
-| Welche Privilegien gibt es, wie aggregieren sie? | §3 |
-| Wie ist `DAV:acl` aufgebaut? | §5.5 |
-| Was ist ein Principal, was eine Principal-Kollektion? | §4, §5.8 |
-| Wie funktioniert `principal-property-search`? | §9.4 |
-| Welches Privileg braucht welche Methode? | Anhang B |
+| Welche Privilegien gibt es, wie aggregieren sie? | RFC 3744 §3 |
+| Wie ist `DAV:acl` aufgebaut? | RFC 3744 §5.5 |
+| Was ist ein Principal, was eine Principal-Kollektion? | RFC 3744 §4, §5.8 |
+| Wie funktioniert `principal-property-search`? | RFC 3744 §9.4 |
+| Welches Privileg braucht welche Methode? | RFC 3744 Anhang B |
+| Wer bin ich, und was steht da, wenn niemand angemeldet ist? | RFC 5397 §3 |
 
 **Was man wissen muss:** Privilegien sind hierarchisch. `DAV:all` enthält `DAV:read` und `DAV:write`; `DAV:write` enthält `write-content`, `write-properties`, `bind` und `unbind`. Eine Implementierung, die diese Aggregation nicht korrekt auflöst, gewährt entweder zu viel oder zu wenig — beides fällt erst spät auf.
 
@@ -111,6 +113,8 @@ Alle drei Protokolle setzen dasselbe Rechtemodell voraus.
 **Was man wissen muss:** Ohne `.well-known` muss jeder Nutzer den vollständigen DAV-Pfad von Hand eintippen. Das ist die häufigste Hürde bei selbst gehosteten Servern. Die Weiterleitung dorthin ist die **einzige** Stelle im Projekt, an der eine externe Umleitung zulässig ist — überall sonst schadet sie DAV-Clients.
 
 Seit dem 24.12.2026 beantwortet `Plugin\Discovery` die beiden URIs aus §9.1 mit einem `307` auf den Kontextpfad, den die Anwendung dem Server übergeben hat. Die DNS-Hälfte der Diensterkennung — SRV- und TXT-Einträge aus §3 und §4 — bleibt Sache des Betriebs; §7 sagt das selbst.
+
+**Von §7 trägt der Server genau einen Punkt**, die übrigen drei sind Betriebssache (Anmeldenamen, TLS-Zertifikat, DNS-Einträge). Dieser eine: „Servers MUST force authentication for "PROPFIND" requests that retrieve the DAV:current-user-principal property". Seit dem 24.12.2026 weist `Plugin\Principals` ein solches `PROPFIND` ab, sobald eine Anwendung den Schalter `authenticationIsForced` setzt — abgeschaltet bleibt er, weil RFC 5397 §3 für jeden Server ohne §7-Pflicht das Gegenteil verlangt.
 
 ## Kollationen
 
