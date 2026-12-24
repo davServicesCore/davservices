@@ -463,6 +463,20 @@
                 // could see.
                 "DavServices\\Xml\\Writer::namespacesOf",
             ]
+        },
+        // **A repairer can answer with at most one repair today**, so keeping
+        // the first item of its list and keeping the list are the same answer.
+        // The validator raises exactly one `Repair` of an object: a calendar's
+        // missing `VERSION` (RFC 5545 §3.7.4), or a card's `VERSION` out of
+        // place (RFC 6350 §6.7.9) — and an object is a calendar or a card,
+        // never both. Everything else it raises is an `Error` or a `Warning`,
+        // which `Repairer::repair()` skips. So no input can tell the mutant
+        // from the original, and when a second repairable rule is written this
+        // entry is what has to go with it.
+        "ArrayOneItem": {
+            "ignore": [
+                "DavServices\\VObject\\Repairer::repair",
+            ]
         }
     }
 }

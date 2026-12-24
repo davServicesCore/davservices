@@ -549,6 +549,60 @@ final class AlarmRulesTest extends TestCase
     }
 
     /**
+     * **And an `EMAIL` action is read the same way**, which no table does for
+     * it: §3.6.6's one or more "ATTENDEE" properties cannot be counted by a
+     * table of what may appear at most once, so the predicate reads the value
+     * itself and has to read it as §3.1 asks.
+     */
+    public function testAnEmailActionIsReadWhateverItsSpelling(): void
+    {
+        self::assertContains(
+            [Severity::Error, 'VCALENDAR/VEVENT/VALARM/ATTENDEE'],
+            $this->findingsIn(self::eventAround(self::alarm('email', ['DESCRIPTION', 'SUMMARY']))),
+        );
+    }
+
+    /**
+     * And the same for the value type that tells the two forms of trigger
+     * apart. §3.1's list names "property parameter values", and a `VALUE` of
+     * `date-time` is one of those — {@see SpellingRulesTest} argues from the
+     * grammar why a spelling decides nothing here.
+     */
+    public function testAValueTypeIsReadWhateverItsSpelling(): void
+    {
+        $alarm = self::alarm('AUDIO');
+
+        unset($alarm['TRIGGER']);
+        $alarm->add(new Property('TRIGGER', '19980101T050000Z', [
+            new Parameter('VALUE', ['date-time']),
+            new Parameter('RELATED', ['START']),
+        ]));
+
+        self::assertContains(
+            [Severity::Error, 'VCALENDAR/VEVENT/VALARM/TRIGGER'],
+            $this->findingsIn(self::eventAround($alarm)),
+        );
+    }
+
+    /**
+     * And a trigger spelt that way is still absolute, so what it hangs in
+     * owes it no anchor — the other side of the same reading, and the one
+     * that says the value is read rather than merely compared.
+     */
+    public function testATriggerSpeltThatWayStillNeedsNoAnchor(): void
+    {
+        $alarm = self::alarm('AUDIO');
+
+        unset($alarm['TRIGGER']);
+        $alarm->add(new Property('TRIGGER', '19980101T050000Z', [new Parameter('VALUE', ['date-time'])]));
+
+        $event = self::componentWith('VEVENT', ['DTSTAMP', 'UID']);
+        $event->add($alarm);
+
+        self::assertSame([[Severity::Error, 'VCALENDAR/VEVENT/DTSTART']], $this->findingsIn($event));
+    }
+
+    /**
      * **Everything wrong with an alarm is reported, not the first thing.** An
      * empty `VALARM` in the wrong place breaks four rules at once, and
      * hearing about one of them would send somebody back three times.

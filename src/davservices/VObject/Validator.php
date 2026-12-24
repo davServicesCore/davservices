@@ -43,19 +43,24 @@ namespace DavServices\VObject;
  * to the reader, and is written down in the progress file rather than quietly
  * dropped.
  *
- * 📌 **A component's own name is compared here exactly**, so an object
- * written `BEGIN:vevent` — which the reader accepts, matching its `END` with
- * `strcasecmp` — is a component this memo has never heard of and is left
- * alone. Whether that is a gap is a question the memo asks three times and
- * answers with three different lists: RFC 5545 §2 and §3.1 have "All names of
- * properties, property parameters, enumerated property values and property
- * parameter values are case-insensitive", and §3.5 "Property names, parameter
- * names, and enumerated parameter values are case-insensitive" — which leaves
- * out the property values. A component's name is the value of a `BEGIN`
- * property and is enumerated by §3.6's grammar, so the first two sentences
- * reach it and the third does not. Deciding it changes two table lookups and
- * the seventeen comparisons of a name in here, and belongs to a chunk whose
- * cases are about spelling rather than about any one component.
+ * **A component's name is read whatever its spelling.** An object written
+ * `BEGIN:vevent` — which the reader accepts, matching its `END` with
+ * `strcasecmp` — is an event here too, and is asked everything RFC 5545
+ * §3.6.1 asks of one. The prose answers the question three times and not with
+ * the same answer: §3.1 has "All names of properties, property parameters,
+ * enumerated property values and property parameter values are
+ * case-insensitive", §2 the same a comma apart, while §3.5 has "Property
+ * names, parameter names, and enumerated parameter values are
+ * case-insensitive" and leaves the property values out. **§1 says which of them settles it**, and it is neither: the
+ * grammar "is required for the implementation of parsers and to serve as the
+ * definitive reference when ambiguities or questions arise in interpreting
+ * the descriptive prose definition of the memo". {@see self::nameOf()} reads
+ * it there.
+ *
+ * 📌 **A name is read in any case and written back in none.** A finding's
+ * path carries the spelling the file used, because it says where in that file
+ * to look — so the same fault in `BEGIN:vevent` and in `BEGIN:VEVENT` is
+ * reported in the same words at two paths, each quoting its own file.
  */
 final class Validator
 {
@@ -227,11 +232,11 @@ final class Validator
     {
         $findings = self::structureOf($object, $object->name());
 
-        if ($object->name() === self::CALENDAR) {
+        if (self::nameOf($object) === self::CALENDAR) {
             return [...$findings, ...self::calendarRules($object)];
         }
 
-        if ($object->name() === self::CARD) {
+        if (self::nameOf($object) === self::CARD) {
             return [...$findings, ...self::cardRules($object)];
         }
 
@@ -246,6 +251,36 @@ final class Validator
             ),
             ...$findings,
         ];
+    }
+
+    /**
+     * A component's name in the one spelling the tables in here are written
+     * in.
+     *
+     * RFC 5234 §2.3: "ABNF strings are case insensitive and the character set
+     * for these strings is US-ASCII." Every component name in both memos is
+     * written as one of those literals — `icalobject = "BEGIN" ":" "VCALENDAR"
+     * CRLF` (RFC 5545 §3.4), `eventc = "BEGIN" ":" "VEVENT" CRLF` (§3.6.1),
+     * `alarmc = "BEGIN" ":" "VALARM" CRLF` (§3.6.6), `vcard = "BEGIN:VCARD"
+     * CRLF` (RFC 6350 §3.3, whose notation is RFC 5234's as well) — and
+     * RFC 5234 spells the consequence out: `rulename = "abc"` "will match
+     * "abc", "Abc", "aBc", "abC", "ABc", "aBC", "AbC", and "ABC"".
+     *
+     * **Upper case rather than lower**, because that is the case both memos
+     * write their literals in, so every table, constant and message in here
+     * is in it already.
+     *
+     * **This was the one class that did not read a name this way.** Sixteen
+     * others do — `Reader` pairing a `BEGIN` with its `END`, `Component`
+     * looking a child up, `CalDav\TimeRange::overlaps()` choosing RFC 4791
+     * §9.9's table by `strtoupper($component->name())`, and
+     * {@see \DavServices\VObject\VCard\Converter::refuseAnythingElse()} asking
+     * the same of a card, quoting the file's own spelling back when it refuses
+     * one — so this is the validator catching up rather than a new reading.
+     */
+    private static function nameOf(Component $component): string
+    {
+        return strtoupper($component->name());
     }
 
     /**
@@ -329,9 +364,10 @@ final class Validator
      */
     private static function calendarRules(Component $calendar): array
     {
+        $where = $calendar->name();
         $findings = [
-            ...self::exactlyOnce($calendar, 'PRODID', Severity::Error, self::CALENDAR),
-            ...self::exactlyOnce($calendar, 'VERSION', Severity::Repair, self::CALENDAR),
+            ...self::exactlyOnce($calendar, 'PRODID', Severity::Error, $where),
+            ...self::exactlyOnce($calendar, 'VERSION', Severity::Repair, $where),
         ];
 
         $version = $calendar->property('VERSION');
@@ -349,7 +385,7 @@ final class Validator
         if ($version !== null && !in_array('2.0', explode(';', $version->value()), true)) {
             $findings[] = new Finding(
                 Severity::Error,
-                'VCALENDAR/VERSION',
+                $where . '/VERSION',
                 sprintf('This library reads VERSION:2.0 (RFC 5545 §3.7.4), and this says "%s".', $version->value()),
             );
         }
@@ -357,7 +393,7 @@ final class Validator
         if ($calendar->components() === []) {
             $findings[] = new Finding(
                 Severity::Error,
-                self::CALENDAR,
+                $where,
                 'A calendar MUST include at least one calendar component (RFC 5545 §3.6).',
             );
         }
@@ -365,7 +401,7 @@ final class Validator
         // The rest of `calprops`: "calscale / method — OPTIONAL, but MUST NOT
         // occur more than once."
         foreach (['CALSCALE', 'METHOD'] as $name) {
-            $findings = [...$findings, ...self::atMostOnce($calendar, $name, Severity::Error, self::CALENDAR)];
+            $findings = [...$findings, ...self::atMostOnce($calendar, $name, Severity::Error, $where)];
         }
 
         // "The following is REQUIRED if the component appears in an iCalendar
@@ -379,7 +415,7 @@ final class Validator
                 ...$findings,
                 ...self::componentRules(
                     $component,
-                    self::CALENDAR . '/' . $component->name(),
+                    $where . '/' . $component->name(),
                     $namesAMethod,
                     $calendar,
                 ),
@@ -408,7 +444,7 @@ final class Validator
         bool $namesAMethod,
         Component $within,
     ): array {
-        $rules = self::COMPONENTS[$component->name()] ?? null;
+        $rules = self::COMPONENTS[self::nameOf($component)] ?? null;
         $findings = $rules === null ? [] : [
             ...self::countsIn($component, $rules, $where),
             ...self::countsIn($component, self::whatItsActionAsksFor($component), $where),
@@ -433,13 +469,15 @@ final class Validator
      * The value is read whatever its spelling, which §3.1 asks for: "All
      * names of properties, property parameters, enumerated property values
      * and property parameter values are case-insensitive." An `actionvalue`
-     * is an enumerated property value.
+     * is an enumerated property value — and §3.8.6.1 writes the three it
+     * defines as ABNF literals, which {@see self::nameOf()} reads as the
+     * same answer arrived at twice.
      *
      * @return array{required: list<string>, once: list<string>, preferablyOnce: list<string>}
      */
     private static function whatItsActionAsksFor(Component $component): array
     {
-        $action = $component->name() === self::ALARM
+        $action = self::nameOf($component) === self::ALARM
             ? strtoupper($component->property('ACTION')?->value() ?? '')
             : '';
 
@@ -577,7 +615,7 @@ final class Validator
      */
     private static function anEventThatEndsTwice(Component $component): bool
     {
-        return $component->name() === 'VEVENT'
+        return self::nameOf($component) === 'VEVENT'
             && $component->property('DTEND') !== null
             && $component->property('DURATION') !== null;
     }
@@ -589,7 +627,7 @@ final class Validator
      */
     private static function aTodoThatEndsTwice(Component $component): bool
     {
-        return $component->name() === 'VTODO'
+        return self::nameOf($component) === 'VTODO'
             && $component->property('DUE') !== null
             && $component->property('DURATION') !== null;
     }
@@ -600,7 +638,7 @@ final class Validator
      */
     private static function aLengthWithNothingToMeasureFrom(Component $component): bool
     {
-        return $component->name() === 'VTODO'
+        return self::nameOf($component) === 'VTODO'
             && $component->property('DURATION') !== null
             && $component->property('DTSTART') === null;
     }
@@ -611,7 +649,7 @@ final class Validator
      */
     private static function aTimeZoneWithNoTimes(Component $component): bool
     {
-        return $component->name() === 'VTIMEZONE'
+        return self::nameOf($component) === 'VTIMEZONE'
             && $component->components('STANDARD') === []
             && $component->components('DAYLIGHT') === [];
     }
@@ -625,7 +663,7 @@ final class Validator
      */
     private static function anEventWithNoStart(Component $component, bool $namesAMethod): bool
     {
-        return $component->name() === 'VEVENT'
+        return self::nameOf($component) === 'VEVENT'
             && !$namesAMethod
             && $component->property('DTSTART') === null;
     }
@@ -640,8 +678,8 @@ final class Validator
      */
     private static function anAlarmWhereItMayNotStand(Component $component, Component $within): bool
     {
-        return $component->name() === self::ALARM
-            && !in_array($within->name(), self::HOLDS_AN_ALARM, true);
+        return self::nameOf($component) === self::ALARM
+            && !in_array(self::nameOf($within), self::HOLDS_AN_ALARM, true);
     }
 
     /**
@@ -656,7 +694,7 @@ final class Validator
      */
     private static function anEmailAlarmWithNobodyToMailIt(Component $component): bool
     {
-        return $component->name() === self::ALARM
+        return self::nameOf($component) === self::ALARM
             && strtoupper($component->property('ACTION')?->value() ?? '') === 'EMAIL'
             && $component->property('ATTENDEE') === null;
     }
@@ -680,7 +718,7 @@ final class Validator
      */
     private static function anAlarmThatRepeatsByHalves(Component $component): bool
     {
-        return $component->name() === self::ALARM
+        return self::nameOf($component) === self::ALARM
             && ($component->property('DURATION') === null) !== ($component->property('REPEAT') === null);
     }
 
@@ -696,7 +734,7 @@ final class Validator
     private static function aTriggerWithNoStartToCountFrom(Component $component, Component $within): bool
     {
         return self::aTriggerCountingFrom($component, 'START')
-            && in_array($within->name(), self::HOLDS_AN_ALARM, true)
+            && in_array(self::nameOf($within), self::HOLDS_AN_ALARM, true)
             && $within->property('DTSTART') === null;
     }
 
@@ -709,7 +747,7 @@ final class Validator
     private static function anEventTriggerWithNoEndToCountFrom(Component $component, Component $within): bool
     {
         return self::aTriggerCountingFrom($component, 'END')
-            && $within->name() === 'VEVENT'
+            && self::nameOf($within) === 'VEVENT'
             && $within->property('DTEND') === null
             && !self::saysHowLongItLasts($within);
     }
@@ -724,7 +762,7 @@ final class Validator
     private static function aTodoTriggerWithNoEndToCountFrom(Component $component, Component $within): bool
     {
         return self::aTriggerCountingFrom($component, 'END')
-            && $within->name() === 'VTODO'
+            && self::nameOf($within) === 'VTODO'
             && $within->property('DUE') === null
             && !self::saysHowLongItLasts($within);
     }
@@ -752,7 +790,7 @@ final class Validator
     {
         $trigger = $component->property('TRIGGER');
 
-        return $component->name() === self::ALARM
+        return self::nameOf($component) === self::ALARM
             && $trigger !== null
             && strtoupper($trigger->parameter('VALUE')?->value() ?? '') !== 'DATE-TIME'
             && strtoupper($trigger->parameter('RELATED')?->value() ?? 'START') === $from;
@@ -769,7 +807,7 @@ final class Validator
     {
         $trigger = $component->property('TRIGGER');
 
-        return $component->name() === self::ALARM
+        return self::nameOf($component) === self::ALARM
             && $trigger !== null
             && strtoupper($trigger->parameter('VALUE')?->value() ?? '') === 'DATE-TIME'
             && $trigger->parameter('RELATED') !== null;
@@ -787,7 +825,7 @@ final class Validator
         if ($card->property('FN') === null) {
             $findings[] = new Finding(
                 Severity::Error,
-                'VCARD/FN',
+                $card->name() . '/FN',
                 'A vCard MUST have an FN (RFC 6350 §6.2.1), and what it should say is nobody else to supply.',
             );
         }
@@ -797,7 +835,7 @@ final class Validator
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
                 Severity::Error,
-                'VCARD/' . $component->name(),
+                $card->name() . '/' . $component->name(),
                 'A vCard holds content lines and no components (RFC 6350 §3.3).',
             );
         }
@@ -832,7 +870,7 @@ final class Validator
         if ($version === null) {
             return [new Finding(
                 Severity::Warning,
-                'VCARD/VERSION',
+                $card->name() . '/VERSION',
                 'A vCard of this specification has a VERSION (RFC 6350 §6.7.9); earlier ones were allowed none.',
             )];
         }
@@ -842,7 +880,7 @@ final class Validator
         if (count($versions) > 1) {
             return [new Finding(
                 Severity::Error,
-                'VCARD/VERSION',
+                $card->name() . '/VERSION',
                 sprintf('VERSION MUST be present exactly once (RFC 6350 §6.7.9), and is here %d times.', count($versions)),
             )];
         }
@@ -855,7 +893,7 @@ final class Validator
 
         return [new Finding(
             Severity::Repair,
-            'VCARD/VERSION',
+            $card->name() . '/VERSION',
             'VERSION must appear immediately after BEGIN:VCARD (RFC 6350 §6.7.9).',
         )];
     }

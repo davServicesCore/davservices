@@ -20,6 +20,12 @@ namespace DavServices\VObject;
  * a message without a path leaves somebody to read the whole file to find the
  * one line it is about. The path is written the way the object is nested —
  * `VCALENDAR/VEVENT/DTSTART`, and a parameter after a semicolon.
+ *
+ * **And it is written the way the file spells those names**, not the way the
+ * memo spells them, because it says where in that file to look: a path of
+ * `VEVENT` would be of no use to somebody searching a file that says
+ * `begin:vevent`. The message beside it quotes the memo, which is the other
+ * half of the same answer.
  */
 final class Finding
 {
