@@ -152,6 +152,46 @@ final class RepairerTest extends TestCase
     }
 
     /**
+     * **And a repair is made whatever the name is spelt like.**
+     * {@see SpellingRulesTest} argues the reading from RFC 5234 §2.3 and
+     * RFC 5545 §1; this is the half of it a repairer owes. The severity says
+     * one right answer exists, so a finding whose path names `vcalendar` has
+     * to find the same answer as one naming `VCALENDAR` — otherwise the
+     * validator reports a repair, the repairer hands it back as made, and
+     * nothing has happened.
+     */
+    public function testACalendarSpeltOtherwiseIsRepairedToo(): void
+    {
+        $calendar = $this->calendar('vcalendar');
+
+        unset($calendar['VERSION']);
+        $repaired = (new Repairer())->repair($calendar);
+
+        self::assertSame(['VERSION', 'PRODID', 'VEVENT'], self::namesIn($calendar));
+        self::assertSame('2.0', $calendar->property('VERSION')?->value());
+        self::assertCount(1, $repaired);
+        self::assertSame([], (new Validator())->check($calendar), 'nothing left to repair');
+    }
+
+    /**
+     * And the same for a card, whose one right answer is a move rather than a
+     * value.
+     */
+    public function testACardSpeltOtherwiseIsRepairedToo(): void
+    {
+        $card = new Component('vCard');
+
+        $card->add(new Property('FN', 'Ada Lovelace'));
+        $card->add(new Property('VERSION', '4.0'));
+
+        $repaired = (new Repairer())->repair($card);
+
+        self::assertSame(['VERSION', 'FN'], self::namesIn($card));
+        self::assertCount(1, $repaired);
+        self::assertSame([], (new Validator())->check($card), 'nothing left to repair');
+    }
+
+    /**
      * **And one that cannot be repaired does not stop the ones that can.**
      * A file with two things wrong with it is the ordinary case rather than
      * the edge, and a repairer that gave up at the first thing it could not
@@ -228,10 +268,13 @@ final class RepairerTest extends TestCase
 
     /**
      * A calendar with everything RFC 5545 §3.6 asks for.
+     *
+     * @param string $called How the file spells the name, which §3.4 writes as
+     *                       an ABNF literal and so leaves to the file
      */
-    private function calendar(): Component
+    private function calendar(string $called = 'VCALENDAR'): Component
     {
-        $calendar = new Component('VCALENDAR');
+        $calendar = new Component($called);
 
         $calendar->add(new Property('VERSION', '2.0'));
         $calendar->add(new Property('PRODID', '-//davServices//EN'));
@@ -251,10 +294,13 @@ final class RepairerTest extends TestCase
 
     /**
      * A vCard with everything RFC 6350 asks for.
+     *
+     * @param string $called How the file spells the name, which RFC 6350 §3.3
+     *                       writes as an ABNF literal likewise
      */
-    private function card(): Component
+    private function card(string $called = 'VCARD'): Component
     {
-        $card = new Component('VCARD');
+        $card = new Component($called);
 
         $card->add(new Property('VERSION', '4.0'));
         $card->add(new Property('FN', 'Ada Lovelace'));

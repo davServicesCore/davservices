@@ -87,6 +87,16 @@ final class Repairer
      * this method but a test: `RepairerTest` asks the validator again
      * afterwards and requires it to have nothing left to say, so a rule added
      * on one side and not the other fails as soon as it is written.
+     *
+     * **The place is matched whatever the object's name was spelt like**, the
+     * same way {@see Component::property()} matches a property name. A
+     * finding's path carries the spelling the file used, because it says
+     * where in that file to look, while the constants above can only be
+     * written one way — so `vcalendar/VERSION` and `VCALENDAR/VERSION` name
+     * one place and are read as one. {@see Validator} records why a name is
+     * read in any case at all; the property name after the stroke is this
+     * library's own and always written as the memo writes it, so only the
+     * first half of a path can differ.
      */
     private static function put(Component $object, string $where): void
     {
@@ -98,7 +108,7 @@ final class Repairer
         // §3.4's own example puts it there, and because a `VERSION` appended
         // after the last `END` would look to everyone who opened the file
         // like it belonged to nothing.
-        if ($where === self::CALENDAR_VERSION) {
+        if (strcasecmp($where, self::CALENDAR_VERSION) === 0) {
             $object->add(new Property('VERSION', '2.0'));
             $object->moveFirst('VERSION');
         }
@@ -106,7 +116,7 @@ final class Repairer
         // §6.7.9: "it must appear immediately after BEGIN:VCARD." The one
         // that is there is the one that moves; a fresh one would carry a
         // version nobody wrote.
-        if ($where === self::CARD_VERSION) {
+        if (strcasecmp($where, self::CARD_VERSION) === 0) {
             $object->moveFirst('VERSION');
         }
     }
