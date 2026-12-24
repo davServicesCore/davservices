@@ -169,8 +169,9 @@ final readonly class CalendarData
      *
      * @throws Forbidden If the attributes name calendar data this server does
      *                   not keep (§7.8's `CALDAV:supported-calendar-data`)
-     * @throws BadRequest If the children are not what §9.6's DTD admits in the
-     *                    order it writes them
+     * @throws BadRequest If the children §9.6's DTD names are not what it
+     *                    admits in the order it writes them. One it does not
+     *                    name is read past, which is RFC 4918 §17's MUST
      */
     public static function of(Element $element, int $iterations = Iterator::ITERATIONS): self
     {
@@ -198,10 +199,13 @@ final readonly class CalendarData
                     $expands,
                 ),
                 self::LIMIT_FREEBUSY => $freeBusy = self::theOnlyFreeBusyLimit($freeBusy, $child),
-                default => throw new BadRequest(sprintf(
-                    '%s has no place in a CALDAV:calendar-data of RFC 4791 §9.6.',
-                    $child->name(),
-                )),
+                // **An element this reader does not know is not there**: RFC
+                // 4918 §17's MUST, which RFC 4791 §1.2 binds it to. Nothing
+                // is left to judge afterwards — §9.6 writes every child of
+                // this half as optional, so a body carrying nothing but an
+                // extension asks for the whole object, which is what an empty
+                // element asks for too.
+                default => null,
             };
         }
 

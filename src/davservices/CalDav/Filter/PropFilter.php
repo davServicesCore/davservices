@@ -98,8 +98,9 @@ final readonly class PropFilter
 
     /**
      * @throws BadRequest If the `name` attribute is missing, or the children
-     *                    are not what the DTD admits in the order it writes
-     *                    them
+     *                    the DTD names are not what it admits in the order it
+     *                    writes them. One the DTD does not name is read past,
+     *                    which is RFC 4918 §17's MUST
      * @throws Forbidden If a range is nested in a property §9.9 defines none
      *                   for (§7.8's `CALDAV:valid-filter`)
      */
@@ -109,10 +110,15 @@ final readonly class PropFilter
             'A CALDAV:prop-filter says which property it is about: RFC 4791 §9.7.2 makes "name" #REQUIRED.',
         );
 
-        $children = $element->children();
+        // The same two questions as in {@see CompFilter}, and for the same
+        // reason: RFC 4918 §17 reads an element this production does not know
+        // as not being there, and RFC 2518 Appendix 3 still refuses what the
+        // names it does know say together.
+        $absent = $element->theOnlyOneOf(ParamFilter::NOT_DEFINED);
+        $children = $element->everyOneOf(TextMatch::NAME, TimeRange::NAME, ParamFilter::NAME);
 
-        if (($children[0] ?? null)?->name() === ParamFilter::NOT_DEFINED) {
-            if (count($children) > 1) {
+        if ($absent !== null) {
+            if ($children !== []) {
                 throw new BadRequest(
                     'A CALDAV:prop-filter with an is-not-defined carries nothing else: RFC 4791 §9.7.2 makes it a choice.',
                 );
@@ -145,14 +151,11 @@ final readonly class PropFilter
                 );
             }
 
-            match ($child->name()) {
-                TextMatch::NAME => $match = TextMatch::of($child),
-                TimeRange::NAME => $range = TimeRange::of($child),
-                default => throw new BadRequest(sprintf(
-                    '%s has no place in a CALDAV:prop-filter of RFC 4791 §9.7.2.',
-                    $child->name(),
-                )),
-            };
+            if ($child->name() === TextMatch::NAME) {
+                $match = TextMatch::of($child);
+            } else {
+                $range = TimeRange::of($child);
+            }
         }
 
         // §7.8's second example of a filter that cannot be answered: "a

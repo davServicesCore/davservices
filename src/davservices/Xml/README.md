@@ -27,6 +27,7 @@ $element->attribute('name');
 
 $element->child('{DAV:}prop');                           // the first of a name, or null
 $element->theOnlyOneOf('{DAV:}allprop', '{DAV:}prop');   // the one a choice was made with
+$element->everyOneOf('{DAV:}prop', '{DAV:}include');     // all of these, in the order they came
 ```
 
 ## A choice is one of its alternatives
@@ -45,6 +46,24 @@ the choice stands among them means nothing. An element of another branch of the
 same production is nobody's extension, so whoever knows the production refuses
 it — `Dav\Method\PropFind` for the `DAV:include` that comes with an `allprop`
 and with nothing else.
+
+## A list is every name the production knows
+
+Where a production allows several children rather than one of them,
+`everyOneOf()` is the same question asked for a list: it hands back the
+children of the names it was given, in the order they arrived, and leaves the
+rest where they are. A caller names **every** name its own grammar knows,
+including the branches it is about to refuse, because a name left out of the
+list is a name struck from the body — and an illegal combination that nobody
+sees is one nobody refuses.
+
+So reading a grammar is two steps, which is how RFC 2518 Appendix 3 walks
+through a `DAV:propfind` carrying nothing but an extension: strike out what
+this production does not name, then judge what is left. "As the server does not
+understand the expired-props element … it must ignore it. Thus the server sees
+an empty propfind, which by the definition of the propfind element is illegal."
+The refusal is for the body that remains, never for the stranger that arrived
+with it.
 
 ## What an element means
 

@@ -205,8 +205,9 @@ final readonly class CompFilter
      *                        number is the deployment's, not the body's
      *
      * @throws BadRequest If the `name` attribute is missing, or the children
-     *                    are not what the DTD admits in the order it writes
-     *                    them
+     *                    the DTD names are not what it admits in the order it
+     *                    writes them. One the DTD does not name is read past,
+     *                    which is RFC 4918 §17's MUST
      * @throws Forbidden If a nested filter is about a component RFC 5545 puts
      *                   nowhere inside this one (§7.8's `CALDAV:valid-filter`)
      */
@@ -219,10 +220,19 @@ final readonly class CompFilter
             'A CALDAV:comp-filter says which component it is about: RFC 4791 §9.7.1 makes "name" #REQUIRED.',
         );
 
-        $children = $element->children();
+        // **Both halves of the choice are asked for by name**, because RFC
+        // 4918 §17 — which RFC 4791 §1.2 binds this memo's readers to — has
+        // it that an element this production does not know is "not there".
+        // A choice spells no sequence, so where the half it does know stands
+        // among the rest says nothing about it either. What the two halves
+        // say together is still judged afterwards: RFC 2518 Appendix 3,
+        // "There is no kindness in accepting illegal combinations of XML
+        // elements."
+        $absent = $element->theOnlyOneOf(ParamFilter::NOT_DEFINED);
+        $children = $element->everyOneOf(TimeRange::NAME, PropFilter::NAME, self::NAME);
 
-        if (($children[0] ?? null)?->name() === ParamFilter::NOT_DEFINED) {
-            if (count($children) > 1) {
+        if ($absent !== null) {
+            if ($children !== []) {
                 throw new BadRequest(
                     'A CALDAV:comp-filter with an is-not-defined carries nothing else: RFC 4791 §9.7.1 makes it a choice.',
                 );
@@ -236,15 +246,13 @@ final readonly class CompFilter
         $comps = [];
 
         foreach ($children as $child) {
-            match ($child->name()) {
-                TimeRange::NAME => $range = self::theOnlyRange($range, $child, $props, $comps),
-                PropFilter::NAME => $props[] = self::aPropFilter($child, $comps),
-                self::NAME => $comps[] = self::nestedIn($name, $child, $everyUndatedEvent, $iterations),
-                default => throw new BadRequest(sprintf(
-                    '%s has no place in a CALDAV:comp-filter of RFC 4791 §9.7.1.',
-                    $child->name(),
-                )),
-            };
+            if ($child->name() === TimeRange::NAME) {
+                $range = self::theOnlyRange($range, $child, $props, $comps);
+            } elseif ($child->name() === PropFilter::NAME) {
+                $props[] = self::aPropFilter($child, $comps);
+            } else {
+                $comps[] = self::nestedIn($name, $child, $everyUndatedEvent, $iterations);
+            }
         }
 
         return new self($name, $range, $props, $comps, false, $everyUndatedEvent, $iterations);

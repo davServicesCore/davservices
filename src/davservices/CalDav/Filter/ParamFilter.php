@@ -68,8 +68,9 @@ final readonly class ParamFilter
 
     /**
      * @throws BadRequest If the `name` attribute is missing, or the element
-     *                    carries more children than the DTD admits, or one the
-     *                    DTD does not name
+     *                    carries more of the two children the DTD names than
+     *                    it admits. A child the DTD does not name is read
+     *                    past, which is RFC 4918 §17's MUST
      */
     public static function of(Element $element): self
     {
@@ -77,7 +78,12 @@ final readonly class ParamFilter
             'A CALDAV:param-filter says which parameter it is about: RFC 4791 §9.7.3 makes "name" #REQUIRED.',
         );
 
-        $children = $element->children();
+        // **The two names this production knows, and nothing else**: RFC 4918
+        // §17, which RFC 4791 §1.2 binds this reader to, has an element it
+        // does not know as "not there" — and this reader counted its children
+        // before it looked at them, so an extension beside the `text-match`
+        // cost a client its whole request.
+        $children = $element->everyOneOf(self::NOT_DEFINED, TextMatch::NAME);
 
         if (count($children) > 1) {
             throw new BadRequest(
@@ -91,14 +97,11 @@ final readonly class ParamFilter
             return new self($name, null, false);
         }
 
-        return match ($child->name()) {
-            self::NOT_DEFINED => new self($name, null, true),
-            TextMatch::NAME => new self($name, TextMatch::of($child), false),
-            default => throw new BadRequest(sprintf(
-                '%s has no place in a CALDAV:param-filter of RFC 4791 §9.7.3.',
-                $child->name(),
-            )),
-        };
+        if ($child->name() === self::NOT_DEFINED) {
+            return new self($name, null, true);
+        }
+
+        return new self($name, TextMatch::of($child), false);
     }
 
     /**

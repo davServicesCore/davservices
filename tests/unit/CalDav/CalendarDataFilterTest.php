@@ -313,6 +313,34 @@ final class CalendarDataFilterTest extends TestCase
     }
 
     /**
+     * **A child §9.6.1 does not name is read past, and before its place is
+     * judged.** RFC 4918 §17 asks for both: a document is read "as if
+     * unexpected elements and attributes (and all children of unrecognized
+     * elements) were not there", and what is not there cannot stand in the
+     * wrong place. The extension here stands after the components, where a
+     * `prop` this DTD does know is a `400` ("a prop after a comp", above).
+     *
+     * **It was a `400` until 24.12.2026.** §17 reaches a `CALDAV:time-range`
+     * by its next sentence — "An unexpected element or attribute includes one
+     * that may be used in another context but is not expected here" — §9.7.1
+     * and §9.7.2 being those other contexts; RFC 4791 §1.2 binds this library
+     * to RFC 2518 Appendix 3, and
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}
+     * carries the argument.
+     */
+    public function testAChildTheDtdDoesNotNameIsReadPast(): void
+    {
+        $narrowed = $this->applied(
+            '<prop name="VERSION"/><comp name="VEVENT"><prop name="SUMMARY"/></comp>'
+            . '<time-range start="20260101T000000Z"/>',
+        );
+
+        self::assertStringContainsString("VERSION:2.0\r\n", $narrowed);
+        self::assertStringContainsString("SUMMARY:A Meeting\r\n", $narrowed);
+        self::assertStringNotContainsString('VTODO', $narrowed);
+    }
+
+    /**
      * **`(allprop | prop*)` is a choice, and so is `(allcomp | comp*)`.**
      * Asking for everything and for three named things says two things at
      * once, and only one of them can be meant.
@@ -343,8 +371,6 @@ final class CalendarDataFilterTest extends TestCase
         // it writes is the order it means.
         yield 'a prop after a comp' => ['<comp name="VEVENT"/><prop name="VERSION"/>', 'before'];
         yield 'an allprop after a comp' => ['<comp name="VEVENT"/><allprop/>', 'before'];
-
-        yield 'a child the DTD does not name' => ['<time-range start="20260101T000000Z"/>', 'time-range'];
 
         // §9.6.4 makes the attribute `#REQUIRED` of a `CALDAV:prop` too.
         yield 'a prop without a name' => ['<prop/>', '#REQUIRED'];

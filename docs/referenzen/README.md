@@ -24,7 +24,7 @@ Davor steht, was für alle drei gilt; danach Gremien und Sichtbarkeit.
 |---|---|
 | `rfc4918.pdf` | WebDAV-Kern, zum Lesen und Annotieren |
 | `rfc4791.pdf` | CalDAV, zum Lesen und Annotieren |
-| `download-rfcs.sh` | Holt 30 Spezifikationen als Text nach `rfc/` |
+| `download-rfcs.sh` | Holt 31 Spezifikationen als Text nach `rfc/` |
 | `download-extensions.sh` | Holt die Herstellerschriften ohne RFC nach `extensions/` |
 
 ```bash
@@ -175,6 +175,7 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | RFC | Inhalt | Verbindlichkeit |
 |---|---|---|
 | [4918](https://www.rfc-editor.org/rfc/rfc4918.txt) | HTTP Extensions for WebDAV — löst RFC 2518 ab | **MUSS vollständig** |
+| [2518](https://www.rfc-editor.org/rfc/rfc2518.txt) | WebDAV, von RFC 4918 abgelöst | **nur** §14 und Anhang 3, auf die RFC 4791 §1.2 für die XML-Verarbeitung namentlich verweist; der Text selbst gilt sonst nicht mehr |
 | [3744](https://www.rfc-editor.org/rfc/rfc3744.txt) | Access Control | MUSS |
 | [4331](https://www.rfc-editor.org/rfc/rfc4331.txt) | Quota | MUSS |
 | [5689](https://www.rfc-editor.org/rfc/rfc5689.txt) | Extended MKCOL | MUSS |
@@ -213,6 +214,7 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | Welche Live-Properties sind Pflicht? | §15 |
 | Wie muss `PROPPATCH` sich verhalten, wenn eine Property scheitert? | §9.2 — atomar, `424` für die übrigen |
 | Wie ist XML zu verarbeiten, was ist verboten? | §17, §20.6 (Entity-Angriffe) |
+| Was tut ein Leser mit einem Element, das er nicht kennt? | §17 und Anhang A.4 — und dasselbe als Ablauf in RFC 2518 Anhang 3, auf den RFC 4791 §1.2 verweist |
 | Welche Sicherheitsfragen stellt WebDAV? | §20 |
 
 ## Links
@@ -308,7 +310,23 @@ Diese Tabellen lassen sich aus keiner Zusammenfassung rekonstruieren. Sie sind v
 | Wie behandle ich Floating Time? | §7.3 |
 | Welche Grenzwert-Properties gibt es? | §5.2.5 bis §5.2.9 |
 | Wie sollen Clients synchronisieren? | §8.2 — Empfehlungen, keine Pflicht, aber aufschlussreich für das Serververhalten |
+| Was tut ein Filterleser mit einem fremden Element? | §1.2 verweist dafür auf RFC 2518 §14 und Anhang 3; derselbe MUSS steht heute in RFC 4918 §17 |
 | Welche Sicherheitsfragen stellt CalDAV? | §11 |
+
+**Erst streichen, dann urteilen.** RFC 4791 §1.2 bindet jede XML-Verarbeitung
+dieser Bibliothek an RFC 2518 Anhang 3, und der schreibt den Ablauf an einem
+`DAV:propfind` aus, das nur ein unbekanntes Element trägt: „As the server does
+not understand the expired-props element … it must ignore it. Thus the server
+sees an empty propfind, which by the definition of the propfind element is
+illegal." Ein Element, das die Produktion nicht kennt, ist also **nicht da** —
+auch eines, das in einer anderen Produktion desselben Memos vorkommt, denn RFC
+4918 §17 zählt ausdrücklich „one that may be used in another context but is
+not expected here" dazu. Abgewiesen wird danach der Rest, nie der Fremdling:
+bleibt eine unerlaubte Kombination von Namen stehen, die die Produktion kennt,
+bleibt es beim `400` — „There is no kindness in accepting illegal combinations
+of XML elements." Seit dem 24.12.2026 arbeiten die sechs Leser von §9.6,
+§9.6.1, §9.7, §9.7.1, §9.7.2 und §9.7.3 in dieser Reihenfolge; die vier
+CardDAV-Gegenstücke und drei Stellen in `Acl\Method\Acl` noch nicht.
 
 | Frage | Fundstelle in RFC 5545 |
 |---|---|

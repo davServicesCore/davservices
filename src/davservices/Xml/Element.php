@@ -148,6 +148,37 @@ final class Element
     }
 
     /**
+     * The children of these names, in the order they arrived.
+     *
+     * **What is not named here is not there**, which is RFC 4918 §17's MUST:
+     * "clients and servers MUST process received XML documents as if
+     * unexpected elements and attributes (and all children of unrecognized
+     * elements) were not there. An unexpected element or attribute includes
+     * one that may be used in another context but is not expected here."
+     *
+     * So a caller names every name its own production knows — **including
+     * the branches it is going to refuse** — and judges what comes back.
+     * Leaving one out would turn an illegal combination into a legal body,
+     * which RFC 2518 Appendix 3 settles the other way: "There is no kindness
+     * in accepting illegal combinations of XML elements."
+     *
+     * The sibling for a choice is {@see theOnlyOneOf()}, which refuses a
+     * second one rather than handing both back.
+     *
+     * @param string ...$names The names this production knows, as
+     *                         `{namespace}localname`
+     *
+     * @return list<self>
+     */
+    public function everyOneOf(string ...$names): array
+    {
+        return array_values(array_filter(
+            $this->children,
+            static fn (self $child): bool => in_array($child->name(), $names, true),
+        ));
+    }
+
+    /**
      * What the elements inside this one are called, in the order they came.
      *
      * This is what a `DAV:prop` holds: the properties a client asked for, and

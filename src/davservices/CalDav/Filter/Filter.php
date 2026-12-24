@@ -84,7 +84,10 @@ final readonly class Filter
      *                        ({@see CompFilter})
      *
      * @throws BadRequest If the element does not carry exactly one
-     *                    `comp-filter`, or carries a child of another name
+     *                    `comp-filter`. A child of another name is not one
+     *                    too many: RFC 4918 §17 has it struck out before the
+     *                    counting, so a body of nothing else is refused for
+     *                    the `comp-filter` it lacks
      * @throws Forbidden If what is inside it cannot be answered, which is the
      *                   precondition {@see self::VALID} is for
      */
@@ -93,7 +96,16 @@ final readonly class Filter
         bool $everyUndatedEvent = false,
         int $iterations = Iterator::ITERATIONS,
     ): self {
-        $children = $element->children();
+        // **An element this production does not know is not there**, which is
+        // RFC 4918 §17's MUST and reaches here through RFC 4791 §1.2:
+        // "Processing of XML by CalDAV clients and servers MUST follow the
+        // rules described in [RFC2518]; in particular, Section 14, and
+        // Appendix 3 of that specification." What is left is then judged
+        // against §9.7's `(comp-filter)` — RFC 2518 Appendix 3 works that
+        // very order out on a `DAV:propfind` whose only child was an
+        // extension: ignore it first, and the empty element that remains is
+        // the error.
+        $children = $element->everyOneOf(CompFilter::NAME);
 
         if (count($children) !== 1) {
             throw new BadRequest(
@@ -101,16 +113,7 @@ final readonly class Filter
             );
         }
 
-        $child = $children[0];
-
-        if ($child->name() !== CompFilter::NAME) {
-            throw new BadRequest(sprintf(
-                '%s has no place in a CALDAV:filter of RFC 4791 §9.7, which carries one CALDAV:comp-filter.',
-                $child->name(),
-            ));
-        }
-
-        return new self(CompFilter::of($child, $everyUndatedEvent, $iterations));
+        return new self(CompFilter::of($children[0], $everyUndatedEvent, $iterations));
     }
 
     /**

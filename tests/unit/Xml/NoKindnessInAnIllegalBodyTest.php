@@ -309,6 +309,75 @@ final class NoKindnessInAnIllegalBodyTest extends TestCase
     }
 
     /**
+     * **A list is the same striking, asked for more than one child.** Where a
+     * production allows several, a reader names every one of them and is
+     * handed what the body holds of those, in the order it arrived; the rest
+     * is "as if […] not there", §17 having said so of an extension and of
+     * "one that may be used in another context but is not expected here"
+     * alike.
+     *
+     * **Two of the same name come back as two.** `everyOneOf()` answers what
+     * is there and leaves the judging to whoever knows the production — which
+     * is the division of labour its sibling does not make, a choice being a
+     * refusal of the second one by itself.
+     *
+     * @param string $children What arrives inside the `DAV:propfind`
+     * @param list<string> $named What this production is left holding
+     */
+    #[DataProvider('bodiesAroundAList')]
+    public function testEveryNameAListAskedForComesBack(string $children, array $named): void
+    {
+        self::assertSame($named, $this->namesOf($this->element($children)->everyOneOf(...self::FORMS)));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function bodiesAroundAList(): iterable
+    {
+        yield 'an empty element' => ['', []];
+
+        yield 'one of the names' => ['<D:propname/>', ['{DAV:}propname']];
+
+        yield 'nothing but a stranger' => ['<E:expired-props/>', []];
+
+        yield 'two of them, in the order they came' => [
+            '<D:propname/><D:allprop/>',
+            ['{DAV:}propname', '{DAV:}allprop'],
+        ];
+
+        yield 'the same name twice' => [
+            '<D:prop><D:getetag/></D:prop><D:prop><D:resourcetype/></D:prop>',
+            ['{DAV:}prop', '{DAV:}prop'],
+        ];
+
+        yield 'strangers in among them' => [
+            '<E:expired-props/><D:allprop/><E:leave-out>*boss*</E:leave-out><D:prop><D:getetag/></D:prop>',
+            ['{DAV:}allprop', '{DAV:}prop'],
+        ];
+
+        yield 'an element of this memo that belongs elsewhere' => [
+            '<D:owner/><D:propname/>',
+            ['{DAV:}propname'],
+        ];
+    }
+
+    /**
+     * **The order a caller lists the names in says nothing**: the order that
+     * comes back is the body's own, because that is the order a client meant
+     * and the only one two servers can agree on.
+     */
+    public function testTheOrderAskedInIsNotTheOrderAnswered(): void
+    {
+        $element = $this->element('<D:allprop/><D:propname/>');
+
+        self::assertSame(
+            ['{DAV:}allprop', '{DAV:}propname'],
+            $this->namesOf($element->everyOneOf('{DAV:}propname', '{DAV:}allprop')),
+        );
+    }
+
+    /**
      * A.3's case through the method that answers it.
      *
      * @param string $children What arrives inside the `DAV:propfind`
@@ -557,6 +626,18 @@ final class NoKindnessInAnIllegalBodyTest extends TestCase
         }
 
         self::fail('The reader answered where it was asked something illegal.');
+    }
+
+    /**
+     * What a list of elements is called, which is what a case asserts on.
+     *
+     * @param list<Element> $found
+     *
+     * @return list<string>
+     */
+    private function namesOf(array $found): array
+    {
+        return array_map(static fn (Element $child): string => $child->name(), $found);
     }
 
     /**

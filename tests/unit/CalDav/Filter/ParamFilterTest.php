@@ -146,20 +146,37 @@ final class ParamFilterTest extends TestCase
     }
 
     /**
-     * And a child the DTD does not name is refused rather than ignored: a
-     * server that quietly dropped a condition would answer a question the
-     * client did not ask.
+     * **And a child the DTD does not name is read past**, which is RFC 4918
+     * §17's MUST: a document is processed "as if unexpected elements and
+     * attributes (and all children of unrecognized elements) were not there",
+     * and that includes "one that may be used in another context but is not
+     * expected here". A `CALDAV:time-range` is one of those: §9.7.1 and
+     * §9.7.2 both have a place for it, §9.7.3 has none.
+     *
+     * **This case read the other way until 24.12.2026**, on the reasoning
+     * that a server quietly dropping a condition answers a question the
+     * client did not ask. RFC 4791 §1.2 binds this library to RFC 2518
+     * Appendix 3, which weighs that very worry and comes down the other way;
+     * the argument is in
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}.
+     *
+     * **What is left is an empty `param-filter`**, and §9.7.3 answers that
+     * one: a parameter matches where "The CALDAV:param-filter XML element is
+     * empty and a parameter of the type specified by the "name" attribute
+     * exists on the calendar property being examined". Empty is what §17
+     * makes it — the element the reader does not know is "not there", so
+     * there is nothing left in it to read.
      */
-    public function testAChildTheDtdDoesNotNameIsRefused(): void
+    public function testAChildTheDtdDoesNotNameIsReadPast(): void
     {
         $element = new Element(ParamFilter::NAME, ['name' => 'PARTSTAT']);
 
         $element->append(new Element('{urn:ietf:params:xml:ns:caldav}time-range', ['start' => '20260101T000000Z']));
 
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('time-range');
+        $filter = ParamFilter::of($element);
 
-        ParamFilter::of($element);
+        self::assertTrue($filter->holds($this->property('ATTENDEE;PARTSTAT=ACCEPTED:mailto:a@example.com')));
+        self::assertFalse($filter->holds($this->property('ATTENDEE:mailto:a@example.com')));
     }
 
     private function filter(string $name, ?Element $child = null): ParamFilter
