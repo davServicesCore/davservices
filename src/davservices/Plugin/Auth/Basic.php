@@ -73,10 +73,36 @@ use InvalidArgumentException;
  * decide what anybody may do: this says who is asking, access control says
  * what they hold, and the two are apart on purpose.
  *
- * RFC 7617 §4 is worth reading before switching this on: Basic "results in
- * the cleartext transmission of the user's password", and SHOULD NOT be used
- * without HTTPS to protect anything valuable. This library cannot enforce
- * that — it never sees the transport — so it is said here instead.
+ * ## And over a connection nobody secured, nothing at all
+ *
+ * RFC 3744 §13: "Implementation of the ACL spec requires that Basic
+ * authentication, if used, MUST only be supported over secure transport such
+ * as TLS." An upper bound, and the implementation's own: not that Basic has
+ * to be offered, but that offering it in the clear is out.
+ *
+ * **Both halves of the exchange stop**, because RFC 9110 §17.16.1 draws the
+ * line before either of them — a service that depends on individual user
+ * authentication "require[s] a secured connection prior to exchanging
+ * credentials". So no challenge goes out, which is this server offering the
+ * scheme, and a password that arrived all the same is never compared, which
+ * is this server accepting it. The password has crossed the wire in the clear
+ * by then and nothing calls it back; what the second half keeps is the
+ * connection from being an oracle, where a guess could be confirmed.
+ *
+ * Whoever is refused there is refused as they were: `403` with whatever
+ * RFC 3744 §7.1.1 put under its `DAV:error`. 📌 **Not a `401`**, which
+ * RFC 9110 §15.5.2 may not carry without "at least one challenge applicable
+ * to the target resource", and the point here is that there is none.
+ * 📌 **And not a `426`**: §15.5.22 fits the sentence — a server that "refuses
+ * to perform the request using the current protocol but might be willing to
+ * do so after the client upgrades" — but it owes an `Upgrade` field naming
+ * the protocol, §7.8 means by that a transition "on the same connection", and
+ * neither this library nor a SAPI beneath it can make a connection secured.
+ *
+ * RFC 7617 §4 says the same thing one level down and more mildly — Basic
+ * "results in the cleartext transmission of the user's password", and SHOULD
+ * NOT be used "without enhancements such as HTTPS" to protect anything
+ * valuable. Where the two meet, the MUST decides.
  */
 final class Basic
 {
@@ -150,6 +176,14 @@ final class Basic
             return;
         }
 
+        if (!$event->request()->isSecured()) {
+            // RFC 3744 §13: this scheme is not on offer here, and a challenge
+            // is what offering it looks like. The refusal goes out as it was
+            // raised — see the class comment for why that is the better
+            // answer than a `401` or a `426`.
+            return;
+        }
+
         if ($this->whoIsThere($event->request()) !== null) {
             // Signed in and still refused: authorisation, not authentication.
             return;
@@ -194,6 +228,14 @@ final class Basic
      */
     private function principalFor(Request $request): ?string
     {
+        if (!$request->isSecured()) {
+            // RFC 3744 §13, the other half: a password that arrived in the
+            // clear is not read and not compared. Nobody is there — the same
+            // answer an anonymous request gets, which is what this one is
+            // once the header this server may not read is left unread.
+            return null;
+        }
+
         $credentials = self::credentialsIn($request);
 
         if ($credentials === null) {

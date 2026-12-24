@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Plugin;
 
 use DavServices\Acl\GroupResolver;
+use DavServices\Acl\IAclWriter;
 use DavServices\Acl\PrincipalCollection;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
@@ -28,6 +29,7 @@ use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Plugin\Acl;
 use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
+use DavServices\Tests\Unit\Acl\RecordingAclWriter;
 use DavServices\Tests\Unit\Backend\MemoryPrincipalBackend;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Xml\Element;
@@ -152,17 +154,21 @@ final class AclReportsTest extends TestCase
      * §7.2: "If the server supports access control, it MUST return
      * 'access-control' as a field in the DAV response header from an OPTIONS
      * request on any resource implemented by that server."
+     *
+     * **With a writer**, because since 24.12.2026 the value says that §8.1's
+     * method can be asked as well, and this case is about the five reports
+     * not getting in the way of the announcement.
      */
     public function testTheAnnouncementIsStillMade(): void
     {
         $server = $this->server();
         $options = new Options($server);
 
-        $this->plugin($server)->register(new Report($server));
+        $this->plugin($server, writer: new RecordingAclWriter())->register(new Report($server));
         $server->onMethod('OPTIONS', $options(...));
 
         self::assertSame(
-            '1, 3, access-control',
+            '1, access-control',
             $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'),
         );
     }
@@ -289,7 +295,7 @@ final class AclReportsTest extends TestCase
         return $server;
     }
 
-    private function plugin(Server $server, bool $withGroups = true): Acl
+    private function plugin(Server $server, bool $withGroups = true, ?IAclWriter $writer = null): Acl
     {
         return new Acl(
             $server,
@@ -310,6 +316,7 @@ final class AclReportsTest extends TestCase
             null,
             false,
             $withGroups ? new GroupResolver(self::principals(), 'principals') : null,
+            $writer,
         );
     }
 

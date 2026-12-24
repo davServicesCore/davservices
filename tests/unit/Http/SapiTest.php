@@ -110,6 +110,55 @@ final class SapiTest extends TestCase
         yield 'one this server does not speak' => [['SERVER_PROTOCOL' => 'SPDY/3']];
     }
 
+    /**
+     * Whether the connection was secured (RFC 9110 §4.2.2), which RFC 3744
+     * §13 makes the difference between Basic being on offer and not.
+     *
+     * **This is the one fact about a request that no header carries**, and it
+     * is read from a meta-variable for exactly that reason: `HTTPS` and
+     * `REQUEST_SCHEME` are set by the server, while a client's own
+     * `HTTPS: on` arrives as `HTTP_HTTPS` and settles nothing.
+     *
+     * @param array<string, mixed> $server
+     */
+    #[DataProvider('connections')]
+    public function testSaysWhetherTheConnectionWasSecured(array $server, bool $secured): void
+    {
+        $request = $this->sapi()->request(['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/'] + $server);
+
+        self::assertSame($secured, $request->isSecured());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, bool}>
+     */
+    public static function connections(): iterable
+    {
+        yield 'nothing said about it' => [[], false];
+        yield 'the entry mod_ssl sets' => [['HTTPS' => 'on'], true];
+        yield 'the scheme nginx passes on' => [['REQUEST_SCHEME' => 'https'], true];
+        yield 'both of them' => [['HTTPS' => 'on', 'REQUEST_SCHEME' => 'https'], true];
+
+        // IIS sets the entry either way, so its presence says nothing and its
+        // value says everything. A server that read it as a flag would take
+        // every plain request on IIS for a secured one.
+        yield 'the "off" IIS sets' => [['HTTPS' => 'off'], false];
+        yield 'that same word shouted' => [['HTTPS' => 'OFF'], false];
+        yield 'an empty entry' => [['HTTPS' => ''], false];
+        yield 'a plain scheme' => [['REQUEST_SCHEME' => 'http'], false];
+
+        // A client cannot reach either entry: a field of its own arrives
+        // prefixed, and this one is read unprefixed.
+        yield 'a client claiming it in a field' => [['HTTP_HTTPS' => 'on'], false];
+
+        // RFC 9110 §4.2.2 makes 443 the default port for an "https" URI and
+        // nothing more: a port number is no statement about confidentiality,
+        // and plenty of servers speak plain HTTP on it while being wired up.
+        yield 'the port alone' => [['SERVER_PORT' => '443'], false];
+
+        yield 'an entry that is not text' => [['HTTPS' => true], false];
+    }
+
     public function testTurnsTheServerEntriesIntoFieldNames(): void
     {
         $request = $this->sapi()->request([

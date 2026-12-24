@@ -82,6 +82,7 @@ final class Sapi
             self::headers($server),
             new Body(self::input($input)),
             self::protocolVersion($server),
+            self::secured($server),
         );
     }
 
@@ -232,6 +233,40 @@ final class Sapi
     private static function hyphenated(string $key): string
     {
         return ucwords(strtolower(str_replace('_', '-', $key)), '-');
+    }
+
+    /**
+     * Whether the connection was secured in the sense of RFC 9110 §4.2.2,
+     * which RFC 3744 §13 makes the difference between Basic authentication
+     * being on offer and not.
+     *
+     * **Read from a meta-variable and never from a field**, because a field
+     * comes from the client: an `HTTPS: on` somebody sends arrives as
+     * `HTTP_HTTPS` and is not looked at here, and an `X-Forwarded-Proto`
+     * would be the same claim under another name. What the server itself put
+     * there is `HTTPS` (mod_ssl, IIS) or `REQUEST_SCHEME` (what nginx passes
+     * on), and a deployment that terminates TLS in front of PHP says so the
+     * same way its web server says everything else — `fastcgi_param HTTPS
+     * on`, or an entry added to what is handed to {@see self::request()}.
+     *
+     * **`HTTPS` is read as a value rather than as a flag**: IIS sets it on
+     * every request and writes `off` where there is no TLS, so a server that
+     * took its presence for an answer would call every plain request there
+     * secured.
+     *
+     * The port is not consulted. RFC 9110 §4.2.2 makes 443 the default port
+     * of an "https" URI and nothing more; it is no statement about
+     * confidentiality, and a server being wired up speaks plain HTTP there
+     * like anywhere else.
+     *
+     * @param array<string, mixed> $server
+     */
+    private static function secured(array $server): bool
+    {
+        $https = strtolower(self::text($server, 'HTTPS') ?? '');
+
+        return ($https !== '' && $https !== 'off')
+            || self::text($server, 'REQUEST_SCHEME') === 'https';
     }
 
     /**

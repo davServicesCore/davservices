@@ -36,6 +36,12 @@ final class Request
     /**
      * @param string $target As it came off the wire, still encoded, query and
      *                       all — `path()` and `query()` take it apart
+     * @param bool $secured Whether the connection underneath was secured in
+     *                      the sense of RFC 9110 §4.2.2. **Nothing in a
+     *                      request message says it**, so it is handed in by
+     *                      whoever faces the outside world — `Http\Sapi` for
+     *                      a real request — and a request nobody said it of
+     *                      counts as unsecured
      *
      * @throws MalformedRequest If the method is no token or the target is empty
      */
@@ -45,6 +51,7 @@ final class Request
         ?Headers $headers = null,
         ?Body $body = null,
         private readonly string $protocolVersion = '1.1',
+        private readonly bool $secured = false,
     ) {
         // RFC 9110 §9.1: a method is a token, and it is case-sensitive.
         if (preg_match('/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/', $method) !== 1) {
@@ -136,6 +143,22 @@ final class Request
     public function protocolVersion(): string
     {
         return $this->protocolVersion;
+    }
+
+    /**
+     * Whether the connection this arrived over was secured.
+     *
+     * RFC 9110 §4.2.2 says what that means — "the server has been
+     * authenticated as acting on behalf of the identified authority and all
+     * HTTP communication with that server has confidentiality and integrity
+     * protection that is acceptable to both client and server" — and
+     * {@see \DavServices\Plugin\Auth\Basic} is what it decides: RFC 3744 §13
+     * has Basic authentication "MUST only be supported over secure transport
+     * such as TLS".
+     */
+    public function isSecured(): bool
+    {
+        return $this->secured;
     }
 
     /**

@@ -134,6 +134,21 @@ final class RequestTest extends TestCase
         self::assertSame('1.1', $request->protocolVersion());
     }
 
+    /**
+     * RFC 9110 §4.2.2 keeps "secured" for a connection where "the server has
+     * been authenticated as acting on behalf of the identified authority and
+     * all HTTP communication with that server has confidentiality and
+     * integrity protection that is acceptable to both client and server".
+     * Nothing in a request message says that — it is a fact about the
+     * connection underneath — so a request is told, and what nobody told it
+     * it does not assume. RFC 3744 §13 is what hangs on the answer.
+     */
+    public function testAConnectionCountsAsSecuredOnlyWhereSomebodySaidSo(): void
+    {
+        self::assertFalse((new Request('GET', '/'))->isSecured());
+        self::assertTrue((new Request('GET', '/', secured: true))->isSecured());
+    }
+
     public function testCarriesTheHeadersTheBodyAndTheProtocolVersion(): void
     {
         $request = new Request(

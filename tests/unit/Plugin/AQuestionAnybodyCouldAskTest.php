@@ -26,6 +26,7 @@ use DavServices\Http\Response;
 use DavServices\Plugin\Acl;
 use DavServices\Plugin\Locks;
 use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
+use DavServices\Tests\Unit\Acl\RecordingAclWriter;
 use DavServices\Tests\Unit\Backend\MemoryLockBackend;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -128,14 +129,16 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
 
     /**
      * Where the privilege is held the answer is the one it always was, down
-     * to RFC 9110 §9.3.7's `Allow`.
+     * to RFC 9110 §9.3.7's `Allow` — which names `ACL` here because the
+     * plugin was given somewhere to put a list, and §8.1's method is then
+     * registered along with §7.2's value.
      */
     public function testItIsAnsweredWhereTheReadPrivilegeIsHeld(): void
     {
         $response = $this->ask($this->answering([self::WORK => [self::READ]]));
 
         self::assertSame(200, $response->status());
-        self::assertSame('OPTIONS', $response->headers()->first('Allow'));
+        self::assertSame('OPTIONS, ACL', $response->headers()->first('Allow'));
     }
 
     /**
@@ -148,7 +151,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($this->answering([]));
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -194,7 +197,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($server);
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, 3, access-control, 2', $response->headers()->first('DAV'));
+        self::assertSame('1, access-control, 2', $response->headers()->first('DAV'));
     }
 
     /**
@@ -212,7 +215,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($server);
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, extended-mkcol, 3, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, extended-mkcol, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -255,7 +258,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($this->answering([], true));
 
         self::assertSame(404, $response->status());
-        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -404,6 +407,11 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
     }
 
     /**
+     * **With a writer**, because since 24.12.2026 that is what RFC 3744 §7.2's
+     * value depends on: a server that cannot be asked to change a list does
+     * not announce `access-control`, and these cases are about the header
+     * rather than about the writer.
+     *
      * @param array<string, list<string>> $granted What alice holds, by path
      */
     private function pluginOn(Server $server, array $granted, bool $concealing): Acl
@@ -413,6 +421,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
             new ArrayPrivilegeResolver($this->rules($granted)),
             null,
             $concealing,
+            aclWriter: new RecordingAclWriter(),
         );
 
         $plugin->register(new Report($server));
