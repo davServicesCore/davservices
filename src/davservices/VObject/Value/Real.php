@@ -82,7 +82,14 @@ final class Real
      * The numbers a raw list carries.
      *
      * §3.3.7: "If the property permits, multiple 'float' values are specified
-     * by a COMMA-separated list of values." `GEO` is two of them.
+     * by a COMMA-separated list of values."
+     *
+     * **`GEO` is not such a list**, although it carries two floats: §3.8.1.6
+     * has it that "The value MUST be two SEMICOLON-separated FLOAT values",
+     * and §3.1.1 calls that a structured value rather than a list — "These
+     * structured property values MUST have their value parts separated by a
+     * SEMICOLON character." A caller reading one therefore splits the parts
+     * itself and asks {@see self::decode()} for each.
      *
      * @throws ParseError If any of them is no float
      *
