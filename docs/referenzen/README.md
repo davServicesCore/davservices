@@ -24,7 +24,7 @@ Davor steht, was für alle drei gilt; danach Gremien und Sichtbarkeit.
 |---|---|
 | `rfc4918.pdf` | WebDAV-Kern, zum Lesen und Annotieren |
 | `rfc4791.pdf` | CalDAV, zum Lesen und Annotieren |
-| `download-rfcs.sh` | Holt 27 Spezifikationen als Text nach `rfc/` |
+| `download-rfcs.sh` | Holt 30 Spezifikationen als Text nach `rfc/` |
 | `download-extensions.sh` | Holt die Herstellerschriften ohne RFC nach `extensions/` |
 
 ```bash
@@ -72,18 +72,34 @@ Alle drei Protokolle setzen dasselbe Rechtemodell voraus.
 | Wie funktioniert `principal-property-search`? | RFC 3744 §9.4 |
 | Welches Privileg braucht welche Methode? | RFC 3744 Anhang B |
 | Wer bin ich, und was steht da, wenn niemand angemeldet ist? | RFC 5397 §3 |
-| Welche dieser Eigenschaften darf ein Client schreiben? | RFC 3744 §4.3 — und sonst keine |
+| Welche dieser Eigenschaften ist nicht geschützt? | RFC 3744 §4.3 — und sonst keine |
+| Wann gehört `DAV:cannot-modify-protected-property` in die Antwort? | RFC 4918 §9.2.1 und §16, RFC 3253 §3.12 |
 
 **Geschützt heißt: gar nicht schreibbar.** RFC 3744 §4.1, §4.2 und §4.4 öffnen
 jeweils mit „This protected property", RFC 5397 §3 sagt „Protected: This
 property is computed on a per-request basis, and therefore is protected" — und
 RFC 4918 §15 sagt, was das für einen `PROPPATCH` bedeutet: „A protected
 property is one that cannot be changed with a PROPPATCH request." Die einzige
-Eigenschaft aus §4, die ein Client setzen darf, ist `DAV:group-member-set`
-(§4.3), die als einzige den Satz nicht trägt. Seit dem 24.12.2026 weist
+Eigenschaft aus §4 ohne diesen Satz ist `DAV:group-member-set` (§4.3) — was
+nicht heißt, daß dieser Server sie schreiben ließe: wer in einer Gruppe ist,
+ist Sache der Anwendung, und die Abweisung ist dann die andere von §9.2.1s
+zwei `403`, „The client, for reasons the server chooses not to specify,
+cannot alter one of the properties". Seit dem 24.12.2026 weist
 `Plugin\Principals` auch `DAV:current-user-principal` ab; vorher wurde der
 Schreibversuch mit `200` bestätigt, auf dem Knoten abgelegt und beim nächsten
 Lesen vom berechneten Wert verdeckt.
+
+**Und wo der Schutz steht, steht jetzt auch, warum.** Bis zum 24.12.2026
+antwortete ein `PROPPATCH` auf §4.1, §4.2 oder §4.4 einen nackten `403` ohne
+`DAV:error`. RFC 4918 §9.2.1 verlangt dafür als SOLL die Vorbedingung
+`DAV:cannot-modify-protected-property`, und wofür genau, sagt RFC 3253 §3.12,
+auf das §16 verweist: für „a property that is defined by this document, as
+being protected for that kind of resource". **Die Art der Ressource
+entscheidet also**, und wie ein Prinzipal seine nennt, sagt RFC 3744 §4: „a
+principal MUST report the DAV:principal XML element in the value of the
+DAV:resourcetype property". `Dav\Property\ProtectedProperties` fragt den
+Knoten danach und nimmt dazu, was ein Memo für diese Art schützt — ein
+eigener Prinzipal-Knoten einer Anwendung ist damit mitgemeint.
 
 **Was man wissen muss:** Privilegien sind hierarchisch. `DAV:all` enthält `DAV:read` und `DAV:write`; `DAV:write` enthält `write-content`, `write-properties`, `bind` und `unbind`. Eine Implementierung, die diese Aggregation nicht korrekt auflöst, gewährt entweder zu viel oder zu wenig — beides fällt erst spät auf.
 
@@ -163,7 +179,7 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | [4331](https://www.rfc-editor.org/rfc/rfc4331.txt) | Quota | MUSS |
 | [5689](https://www.rfc-editor.org/rfc/rfc5689.txt) | Extended MKCOL | MUSS |
 | [6578](https://www.rfc-editor.org/rfc/rfc6578.txt) | Collection Synchronization | MUSS |
-| [3253](https://www.rfc-editor.org/rfc/rfc3253.txt) | Versioning (DeltaV) | **nur** §3.6, die Definition von `REPORT` |
+| [3253](https://www.rfc-editor.org/rfc/rfc3253.txt) | Versioning (DeltaV) | **nur** §3.6, die Definition von `REPORT`, und §3.12, auf das RFC 4918 §16 für `DAV:cannot-modify-protected-property` verweist |
 | [5842](https://www.rfc-editor.org/rfc/rfc5842.txt) | BIND — mehrere URLs auf dieselbe Ressource | nicht umgesetzt, zur Kenntnis |
 | [5323](https://www.rfc-editor.org/rfc/rfc5323.txt) | SEARCH (DASL) | **nur** §5.17 (`DAV:limit`, das RFC 6578 §3.7 übernimmt) und §2.3.1/§2.3.4 (die Gestalt des `507`); die Methode `SEARCH` selbst nicht umgesetzt |
 

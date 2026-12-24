@@ -47,6 +47,7 @@ done <<'LIST'
 4918|WebDAV-Kern
 3744|WebDAV Access Control
 5397|Current Principal Extension
+3253|Versioning Extensions — REPORT-Methode und die Vorbedingungen aus §3.12
 4791|CalDAV
 6352|CardDAV
 5545|iCalendar

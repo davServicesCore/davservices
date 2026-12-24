@@ -32,6 +32,7 @@ may ask of a node; the `Tree` is the only thing that turns a path into one.
 | `Method\PropPatch` | Answers `PROPPATCH`: the properties of one resource, all of them or none |
 | `PropPatchResult` | The changes of one request, and the rule that one failure fails them all |
 | `Event\PropertiesChanging` | Raised before anything is written; a listener refuses or takes one on |
+| `Property\ProtectedProperties` | The names no `PROPPATCH` may change: RFC 4918 §15's list for every resource, and what a memo protects for one kind of resource — asked by the method before any listener |
 | `Method\Copy`, `Method\Move` | Answer `COPY` and `MOVE`; what they share is in `Method\Transfer` |
 | `Method\Report` | Answers `REPORT`: whatever the body asks for, by name — and says which names it knows |
 | `ReportDepth` | A report without a `Depth` was asked for `0` — the opposite of `PROPFIND` |

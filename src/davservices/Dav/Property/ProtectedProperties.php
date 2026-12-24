@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace DavServices\Dav\Property;
 
+use DavServices\Dav\INode;
+use DavServices\Dav\IResourceType;
 use DavServices\Dav\PropPatchResult;
 
 /**
@@ -123,6 +125,44 @@ final class ProtectedProperties
     ];
 
     /**
+     * And the names a memo protects only on a kind of resource.
+     *
+     * **This is the half of §15's definition the flat list cannot hold** —
+     * "Note that a given property could be protected on one type of resource,
+     * but not protected on another type of resource" — and RFC 3253 §3.12,
+     * which §16 sends the reader to for this very precondition, says the same
+     * from the other side: the element is for "a property that is defined by
+     * this document, as being protected for that kind of resource".
+     *
+     * **The kind is read from `DAV:resourcetype`**, because that is how a memo
+     * says what a resource is: RFC 3744 §4 has it that "a principal MUST
+     * report the DAV:principal XML element in the value of the
+     * DAV:resourcetype property". A deployment's own principal class is
+     * reached by that, and a check for one class of this library's would not
+     * have reached it.
+     *
+     * - `{DAV:}principal` — RFC 3744 §4 defines four properties on one, and
+     *   three of their sections open on "This protected property": §4.1
+     *   `DAV:alternate-URI-set`, §4.2 `DAV:principal-URL` and §4.4
+     *   `DAV:group-membership`. **`DAV:group-member-set` is deliberately not
+     *   among them**: §4.3 is the one section of the four that neither calls
+     *   its property protected nor asks that it be supported at all, so a
+     *   server that will not have it written says what §9.2.1's *other* `403`
+     *   says — "The client, for reasons the server chooses not to specify,
+     *   cannot alter one of the properties" — and naming the precondition
+     *   there would claim a protection no memo gives.
+     *
+     * @var array<string, list<string>>
+     */
+    private const BY_KIND_OF_RESOURCE = [
+        '{DAV:}principal' => [
+            '{DAV:}alternate-URI-set',
+            '{DAV:}principal-URL',
+            '{DAV:}group-membership',
+        ],
+    ];
+
+    /**
      * Settles every protected name the request asks about, and touches nothing
      * else.
      *
@@ -137,11 +177,26 @@ final class ProtectedProperties
      * {@see PropPatchResult::hasFailure()} stops every writer that any listener
      * had claimed — §9.2's all-or-none, which is why one `403` leaves the rest
      * of the request at `424` rather than at a `200` nothing kept.
+     *
+     * **The node is asked what kind it is and nothing else.** It is not asked
+     * to take the write, nor to say why it would refuse one: what protects
+     * these names is the memo, and a node that answers `DAV:resourcetype` has
+     * said everything the memo needs to know — see
+     * {@see BY_KIND_OF_RESOURCE}. A node that says nothing about its kind is
+     * left with the flat list, which holds for every resource of RFC 4918.
      */
-    public static function refuseWhatIsProtectedIn(PropPatchResult $result): void
+    public static function refuseWhatIsProtectedIn(PropPatchResult $result, INode $node): void
     {
+        $protected = self::NAMES;
+
+        if ($node instanceof IResourceType) {
+            foreach ($node->resourceTypes() as $kind) {
+                $protected = array_merge($protected, self::BY_KIND_OF_RESOURCE[$kind] ?? []);
+            }
+        }
+
         foreach (array_keys($result->mutations()) as $name) {
-            if (in_array($name, self::NAMES, true)) {
+            if (in_array($name, $protected, true)) {
                 $result->set($name, 403, self::CANNOT_MODIFY_PROTECTED);
             }
         }
