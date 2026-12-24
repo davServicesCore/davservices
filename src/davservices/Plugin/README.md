@@ -17,6 +17,7 @@ events, a backend — and nothing below may use a plugin.
 | `Acl` | What a client is told about access control: the privilege tree, what the asker may do, and who holds what |
 | `CardDav` | What a client is told about address books, and the one rule RFC 6352 §5.2 cannot leave to a node |
 | `Browser` | Shows what is in a collection, for development only — off unless it is switched on |
+| `Discovery` | Redirects RFC 6764's two `.well-known` URIs to the path this server is really mounted at |
 
 ## Using it
 
@@ -305,6 +306,30 @@ what it is, for whoever ends up looking at one.
 
 Until those two lines are written, a `GET` on a collection is the `405` plain
 WebDAV gives.
+
+## One line says where the service really is
+
+```php
+(new Discovery($server))->register();
+```
+
+A CalDAV service need not sit at the root of the site hosting it, and an SRV
+record carries a host and a port and no path at all. RFC 6764 §5 closes that
+gap with a stub at a fixed place: `/.well-known/caldav` and
+`/.well-known/carddav` redirect to the "context path" the service is really
+mounted at, which here is whatever `$baseUri` the server was built with.
+
+**It is off until that line is written, and not for the usual reason.** Every
+other plugin is optional because a server may not want what it does; this one
+is optional because the `.well-known` prefix is a fact about a **site**, and
+only the application that mounted this library knows whether it owns the site's
+root or shares it with something else. A library that answered there uninvited
+would be answering for a neighbour.
+
+This is the one place in the project where sending a client somewhere else is
+right; everywhere else a redirect breaks DAV clients, and nothing else here
+sends one. The only other `3xx` the library answers with is the `304` of a
+conditional request, which sends nobody anywhere.
 
 ## Writing another
 
