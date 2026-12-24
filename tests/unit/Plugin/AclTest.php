@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Tests\Unit\Plugin;
 
+use DavServices\Acl\IAclWriter;
 use DavServices\Acl\Privilege;
 use DavServices\Dav\Event\BeforeMethod;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
@@ -31,6 +32,7 @@ use DavServices\Http\Request;
 use DavServices\Http\Response;
 use DavServices\Plugin\Acl;
 use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
+use DavServices\Tests\Unit\Acl\RecordingAclWriter;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
 use DavServices\Tests\Unit\Dav\PrivilegedCollection;
@@ -375,30 +377,81 @@ final class AclTest extends TestCase
     }
 
     /**
-     * RFC 3744 §5.1, asked of the plugin itself: it is what makes the server
-     * of class 3, and `OPTIONS` is only where that gets written down.
+     * RFC 3744 §7.2, asked of the plugin itself, and `OPTIONS` is only where
+     * it gets written down: "A value of 'access-control' in the DAV header
+     * MUST indicate that the server supports all MUST level requirements and
+     * REQUIRED features specified in this document." §8.1's `ACL` is one of
+     * them, and where no writer was handed in the method is not registered at
+     * all — so the value would say something this deployment cannot stand
+     * behind, and §7.2's first sentence does not ask for it either: a server
+     * that cannot be asked to change a list does not support access control
+     * in the sense of a document whose only method is that one.
      */
-    public function testAddsTheThirdComplianceClassToAnOptionsAnswer(): void
+    public function testSaysNothingOfItselfWhereTheMethodCannotBeAnswered(): void
     {
         $event = new OptionsRequested(new Request('OPTIONS', '/'));
 
         $this->plugin()->announce($event);
 
-        self::assertSame(['3', 'access-control'], $event->compliance());
+        self::assertSame([], $event->compliance());
+    }
+
+    /**
+     * And says it where the method is there to be asked.
+     *
+     * 📌 **The class `3` is gone from both**, because it was never this
+     * memo's to claim. RFC 3744 names no compliance class anywhere; `3` is
+     * RFC 4918 §18.3, where advertising it "means that the server supports
+     * all the requirements in this specification" — RFC 4918's requirements,
+     * which have nothing to do with whether this plugin is registered.
+     * §7.2.1's own example answers `DAV: 1, 2, access-control` and no `3`.
+     * Until 24.12.2026 switching access control on is what made a deployment
+     * say it.
+     */
+    public function testSaysAccessControlWhereTheMethodCanBeAnswered(): void
+    {
+        $event = new OptionsRequested(new Request('OPTIONS', '/'));
+
+        $this->plugin(writer: new RecordingAclWriter())->announce($event);
+
+        self::assertSame(['access-control'], $event->compliance());
     }
 
     /**
      * And through a registered server, because a plugin that announces only
-     * when asked directly announces nothing at all. `Plugin\Principals` says
-     * the same class, so this is asked of a server that has **only** this
-     * one.
+     * when asked directly announces nothing at all.
      *
      * **Nobody is signed in here, so the answer is a refusal** — since
      * RFC 3744 §3.1's `MUST` was kept, `OPTIONS` on a resource needs
      * `DAV:read` — and it carries the header all the same, which is what
      * RFC 4918 §10.1 asks of "all OPTIONS responses".
      */
-    public function testAServerWithThisPluginSaysItIsOfClassThree(): void
+    public function testAServerThatCanBeAskedToChangeAListSaysSo(): void
+    {
+        $server = new Server(new Tree($this->tree()));
+
+        (new Acl(
+            $server,
+            ArrayPrivilegeResolver::asTheContractExpects(),
+            aclWriter: new RecordingAclWriter(),
+        ))->register(new Report($server));
+
+        $options = new Options($server);
+
+        $server->onMethod('OPTIONS', $options(...));
+
+        $response = $server->handle(new Request('OPTIONS', '/'));
+
+        self::assertSame(403, $response->status());
+        self::assertSame('1, access-control', $response->headers()->first('DAV'));
+    }
+
+    /**
+     * And one that cannot says only what the core says of itself. A client
+     * reading `access-control` there would offer its user an editor for a
+     * list, send §8.1's method and be told `501`.
+     */
+    public function testAndOneThatCannotSaysOnlyWhatTheCoreSays(): void
     {
         $server = new Server(new Tree($this->tree()));
 
@@ -408,10 +461,7 @@ final class AclTest extends TestCase
 
         $server->onMethod('OPTIONS', $options(...));
 
-        $response = $server->handle(new Request('OPTIONS', '/'));
-
-        self::assertSame(403, $response->status());
-        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
     }
 
     /**
@@ -543,10 +593,18 @@ final class AclTest extends TestCase
         return $root;
     }
 
-    private function plugin(?ArrayPrivilegeResolver $resolver = null, ?Privilege $privileges = null): Acl
-    {
+    private function plugin(
+        ?ArrayPrivilegeResolver $resolver = null,
+        ?Privilege $privileges = null,
+        ?IAclWriter $writer = null,
+    ): Acl {
         $server = new Server(new Tree($this->tree()));
-        $plugin = new Acl($server, $resolver ?? ArrayPrivilegeResolver::asTheContractExpects(), $privileges);
+        $plugin = new Acl(
+            $server,
+            $resolver ?? ArrayPrivilegeResolver::asTheContractExpects(),
+            $privileges,
+            aclWriter: $writer,
+        );
 
         $plugin->register(new Report($server));
 

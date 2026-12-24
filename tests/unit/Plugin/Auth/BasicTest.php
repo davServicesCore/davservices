@@ -73,6 +73,13 @@ use RuntimeException;
  * who signed in and still may not have it has been refused authorisation, and
  * that is `403` — answering `401` would send a client round the sign-in loop
  * for ever.
+ *
+ * ## Over a secured connection, every one of them
+ *
+ * Each request here says it arrived over one, because RFC 3744 §13 makes that
+ * the condition of this scheme being offered at all. Until 24.12.2026 none of
+ * them said anything and every one of them passed all the same, which is the
+ * gap {@see ATransportNobodyLookedAtTest} closes.
  */
 #[CoversClass(Basic::class)]
 final class BasicTest extends TestCase
@@ -282,7 +289,7 @@ final class BasicTest extends TestCase
     {
         $server = $this->server();
 
-        $response = $server->handle(new Request('GET', '/nothing-here'));
+        $response = $server->handle(new Request('GET', '/nothing-here', secured: true));
 
         self::assertSame(404, $response->status());
         self::assertNull($response->headers()->first('WWW-Authenticate'));
@@ -300,7 +307,7 @@ final class BasicTest extends TestCase
         $server = $this->server($backend);
         $request = new Request('GET', '/work.ics', headers: new Headers([
             'Authorization' => $this->credentials('alice', 'open sesame'),
-        ]));
+        ]), secured: true);
 
         $events = $server->events();
 
@@ -328,7 +335,7 @@ final class BasicTest extends TestCase
 
         $this->server($backend, $root)->handle(new Request('GET', '/work.ics', headers: new Headers([
             'Authorization' => $this->credentials('alice', 'open sesame'),
-        ])));
+        ]), secured: true));
 
         self::assertSame(1, $backend->asked);
     }
@@ -346,7 +353,7 @@ final class BasicTest extends TestCase
         foreach (['/work.ics', '/work.ics'] as $target) {
             $server->events()->emit(new CurrentPrincipalRequested(new Request('GET', $target, headers: new Headers([
                 'Authorization' => $this->credentials('alice', 'open sesame'),
-            ]))));
+            ]), secured: true)));
         }
 
         self::assertSame(2, $backend->asked);
@@ -427,12 +434,18 @@ final class BasicTest extends TestCase
         return new Basic(new Server(new Tree($this->tree())), $this->backend(), self::REALM);
     }
 
+    /**
+     * Over a secured connection, every one of them: RFC 3744 §13 makes that
+     * the condition of this scheme being on offer at all, and the other side
+     * of the line is {@see ATransportNobodyLookedAtTest}.
+     */
     private function asking(?string $header): Request
     {
         return new Request(
             'GET',
             '/work.ics',
             headers: $header === null ? new Headers() : new Headers(['Authorization' => $header]),
+            secured: true,
         );
     }
 
@@ -447,7 +460,9 @@ final class BasicTest extends TestCase
         $headers = $header === null ? new Headers() : new Headers(['Authorization' => $header]);
 
         return $server->events()
-            ->emit(new CurrentPrincipalRequested(new Request('GET', '/work.ics', headers: $headers)))
+            ->emit(new CurrentPrincipalRequested(
+                new Request('GET', '/work.ics', headers: $headers, secured: true),
+            ))
             ->principal();
     }
 
@@ -466,7 +481,7 @@ final class BasicTest extends TestCase
         $server = $this->server($this->backend(), $root);
         $headers = $header === null ? new Headers() : new Headers(['Authorization' => $header]);
 
-        return $server->handle(new Request('GET', '/work.ics', headers: $headers));
+        return $server->handle(new Request('GET', '/work.ics', headers: $headers, secured: true));
     }
 
     private function server(?MemoryAuthBackend $backend = null, ?MemoryCollection $root = null): Server

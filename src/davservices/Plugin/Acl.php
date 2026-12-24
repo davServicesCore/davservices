@@ -463,11 +463,10 @@ final class Acl
      * unregistered would be announcing something it does not do.
      *
      * **And left unregistered where there is no writer**, which is the other
-     * half of the same honesty: `ACL` then answers `501` as it always did.
-     * ⚠ §7.2's field still goes out in that case, which is the untruth this
-     * slice does not yet close — it waits on the rest of §8.1.1's conditions,
-     * because announcing support for a half-built method would only be a
-     * different untruth.
+     * half of the same honesty: `ACL` then answers `501` as it always did —
+     * and since 24.12.2026 §7.2's field stays behind with it. The two read
+     * the same field, in {@see self::announce()}, so that announcing and
+     * answering cannot come apart whatever a deployment does.
      */
     private function answerTheMethodItOwes(): void
     {
@@ -828,12 +827,32 @@ final class Acl
     }
 
     /**
-     * RFC 3744 §5.1: a server that keeps access control is of compliance
-     * class `3` and says `access-control`.
+     * RFC 3744 §7.2's `access-control`, where this server can stand behind it.
+     *
+     * The value is not a flag but a statement: "A value of 'access-control'
+     * in the DAV header MUST indicate that the server supports all MUST level
+     * requirements and REQUIRED features specified in this document."
+     * §8.1's `ACL` is one of them, and without a writer there is no method —
+     * so the statement would be untrue, and §7.2's first sentence asks nothing
+     * of such a server either: one that cannot be asked to change a list does
+     * not support access control in the sense of a document whose only method
+     * is that one. A client reading the value would offer its user an editor
+     * and be told `501`.
+     *
+     * **Class `3` is not said here, and was never this memo's to say.**
+     * RFC 3744 names no compliance class anywhere. `3` is RFC 4918 §18.3,
+     * where advertising it "means that the server supports all the
+     * requirements in this specification" — RFC 4918's, which have nothing to
+     * do with whether access control is switched on. §7.2.1's own example
+     * answers `DAV: 1, 2, access-control`.
      */
     public function announce(OptionsRequested $event): void
     {
-        $event->addCompliance('3', 'access-control');
+        if ($this->aclWriter === null) {
+            return;
+        }
+
+        $event->addCompliance('access-control');
     }
 
     /**
