@@ -18,6 +18,7 @@ use DavServices\Acl\IAclWriter;
 use DavServices\Acl\Privilege;
 use DavServices\Acl\PrivilegesDefinedHere;
 use DavServices\Acl\PrivilegeSet;
+use DavServices\Dav\IResourceType;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
@@ -299,7 +300,68 @@ final class Acl
         // **An href becomes the href the read side deals in**, by way of the
         // path, so that an absolute URL and a path name the same principal
         // and both name it the way `DAV:acl` will report it.
-        return $this->server->href($this->server->pathOfUrl($form->text(), $request));
+        return $this->server->href($this->pathOfAPrincipal($form->text(), $request));
+    }
+
+    /**
+     * The path of the principal an href names, refused where it names none.
+     *
+     * §8.1.1: "Every principal URL in the ACL request MUST identify a
+     * principal resource." §4 says what identifies one, and it says it of
+     * what the resource **reports**: "a principal MUST report the
+     * DAV:principal XML element in the value of the DAV:resourcetype
+     * property". So the node is asked for its resource type and not for its
+     * class — a deployment that keeps its people in a backend of its own and
+     * hangs a node of its own in the tree has principals too, and §4 gives no
+     * warrant for refusing them.
+     *
+     * 📌 **A URL on another server is the other condition.**
+     * {@see Server::pathOfUrl()} answers `404` for one, which is right for a
+     * destination and wrong twice over here: §8.1.1 asks for `403` with an
+     * element, and this server is not saying the resource is missing. It is
+     * saying it has nowhere to put a principal of that kind — "The principals
+     * specified in the ACEs submitted in the ACL request MUST be allowed as
+     * principals for the resource." Whether such a URL identifies a principal
+     * **there** is a question this server cannot answer, so it does not claim
+     * `DAV:recognized-principal` is broken; §4 has a principal "identified by
+     * a URL" and says nothing about whose server it is on. §6 shows the same
+     * refusal in the same shape, and that it cannot be announced beforehand:
+     * "Note that the client can still get errors from a UNIX server in spite
+     * of obeying the <acl-restrictions>, including <D:allowed-principal>
+     * (adding an ACE specifying a principal other than the ones in the ACL
+     * above)".
+     *
+     * @throws BadRequest If the text is no URL at all
+     * @throws Forbidden If it names no principal this resource can hold
+     */
+    private function pathOfAPrincipal(string $url, Request $request): string
+    {
+        try {
+            $path = $this->server->pathOfUrl($url, $request);
+        } catch (NotFound) {
+            throw new Forbidden(
+                sprintf('"%s" is on another server, and this one has nowhere to hold such a principal.', $url),
+                '{DAV:}allowed-principal',
+            );
+        }
+
+        try {
+            $node = $this->server->tree()->node($path);
+        } catch (NotFound) {
+            throw new Forbidden(
+                sprintf('"%s" names no resource of this server, so it names no principal resource.', $url),
+                '{DAV:}recognized-principal',
+            );
+        }
+
+        if (!$node instanceof IResourceType || !in_array('{DAV:}principal', $node->resourceTypes(), true)) {
+            throw new Forbidden(
+                sprintf('"%s" names a resource that reports no DAV:principal in its DAV:resourcetype.', $url),
+                '{DAV:}recognized-principal',
+            );
+        }
+
+        return $path;
     }
 
     /**

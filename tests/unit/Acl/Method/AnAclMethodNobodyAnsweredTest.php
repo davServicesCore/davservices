@@ -16,8 +16,10 @@ namespace DavServices\Tests\Unit\Acl\Method;
 use DavServices\Acl\Ace;
 use DavServices\Acl\IAclWriter;
 use DavServices\Acl\Method\Acl as AclMethod;
+use DavServices\Acl\PrincipalCollection;
 use DavServices\Acl\Privilege;
 use DavServices\Acl\PrivilegesDefinedHere;
+use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Method\Options;
 use DavServices\Dav\Method\PropFind;
@@ -33,6 +35,7 @@ use DavServices\Http\Response;
 use DavServices\Plugin\Acl;
 use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
 use DavServices\Tests\Unit\Acl\RecordingAclWriter;
+use DavServices\Tests\Unit\Backend\MemoryPrincipalBackend;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
 use DavServices\Tests\Unit\Dav\PrivilegedCollection;
@@ -716,6 +719,18 @@ final class AnAclMethodNobodyAnsweredTest extends TestCase
 
         $container->add(new MemoryFile('index.html', 'nothing'));
         $root->add($container);
+
+        // **The principals these bodies name have to be in the tree**, since
+        // §8.1.1's `DAV:recognized-principal` is held — see
+        // {@see APrincipalNobodyLookedForTest}. While this file was written
+        // there were none here and every href went through unexamined, which
+        // is exactly what that slice found and measured.
+        $root->add(new PrincipalCollection('principals', new MemoryPrincipalBackend(
+            new PrincipalInfo('a', 'Principal A'),
+            new PrincipalInfo('b', 'Principal B'),
+            new PrincipalInfo('esedlar', 'Eric Sedlar'),
+            new PrincipalInfo('fielding', 'Roy Fielding'),
+        )));
 
         $server = new Server(new Tree($root));
         $propFind = new PropFind($server);
