@@ -120,8 +120,8 @@ use Generator;
  * ## The preconditions of §7.8, each where it is read
  *
  * **`CALDAV:supported-calendar-data`** is answered in
- * {@see \DavServices\CalDav\CalendarData}, while the body is read — as is the
- * one thing in §9.6 this server cannot yet do, `CALDAV:expand` (R-CAL-14).
+ * {@see \DavServices\CalDav\CalendarData}, while the body is read — as is
+ * every narrowing §9.6 defines, `CALDAV:expand` (§9.6.5) included.
  *
  * **`CALDAV:valid-filter`** is raised where a filter is parsed — a component
  * nested where iCalendar has none ({@see \DavServices\CalDav\Filter\CompFilter})

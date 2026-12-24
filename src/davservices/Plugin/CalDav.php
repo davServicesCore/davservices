@@ -185,7 +185,8 @@ final class CalDav
      * **What it does not yet do is control that examination.**
      * {@see \DavServices\CalDav\Report\FreeBusyQuery} says what is missing
      * and why closing it belongs to the access control layer, and it is also
-     * why {@see self::announce()} is still not wired.
+     * why this plugin names no `calendar-access` in an `OPTIONS` answer:
+     * §5.1 makes that field a promise about every MUST of the memo.
      */
     public const FREE_BUSY = '{' . self::NS . '}read-free-busy';
 
