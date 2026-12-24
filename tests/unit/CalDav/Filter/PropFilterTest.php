@@ -297,20 +297,36 @@ final class PropFilterTest extends TestCase
     }
 
     /**
-     * A child the DTD does not name is refused rather than ignored: a server
-     * that quietly dropped a condition would answer a question the client did
-     * not ask.
+     * **A child the DTD does not name is read past**, which is RFC 4918
+     * §17's MUST — a document is processed "as if unexpected elements and
+     * attributes (and all children of unrecognized elements) were not there"
+     * — and §17 reaches a `CALDAV:comp-filter` standing here by the sentence
+     * after it: "An unexpected element or attribute includes one that may be
+     * used in another context but is not expected here". §9.7.1 is that other
+     * context; §9.7.2 names no such child.
+     *
+     * **This case read the other way until 24.12.2026**, on the reasoning
+     * that a server quietly dropping a condition answers a question the
+     * client did not ask. RFC 4791 §1.2 binds this library's XML processing
+     * to RFC 2518 Appendix 3 by name, and that appendix settles the worry the
+     * other way round; the argument is in
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}.
+     *
+     * **What is left is an empty `prop-filter`**, and §9.7.2 says what that
+     * one matches: "The CALDAV:prop-filter XML element is empty and a
+     * property of the type specified by the "name" attribute exists in the
+     * enclosing calendar component".
      */
-    public function testAChildTheDtdDoesNotNameIsRefused(): void
+    public function testAChildTheDtdDoesNotNameIsReadPast(): void
     {
         $element = new Element(PropFilter::NAME, ['name' => 'SUMMARY']);
 
         $element->append(new Element('{urn:ietf:params:xml:ns:caldav}comp-filter', ['name' => 'VEVENT']));
 
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('comp-filter');
+        $filter = PropFilter::of($element);
 
-        PropFilter::of($element);
+        self::assertTrue($this->holds($filter, "SUMMARY:A Meeting\r\n"));
+        self::assertFalse($this->holds($filter, "DESCRIPTION:A Meeting\r\n"));
     }
 
     /**

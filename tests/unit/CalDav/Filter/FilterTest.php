@@ -85,18 +85,31 @@ final class FilterTest extends TestCase
     }
 
     /**
-     * And a child of another name is refused rather than ignored: a server
-     * that quietly dropped a condition would answer a question the client did
-     * not ask.
+     * **And a child of another name is struck out before the counting**, so
+     * what this body is refused for is the `comp-filter` it does not carry
+     * rather than the `prop-filter` it does. RFC 4918 §17 asks for the
+     * striking — a document is read "as if unexpected elements and attributes
+     * (and all children of unrecognized elements) were not there", which
+     * covers "one that may be used in another context but is not expected
+     * here" — and RFC 2518 Appendix 3, the appendix RFC 4791 §1.2 binds this
+     * library to, walks exactly this body through on a `DAV:propfind`: "As
+     * the server does not understand the expired-props element […] it must
+     * ignore it. Thus the server sees an empty propfind, which by the
+     * definition of the propfind element is illegal."
+     *
+     * **This case named the other refusal until 24.12.2026**, on the
+     * reasoning that a server quietly dropping a condition answers a question
+     * the client did not ask; the argument that settles it is in
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}.
      */
-    public function testAChildOfAnotherNameIsRefused(): void
+    public function testAChildOfAnotherNameIsStruckOutAndTheRestRefused(): void
     {
         $element = new Element(Filter::NAME);
 
         $element->append(new Element('{urn:ietf:params:xml:ns:caldav}prop-filter', ['name' => 'SUMMARY']));
 
         $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('prop-filter');
+        $this->expectExceptionMessage('one CALDAV:comp-filter');
 
         Filter::of($element);
     }

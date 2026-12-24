@@ -652,6 +652,31 @@ final class CalendarDataTest extends TestCase
     }
 
     /**
+     * **A child §9.6 does not name is read past**, which is RFC 4918 §17's
+     * MUST — documents are processed "as if unexpected elements and
+     * attributes (and all children of unrecognized elements) were not there"
+     * — and a `CALDAV:prop` is the very kind of child the sentence after it
+     * has in mind: "An unexpected element or attribute includes one that may
+     * be used in another context but is not expected here". §9.6.1 is that
+     * other context, where a `prop` names one property inside a `comp`.
+     *
+     * **It was a `400` until 24.12.2026**; RFC 4791 §1.2 binds this library's
+     * XML processing to RFC 2518 Appendix 3, and
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}
+     * carries the argument. What is left after the striking carries no
+     * `CALDAV:comp`, and §9.6 answers that one: "If the CALDAV:calendar-data
+     * XML element doesn't contain any CALDAV:comp element, calendar object
+     * resources will be returned in their entirety."
+     */
+    public function testAChildTheDtdDoesNotNameIsReadPast(): void
+    {
+        $written = $this->applied('<prop name="VERSION"/>', self::MEETING);
+
+        self::assertStringContainsString("SUMMARY:A Meeting\r\n", $written);
+        self::assertStringContainsString('PRODID:', $written);
+    }
+
+    /**
      * **§9.6's DTD, element by element**: `(comp?, (expand |
      * limit-recurrence-set)?, limit-freebusy-set?)`. One of each at most, a
      * choice in the middle, and the order it writes is the order it means.
@@ -706,7 +731,6 @@ final class CalendarDataTest extends TestCase
             sprintf('<limit-freebusy-set %s/><limit-recurrence-set %s/>', self::NOON, self::NOON),
             'before',
         ];
-        yield 'a child the DTD does not name' => ['<prop name="VERSION"/>', 'prop'];
 
         // The two limits want both ends, which §9.6.6 and §9.6.7 make
         // `#REQUIRED` — unlike §9.9's own element.

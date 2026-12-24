@@ -45,6 +45,7 @@ done <<'LIST'
 2119|Schluesselwoerter fuer Anforderungsgrade
 8174|Praezisierung der Schluesselwoerter aus RFC 2119
 4918|WebDAV-Kern
+2518|WebDAV, von RFC 4918 abgeloest — RFC 4791 §1.2 verweist fuer die XML-Regeln dorthin
 3744|WebDAV Access Control
 5397|Current Principal Extension
 3253|Versioning Extensions — REPORT-Methode und die Vorbedingungen aus §3.12

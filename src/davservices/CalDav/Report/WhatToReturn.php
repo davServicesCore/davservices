@@ -101,9 +101,10 @@ final class WhatToReturn
      *                   server never advertised (§7.8's
      *                   `CALDAV:supported-calendar-data`)
      * @throws NotImplemented If it asks for an expansion (R-CAL-14)
-     * @throws BadRequest If it carries a child §9.6's DTD does not name,
-     *                    or names two of the three property groups §9.5
-     *                    allows one of
+     * @throws BadRequest If a `CALDAV:calendar-data` carries the children
+     *                    §9.6's DTD names in a number or an order it does not
+     *                    admit, or if the body names two of the three
+     *                    property groups §9.5 allows one of
      */
     public static function of(Server $server, Element $asked, int $iterations = Iterator::ITERATIONS): self
     {
@@ -191,7 +192,8 @@ final class WhatToReturn
      *
      * @throws Forbidden If the data is not one this server keeps
      * @throws NotImplemented If it asks for an expansion (R-CAL-14)
-     * @throws BadRequest If it carries a child §9.6's DTD does not name
+     * @throws BadRequest If it carries the children §9.6's DTD names in a
+     *                    number or an order it does not admit
      */
     private static function named(Server $server, Element $prop, int $iterations): self
     {

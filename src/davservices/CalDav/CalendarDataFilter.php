@@ -107,8 +107,10 @@ final readonly class CalendarDataFilter
      * Reads one `CALDAV:comp`, and everything it carries.
      *
      * @throws BadRequest If the `name` attribute is missing, `novalue` says
-     *                    neither yes nor no, or the children are not what the
-     *                    DTD admits in the order it writes them
+     *                    neither yes nor no, or the children the DTD names are
+     *                    not what it admits in the order it writes them. One
+     *                    the DTD does not name is read past, which is RFC 4918
+     *                    §17's MUST
      */
     public static function of(Element $element): self
     {
@@ -121,7 +123,12 @@ final readonly class CalendarDataFilter
         $allComponents = false;
         $components = [];
 
-        foreach ($element->children() as $child) {
+        // **The four names this production knows, and the striking first**:
+        // RFC 4918 §17's MUST, which RFC 4791 §1.2 binds this reader to, has
+        // an element it does not know as not being there — and the order this
+        // DTD writes is a question about the names it does know, so an
+        // extension must be gone before that question is put at all.
+        foreach ($element->everyOneOf(self::ALLPROP, self::PROP, self::ALLCOMP, self::NAME) as $child) {
             $wantsAComponent = $child->name() === self::ALLCOMP || $child->name() === self::NAME;
 
             // `((allprop | prop*), (allcomp | comp*))`: the properties come
@@ -133,16 +140,16 @@ final readonly class CalendarDataFilter
                 ));
             }
 
-            match ($child->name()) {
-                self::ALLPROP => $allProperties = true,
-                self::PROP => $properties[] = self::namedProperty($child),
-                self::ALLCOMP => $allComponents = true,
-                self::NAME => $components[] = self::of($child),
-                default => throw new BadRequest(sprintf(
-                    '%s has no place in a CALDAV:comp of RFC 4791 §9.6.1.',
-                    $child->name(),
-                )),
-            };
+            if ($child->name() === self::ALLPROP) {
+                $allProperties = true;
+            } elseif ($child->name() === self::PROP) {
+                $properties[] = self::namedProperty($child);
+            } elseif ($child->name() === self::ALLCOMP) {
+                $allComponents = true;
+            } else {
+                // What is left of the four is a nested `CALDAV:comp`.
+                $components[] = self::of($child);
+            }
         }
 
         // Both groups are a choice. Asking for everything and for three named

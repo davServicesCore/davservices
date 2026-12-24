@@ -591,18 +591,33 @@ final class CompFilterTest extends TestCase
     }
 
     /**
-     * A child the DTD does not name is refused rather than ignored.
+     * **A child the DTD does not name is read past**, which is RFC 4918 §17's
+     * MUST — "clients and servers MUST process received XML documents as if
+     * unexpected elements and attributes (and all children of unrecognized
+     * elements) were not there" — and §17 names this very case in the next
+     * breath: "An unexpected element or attribute includes one that may be
+     * used in another context but is not expected here". A
+     * `CALDAV:text-match` is such an element, §9.7.2 having a place for it
+     * and §9.7.1 none.
+     *
+     * **This case read the other way until 24.12.2026**, on the reasoning
+     * that a server quietly dropping a condition answers a question the
+     * client did not ask. What settles it against that reasoning is RFC 4791
+     * §1.2, which binds this library's XML processing to RFC 2518 Appendix 3
+     * by name; the whole argument is in
+     * {@see \DavServices\Tests\Unit\CalDav\AnElementNobodyExpectedTest}.
+     *
+     * **And the striking does not make a filter say yes to everything**: what
+     * is left is still read, so the same body about a `VTODO` finds no
+     * meeting.
      */
-    public function testAChildTheDtdDoesNotNameIsRefused(): void
+    public function testAChildTheDtdDoesNotNameIsReadPast(): void
     {
-        $element = new Element(CompFilter::NAME, ['name' => 'VEVENT']);
+        $filter = $this->filter('VCALENDAR', $this->comp('VEVENT', $this->match('anything')));
+        $about = $this->filter('VCALENDAR', $this->comp('VTODO', $this->match('anything')));
 
-        $element->append($this->match('anything'));
-
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('text-match');
-
-        CompFilter::of($element);
+        self::assertTrue($this->holds($filter, self::MEETING));
+        self::assertFalse($this->holds($about, self::MEETING));
     }
 
     /**
