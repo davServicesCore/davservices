@@ -57,8 +57,8 @@ final class LockInfo
      * @param string $token The name it is held by; see {@see LockToken}
      * @param bool $deep Whether it reaches below its root, which is the
      *                   `Depth: infinity` of RFC 4918 §9.10.3
-     * @param Element|string|null $owner Whatever the client wrote about
-     *                                   itself, kept as it arrived
+     * @param Element|null $owner The whole `DAV:owner` the client wrote
+     *                            about itself, kept as it arrived
      * @param DateTimeImmutable|null $expiresAt When it ends; null for one
      *                                          taken with `Timeout: Infinite`
      * @param string|null $createdBy The principal that took it, as the server
@@ -71,7 +71,7 @@ final class LockInfo
         private readonly string $token,
         private readonly LockScope $scope,
         private readonly bool $deep,
-        private readonly Element|string|null $owner,
+        private readonly ?Element $owner,
         private readonly ?DateTimeImmutable $expiresAt,
         private readonly ?string $createdBy = null,
     ) {
@@ -110,9 +110,10 @@ final class LockInfo
     }
 
     /**
-     * Whatever the client wrote about itself, as it wrote it.
+     * Whatever the client wrote about itself, as it wrote it: the whole
+     * `DAV:owner` element (RFC 4918 §14.17), or nothing where it sent none.
      */
-    public function owner(): Element|string|null
+    public function owner(): ?Element
     {
         return $this->owner;
     }

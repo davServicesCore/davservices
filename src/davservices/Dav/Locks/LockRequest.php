@@ -48,7 +48,7 @@ final class LockRequest
     private function __construct(
         private readonly LockScope $scope,
         private readonly bool $deep,
-        private readonly Element|string|null $owner,
+        private readonly ?Element $owner,
         private readonly ?int $seconds,
     ) {
     }
@@ -116,9 +116,10 @@ final class LockRequest
     }
 
     /**
-     * Whoever the client said holds it, as it wrote it (RFC 4918 §14.17).
+     * Whoever the client said holds it, as it wrote it (RFC 4918 §14.17): the
+     * whole `DAV:owner` element, or nothing where the client sent none.
      */
-    public function owner(): Element|string|null
+    public function owner(): ?Element
     {
         return $this->owner;
     }
@@ -160,15 +161,17 @@ final class LockRequest
         };
     }
 
-    private static function ownerIn(Element $lockinfo): Element|string|null
+    /**
+     * **The element itself, whatever it holds.** RFC 4918 §14.17 has the value
+     * "treated as a dead property in terms of XML Information Item
+     * preservation" and forbids the server to alter it, and its Extensibility
+     * line names what a client may put there: "child elements, mixed content,
+     * text content or attributes". Picking a child out of it would answer a
+     * client with the first part of what it wrote.
+     */
+    private static function ownerIn(Element $lockinfo): ?Element
     {
-        $owner = $lockinfo->child('{DAV:}owner');
-
-        if ($owner === null) {
-            return null;
-        }
-
-        return $owner->children()[0] ?? $owner->text();
+        return $lockinfo->child('{DAV:}owner');
     }
 
     /**

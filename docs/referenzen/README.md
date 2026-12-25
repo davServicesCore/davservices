@@ -190,6 +190,10 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 
 **Lebende und tote Properties.** Lebende berechnet der Server (`getcontentlength`, `getetag`, `resourcetype`); tote speichert er nur ab, ohne den Inhalt zu deuten. Eine tote Property kann beliebiges XML enthalten und muss verlustfrei zurückgegeben werden — auch verschachtelte Elemente mit fremden Namensräumen.
 
+**»Verlustfrei« ist eine Liste, keine Haltung.** §4.3 zählt auf, was erhalten bleiben muß, und zwar in den Begriffen des XML Information Set: Namensraum, lokaler Name, die Attribute und »[children] of type element or character«. Das letzte Stück ist das, was man übersieht: Kinder sind im Infoset **eine** geordnete Liste, in der Text und Elemente nebeneinander stehen. Wer Text als ein Feld neben den Kindern hält, bekommt aus §4.3.1s eigenem `x:notes` — »Jane has been working way `<h:em>`too`</h:em>` long on the long-awaited revision of …« — die Antwort »Jane has been working way  long on the long-awaited revision of …`<h:em>`too`</h:em>`«: jedes Stück da, der Satz hin. Genau diese Gestalt zeigt §4.3.1 als Beispiel, und §14.17 schickt den Eigentümer eines Locks durch dieselbe Vorschrift.
+
+**Der Präfix `xml` gehört niemandem.** §8.2 verlangt von allem, was dieser Server sendet, es müsse »well formed and use namespaces correctly« sein. Was daran richtig ist, steht in »Namespaces in XML 1.0« §3 unter »Reserved Prefixes and Namespace Names«: `xml` ist an `http://www.w3.org/XML/1998/namespace` gebunden, darf deklariert werden oder nicht — und »Other prefixes MUST NOT be bound to this namespace name«. Ein Schreiber, der sich Präfixe aus dem Namensraum selbst ausrechnet, muß diesen einen ausnehmen.
+
 **`207 Multi-Status`.** Die zentrale Antwortform. Sie enthält je Ressource einen eigenen Statuscode; die Gesamtantwort ist immer `207`, selbst wenn alle Teilantworten Fehler sind. Ein Client, der nur den äußeren Status auswertet, bekommt falsche Ergebnisse — deshalb muss die Struktur exakt stimmen.
 
 **Die Compliance-Klassen.** Der `DAV`-Header nennt sie: `1` für den Kern, `2` für Locking, `3` für RFC 4918 statt 2518. Dazu benannte Fähigkeiten wie `access-control`, `extended-mkcol`, `calendar-access`, `addressbook`. Clients entscheiden anhand dieses Headers, was sie überhaupt versuchen.
@@ -213,6 +217,9 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | Wie verhalten sich `COPY` und `MOVE` bei `Overwrite`? | §9.8, §9.9 |
 | Welche Live-Properties sind Pflicht? | §15 |
 | Wie muss `PROPPATCH` sich verhalten, wenn eine Property scheitert? | §9.2 — atomar, `424` für die übrigen |
+| **Was heißt »verlustfrei« bei einer toten Property genau?** | **§4.3 — die Liste der Information Items; §4.3.1 zeigt sie an gemischtem Inhalt** |
+| Darf der Server den Eigentümer eines Locks anfassen? | §14.17 — nur wenn der Client nichts geschickt hat; was dort stehen darf, sagt dessen Extensibility-Zeile |
+| Welchen Präfix darf `http://www.w3.org/XML/1998/namespace` tragen? | §8.2 verlangt »use namespaces correctly«; die Regel selbst steht in »Namespaces in XML 1.0« §3 |
 | **Darf ein Kind anders stehen, als das Fragment es schreibt?** | **§17 — „irrelevant unless otherwise stated"; wie eine solche Feststellung aussieht, zeigt §9.2** |
 | Wie ist XML zu verarbeiten, was ist verboten? | §17, §20.6 (Entity-Angriffe) |
 | Was tut ein Leser mit einem Element, das er nicht kennt? | §17 und Anhang A.4 — und dasselbe als Ablauf in RFC 2518 Anhang 3, auf den RFC 4791 §1.2 verweist |

@@ -65,7 +65,10 @@ final class LockBackend implements ILockBackend
             throw new RuntimeException(sprintf('"%s" is no directory.', $directory));
         }
 
-        $this->writer = new Writer([trim(self::LOCK, '{}') => 'l']);
+        // The file's own namespace, and `DAV:` beside it: the owner is kept
+        // in the namespace the client sent it in, and a record nobody can read
+        // misses the point of writing one file per lock.
+        $this->writer = new Writer([trim(self::LOCK, '{}') => 'l'] + Writer::DEFAULT_PREFIXES);
         $this->reader = new Reader();
     }
 
@@ -204,10 +207,10 @@ final class LockBackend implements ILockBackend
      * What a lock looks like on a disc: one element a person can read, with
      * the owner as the XML the client sent.
      *
-     * **Who took it is an attribute, not a child**, for two reasons. It is one
-     * name the server wrote rather than a document a client sent, and
-     * {@see self::ownerIn()} reads the owner as the element's only child —
-     * which a second child would quietly turn into a lie.
+     * **Who took it is an attribute, not a child**, because it is one name the
+     * server wrote rather than a document a client sent. The owner is the one
+     * child, and it keeps its own name: RFC 4918 §14.17 forbids altering the
+     * value, and {@see self::ownerIn()} finds it again by that name.
      */
     private static function document(LockInfo $lock): Element
     {
@@ -231,27 +234,23 @@ final class LockBackend implements ILockBackend
         $document = new Element(self::LOCK . 'lock', $attributes);
         $owner = $lock->owner();
 
+        // The `DAV:owner` element as it arrived, in its own namespace
+        // rather than this file format's: it is the client's value, and
+        // RFC 4918 §14.17 forbids altering it.
         if ($owner !== null) {
-            $held = new Element(self::LOCK . 'owner');
-
-            $owner instanceof Element ? $held->append($owner) : $held->appendText($owner);
-            $document->append($held);
+            $document->append($owner);
         }
 
         return $document;
     }
 
     /**
-     * The owner as it was written: the XML a client sent, or its text, or
-     * nothing where it sent nothing.
-     *
-     * The owner is the only child this ever writes, so the first child is it.
+     * The owner as it was written, whole, or nothing where the client sent
+     * nothing.
      */
-    private static function ownerIn(Element $lock): Element|string|null
+    private static function ownerIn(Element $lock): ?Element
     {
-        $held = $lock->children()[0] ?? null;
-
-        return $held === null ? null : ($held->children()[0] ?? $held->text());
+        return $lock->child('{DAV:}owner');
     }
 
     /**
