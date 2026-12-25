@@ -90,6 +90,26 @@ final class PropPatchTest extends TestCase
     }
 
     /**
+     * **And the other way round**, which is what tells document order from a
+     * rule that lets one kind of instruction win. RFC 4918 §9.2 spells the
+     * order out as "an exception to the normal rule that ordering is
+     * irrelevant" in §17, so the two bodies here carry the same two
+     * instructions and end in different states.
+     */
+    public function testTheLastInstructionWinsWhereItIsTheRemoval(): void
+    {
+        $root = $this->tree();
+        $file = $this->fileIn($root);
+
+        $this->propPatch($root, '/work.ics', '
+            <D:set><D:prop><D:displayname>The new name</D:displayname></D:prop></D:set>
+            <D:remove><D:prop><D:displayname/></D:prop></D:remove>
+        ');
+
+        self::assertSame([], $file->propertyNames());
+    }
+
+    /**
      * R-DAV-05, the whole point: one refusal fails them all, and **nothing is
      * stored**. A client that was told `403` for one property and found the
      * other three changed would have no way of putting the resource back the
