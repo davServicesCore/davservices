@@ -345,8 +345,14 @@ final class FreeBusyQuery
         // **A list of what is left to visit, rather than a generator that
         // delegates to itself.** Xdebug's coverage collector falls over on a
         // generator that yields and delegates in one frame, and
-        // bin/lib/TestShards.php records the two this has already cost — so
-        // a worklist walks the same members in the same order instead.
+        // bin/lib/TestShards.php records the three this has now cost.
+        //
+        // The worklist visits the same members, depth first as the recursion
+        // did — and **nothing this report answers can depend on that order**,
+        // which is why no test pins it: every period is folded into one
+        // `VFREEBUSY`, and a range that reaches past the ceiling is refused
+        // rather than cut short. Two hand probes that walked the members the
+        // other way round went unnoticed for exactly that reason.
         $pending = [[$path, $node, $depth]];
 
         while ($pending !== []) {
