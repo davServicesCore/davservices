@@ -18,6 +18,7 @@ use DavServices\Acl\IAclWriter;
 use DavServices\Acl\Privilege;
 use DavServices\Acl\PrivilegesDefinedHere;
 use DavServices\Acl\PrivilegeSet;
+use DavServices\Dav\Event\AccessControlChanging;
 use DavServices\Dav\IResourceType;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
@@ -157,11 +158,22 @@ final class Acl
         // has already been refused and this `404` is only ever seen by
         // somebody who may.
         $node = $this->server->tree()->node($path);
+        $entries = $this->whatWasAskedFor($request, PrivilegesDefinedHere::of($node, $this->privileges));
 
-        $this->writer->setAcl($path, $this->whatWasAskedFor(
-            $request,
-            PrivilegesDefinedHere::of($node, $this->privileges),
-        ));
+        // **The one seam this method has**, and it is raised after the body
+        // has been read and before a byte of the list is written. RFC 3744
+        // §7.5 is what needs it — "A lock on a resource ensures that only the
+        // lock owner can modify ACEs that are not inherited and not protected"
+        // — and locking is a plugin (R-ARC-02), so this method asks nothing
+        // about locks and the plugin knows nothing about this method.
+        //
+        // 📌 **After the body rather than before it**, so that a body this
+        // method will not read answers `400` here as everywhere else, and a
+        // `423` is kept for a request that would otherwise have written
+        // something. `PROPPATCH` settles it the same way round.
+        $this->server->events()->emit(new AccessControlChanging($path));
+
+        $this->writer->setAcl($path, $entries);
 
         // 📌 **And the tree is not told to forget the node**, unlike after a
         // `PROPPATCH` or a `PUT`. What a write changes here is the access
