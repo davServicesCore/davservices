@@ -97,7 +97,11 @@ final class ComponentRulesTest extends TestCase
     }
 
     /**
-     * **"The following are REQUIRED, but MUST NOT occur more than once."**
+     * **The two comment lines every one of these grammars opens with** —
+     *
+     * > ; The following are REQUIRED,
+     * > ; but MUST NOT occur more than once.
+     *
      * Missing is an error rather than a repair: a `UID` nobody wrote is a
      * `UID` nobody can match again, and a `DTSTAMP` invented now would say
      * the object was written now.

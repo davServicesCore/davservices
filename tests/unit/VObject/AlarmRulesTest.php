@@ -188,8 +188,10 @@ final class AlarmRulesTest extends TestCase
 
     /**
      * And each of them is asked for once: `dispprop` and `emailprop` both
-     * have them under "The following are REQUIRED, but MUST NOT occur more
-     * than once."
+     * have them under the same two comment lines —
+     *
+     * > ; The following are REQUIRED,
+     * > ; but MUST NOT occur more than once.
      *
      * @param non-empty-string $action
      * @param non-empty-string $twice
