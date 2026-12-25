@@ -121,17 +121,26 @@ use Generator;
  * may see is the question a listing is already asked — keeping the answer in
  * one place is what stops the two from drifting.
  *
- * ## What §7.10 asks for and this server does not yet do
+ * ## §6.1.1's privilege, which reaches the members and only here
  *
- * **A principal granted `CALDAV:read-free-busy` and not `DAV:read` cannot run
- * this report here.** §7.10 refuses with `404` only where *neither* is
- * granted; {@see \DavServices\Plugin\Acl} asks every `REPORT` for `DAV:read`
- * before a body is read, so it refuses a case the memo expects to work. That
- * is over-restrictive rather than leaky — nothing is disclosed — and it is
- * named here rather than quietly left: closing it means teaching the access
- * control guard which privilege a given report needs, which is a change to
- * that layer and not to this one. It is also why
- * {@see \DavServices\Plugin\CalDav} still does not announce `calendar-access`.
+ * **The listing is told which privilege reaches a member**, and for this
+ * report that is `CALDAV:read-free-busy`, handed in as `$reachedBy` rather
+ * than named here — the memo that defines it sits a layer up. §6.1.1 is a
+ * sentence about members: the privilege "controls which calendar collections,
+ * regular collections, and calendar object resources are examined when a
+ * CALDAV:free-busy-query REPORT request is processed", which is this walk and
+ * no other. Whoever holds `DAV:read` holds it too — the same section has it
+ * "aggregated in the DAV:read privilege" — so asking for the weaker one asks
+ * for both, and a client that was granted only the weaker one gets the one
+ * report it exists for.
+ *
+ * **Reaching the method is a separate question**, answered before the body is
+ * read: RFC 4791 Appendix A, marked Normative, pairs `REPORT` with "DAV:read
+ * or CALDAV:read-free-busy", and {@see \DavServices\Dav\Method\Report::on()}
+ * is where this report says which privilege that is for it.
+ * {@see \DavServices\Plugin\Acl} asks the one question it can ask that early
+ * — whether any of them is held at all — and §7.10's `404` for a client
+ * holding neither is R-ACL-06's setting.
  *
  * ## The preconditions, and the postcondition that refuses rather than truncates
  *
@@ -195,6 +204,13 @@ final class FreeBusyQuery
      *                                                  it once (R-ARC-05)
      * @param string $product What the answer says made it, for a deployment
      *                        that would rather be named than name this library
+     * @param string|null $reachedBy The privilege that lets a member be
+     *                               examined here, §6.1.1's
+     *                               `CALDAV:read-free-busy`. It arrives as a
+     *                               value rather than being named here
+     *                               because the plugin that defines it sits a
+     *                               layer up; `null` leaves every member to
+     *                               whatever a listing is otherwise asked for
      */
     public function __construct(
         private readonly Server $server,
@@ -202,6 +218,7 @@ final class FreeBusyQuery
         private readonly int $atMost = 5_000,
         ?callable $now = null,
         private readonly string $product = self::PRODUCT,
+        private readonly ?string $reachedBy = null,
     ) {
         $this->now = $now === null
             ? static fn (): DateTimeImmutable => new DateTimeImmutable()
@@ -378,7 +395,9 @@ final class FreeBusyQuery
 
             $below = [];
 
-            foreach (VisibleMembers::of($this->server->events(), $at, $member) as $under => $child) {
+            foreach (
+                VisibleMembers::of($this->server->events(), $at, $member, $this->reachedBy) as $under => $child
+            ) {
                 $below[] = [$under, $child, $left - 1];
             }
 
