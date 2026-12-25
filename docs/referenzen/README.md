@@ -325,8 +325,12 @@ not expected here" dazu. Abgewiesen wird danach der Rest, nie der Fremdling:
 bleibt eine unerlaubte Kombination von Namen stehen, die die Produktion kennt,
 bleibt es beim `400` — „There is no kindness in accepting illegal combinations
 of XML elements." Seit dem 24.12.2026 arbeiten die sechs Leser von §9.6,
-§9.6.1, §9.7, §9.7.1, §9.7.2 und §9.7.3 in dieser Reihenfolge; die vier
-CardDAV-Gegenstücke und drei Stellen in `Acl\Method\Acl` noch nicht.
+§9.6.1, §9.7, §9.7.1, §9.7.2 und §9.7.3 in dieser Reihenfolge, und seit dem
+25.12.2026 ebenso die vier CardDAV-Gegenstücke zu RFC 6352 §10.4, §10.5,
+§10.5.1 und §10.5.2 — dort steht die Erlaubnis im Memo selbst, ohne Verweis:
+„Extension elements (elements not already defined as valid child elements) may
+be added anywhere, except when explicitly stated otherwise." Drei Stellen in
+`Acl\Method\Acl` arbeiten noch nicht so.
 
 | Frage | Fundstelle in RFC 5545 |
 |---|---|
@@ -420,6 +424,7 @@ Der Server darf die Mitgliederliste **nicht** prüfen oder bereinigen. Verweise 
 | Wie funktioniert `addressbook-multiget`? | §8.7 |
 | Wie schränke ich `address-data` ein? | §10.4 |
 | Wie kombiniere ich Filter mit `allof` und `anyof`? | §10.5 |
+| **Was tut der Server mit einem Element, das die Produktion nicht kennt?** | **§2 Regel 3 — hinzufügbar „anywhere"; die Pflicht dazu steht in RFC 4918 §17** |
 | Welche Kollationen sind Pflicht? | §8.3 |
 | Wie begrenze ich Ergebnismengen? | §8.6 — `limit`, `nresults` |
 | Welche Sicherheitsfragen stellt CardDAV? | §14 |

@@ -141,9 +141,10 @@ final class AddressData
      *                                               `CARDDAV:supported-address-data`
      *                                               publishes it (§6.2.2)
      *
-     * @throws BadRequest If a child is one the DTD does not name, `allprop`
-     *                    arrives beside a `prop`, a `prop` has no name, or
-     *                    `novalue` says neither yes nor no
+     * @throws BadRequest If `allprop` arrives beside a `prop`, a `prop` has no
+     *                    name, or `novalue` says neither yes nor no. A child
+     *                    of a name this production does not know is struck out
+     *                    before that choice is judged.
      * @throws Forbidden If the media type asked for is not one this server
      *                   advertises
      */
@@ -157,23 +158,19 @@ final class AddressData
         $wanted = [];
         $everything = false;
 
-        foreach ($element->children() as $child) {
+        // **The two names this production knows, and nothing else**: RFC 6352
+        // §2 lets a client add an element anywhere, RFC 4918 §17 makes reading
+        // past it this server's duty, and what is left is judged by the choice
+        // below. An element carrying none of the two is the one §10.4 answers
+        // with the card entire.
+        foreach ($element->everyOneOf(self::ALLPROP, self::PROP) as $child) {
             if ($child->name() === self::ALLPROP) {
                 $everything = true;
 
                 continue;
             }
 
-            if ($child->name() === self::PROP) {
-                $wanted[] = self::named($child);
-
-                continue;
-            }
-
-            throw new BadRequest(sprintf(
-                '%s has no place in a CARDDAV:address-data of RFC 6352 §10.4.',
-                $child->name(),
-            ));
+            $wanted[] = self::named($child);
         }
 
         // `(allprop | prop*)` is a choice. Asking for everything and for three

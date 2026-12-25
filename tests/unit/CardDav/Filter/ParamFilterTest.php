@@ -179,16 +179,27 @@ final class ParamFilterTest extends TestCase
     }
 
     /**
-     * An element the memo does not put there is not something to skip over: a
-     * client that sent it meant something by it, and reading the filter
-     * without it would answer a question nobody asked.
+     * **An element the memo does not put here is read past**, and this case
+     * said the opposite until 25.12.2026: that a client which sent it meant
+     * something by it, and that reading the filter without it would answer a
+     * question nobody asked. §2 of this memo settles it the other way — a
+     * client may add an element "anywhere, except when explicitly stated
+     * otherwise", and §10.5.2 states nothing of the kind — and RFC 4918 §17
+     * counts a `CARDDAV:prop-filter` standing here among the unexpected: "one
+     * that may be used in another context but is not expected here".
+     *
+     * What is left is the empty `param-filter` §10.5.2 answers with the
+     * parameter's mere existence: "A parameter of the type specified by the
+     * "name" attribute exists, and the CARDDAV:param-filter is empty". The
+     * argument is in
+     * {@see \DavServices\Tests\Unit\CardDav\AnExtensionNobodyAllowedTest}.
      */
-    public function testRefusesAChildTheMemoDoesNotName(): void
+    public function testAChildTheMemoDoesNotNameIsReadPast(): void
     {
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('prop-filter');
+        $filter = $this->filterOn('TYPE', '<prop-filter name="TEL"/>');
 
-        $this->filterOn('TYPE', '<prop-filter name="TEL"/>');
+        self::assertTrue($filter->holds($this->tel(new Parameter('TYPE', ['work']))));
+        self::assertFalse($filter->holds($this->tel(new Parameter('PREF', ['1']))));
     }
 
     private function filterOn(string $name, string $children = ''): ParamFilter

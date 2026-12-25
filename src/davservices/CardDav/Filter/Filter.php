@@ -51,20 +51,21 @@ final class Filter implements IQueryFilter
 
     /**
      * @throws BadRequest If the `test` attribute says something the DTD does
-     *                    not admit, or a child is one it does not name
+     *                    not admit. A child of another name is not a reason:
+     *                    it is struck out before the rest is judged.
      */
     public static function of(Element $element): self
     {
         $properties = [];
 
-        foreach ($element->children() as $child) {
-            if ($child->name() !== PropFilter::NAME) {
-                throw new BadRequest(sprintf(
-                    '%s has no place in a CARDDAV:filter of RFC 6352 §10.5.',
-                    $child->name(),
-                ));
-            }
-
+        // **An element this production does not name is not there**: RFC 6352
+        // §2 lets a client add one — "Extension elements (elements not already
+        // defined as valid child elements) may be added anywhere, except when
+        // explicitly stated otherwise" — and RFC 4918 §17, which §2 names as
+        // the reason no DTD can validate these bodies, makes reading past it
+        // this server's duty. What is left is still `(prop-filter*)`, and a
+        // filter with no condition in it is one this section admits.
+        foreach ($element->everyOneOf(PropFilter::NAME) as $child) {
             $properties[] = PropFilter::of($child);
         }
 

@@ -284,26 +284,41 @@ final class PropFilterTest extends TestCase
     }
 
     /**
-     * **Where two things are wrong at once, the more specific one is said.** A
-     * filter with `is-not-defined` beside an element the memo does not name
-     * breaks two rules, and naming the stranger tells the client something it
-     * can act on — while "this asks nothing else" would send it looking at the
-     * element it already knows about.
+     * **And the stranger beside the choice leaves the choice standing**, where
+     * this case read two broken rules into that body until 25.12.2026 and said
+     * the more specific one. Only one rule was ever broken: RFC 4918 §17 has
+     * the stranger "not there", so what the element carries is the
+     * `is-not-defined` and nothing else — which is the choice §10.5.1 spells,
+     * not a combination beside it.
      */
-    public function testTheStrangerIsNamedEvenWhenSomethingElseIsWrongToo(): void
+    public function testTheStrangerBesideTheChoiceLeavesItStanding(): void
     {
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('no place');
+        $filter = $this->filterOn('TEL', sprintf('<is-not-defined/><filter %s/>', self::CARDDAV));
 
-        $this->filterOn('TEL', sprintf('<is-not-defined/><filter %s/>', self::CARDDAV));
+        self::assertTrue($filter->holds($this->card('FN:Simon Perreault')));
+        self::assertFalse($filter->holds($this->card('TEL:+1 418 656 9254')));
     }
 
-    public function testRefusesAChildTheMemoDoesNotName(): void
+    /**
+     * **A child the memo does not put here is read past.** §2 of this memo
+     * lets a client add one anywhere — "Extension elements (elements not
+     * already defined as valid child elements) may be added anywhere, except
+     * when explicitly stated otherwise" — and RFC 4918 §17 makes reading past
+     * it the server's duty, naming this very kind: "one that may be used in
+     * another context but is not expected here". §10.5 is that other context.
+     *
+     * **It was a `400` until 25.12.2026.** What is left is the empty
+     * `prop-filter` this section answers with the property's mere existence:
+     * "A vCard property of the type specified by the "name" attribute exists,
+     * and the CARDDAV:prop-filter is empty". The argument is in
+     * {@see \DavServices\Tests\Unit\CardDav\AnExtensionNobodyAllowedTest}.
+     */
+    public function testAChildTheMemoDoesNotNameIsReadPast(): void
     {
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('filter');
+        $filter = $this->filterOn('TEL', sprintf('<filter %s/>', self::CARDDAV));
 
-        $this->filterOn('TEL', sprintf('<filter %s/>', self::CARDDAV));
+        self::assertTrue($filter->holds($this->card('TEL:+1 418 656 9254')));
+        self::assertFalse($filter->holds($this->card('FN:Simon Perreault')));
     }
 
     private function filterOn(string $name, string $children = '', string $test = ''): PropFilter

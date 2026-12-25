@@ -347,12 +347,26 @@ final class AddressDataTest extends TestCase
         $this->dataOf('<allprop/><prop name="FN"/>');
     }
 
-    public function testRefusesAChildTheMemoDoesNotName(): void
+    /**
+     * **A child the memo does not put here is read past**, which §2 of this
+     * memo allows the client — "Extension elements (elements not already
+     * defined as valid child elements) may be added anywhere, except when
+     * explicitly stated otherwise" — and RFC 4918 §17 asks of the server. A
+     * `CARDDAV:filter` is such a child here: §10.5 has a place for it, §10.4
+     * has none, and §17 counts "one that may be used in another context but is
+     * not expected here" among the unexpected.
+     *
+     * **It was a `400` until 25.12.2026.** What is left after the striking
+     * names no `CARDDAV:prop`, which is the case this section answers with the
+     * card entire; the whole argument is in
+     * {@see \DavServices\Tests\Unit\CardDav\AnExtensionNobodyAllowedTest}.
+     */
+    public function testAChildTheMemoDoesNotNameIsReadPast(): void
     {
-        $this->expectException(BadRequest::class);
-        $this->expectExceptionMessage('filter');
+        $text = $this->dataOf(sprintf('<filter %s/>', self::CARDDAV))->textOf($this->card(self::SIMON));
 
-        $this->dataOf(sprintf('<filter %s/>', self::CARDDAV));
+        self::assertStringContainsString("FN:Simon Perreault\r\n", $text);
+        self::assertStringContainsString("NICKNAME:Si\r\n", $text);
     }
 
     /**

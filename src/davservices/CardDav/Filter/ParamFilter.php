@@ -57,8 +57,10 @@ final class ParamFilter
 
     /**
      * @throws BadRequest If the `name` attribute is missing, or the element
-     *                    carries more children than the DTD admits, or one the
-     *                    DTD does not name
+     *                    carries more of the two children this production
+     *                    names than the DTD admits. A child of another name
+     *                    is not one too many: it is struck out before the
+     *                    counting.
      */
     public static function of(Element $element): self
     {
@@ -66,7 +68,12 @@ final class ParamFilter
             'A CARDDAV:param-filter says which parameter it is about: RFC 6352 §10.5.2 makes "name" #REQUIRED.',
         );
 
-        $children = $element->children();
+        // **The two names this production knows, and nothing else**: RFC 6352
+        // §2 lets a client add an element anywhere, and this reader counted
+        // every child before it looked at any — so an extension beside the
+        // `text-match` cost a client its whole report, where RFC 4918 §17 has
+        // it read as not being there at all.
+        $children = $element->everyOneOf(self::NOT_DEFINED, TextMatch::NAME);
 
         if (count($children) > 1) {
             throw new BadRequest(
@@ -80,14 +87,11 @@ final class ParamFilter
             return new self($name, null, false);
         }
 
-        return match ($child->name()) {
-            self::NOT_DEFINED => new self($name, null, true),
-            TextMatch::NAME => new self($name, TextMatch::of($child), false),
-            default => throw new BadRequest(sprintf(
-                '%s has no place in a CARDDAV:param-filter of RFC 6352 §10.5.2.',
-                $child->name(),
-            )),
-        };
+        if ($child->name() === self::NOT_DEFINED) {
+            return new self($name, null, true);
+        }
+
+        return new self($name, TextMatch::of($child), false);
     }
 
     /**
