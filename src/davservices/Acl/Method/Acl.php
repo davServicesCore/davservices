@@ -178,7 +178,9 @@ final class Acl
     /**
      * The entries the body names, in the order it names them.
      *
-     * @throws BadRequest If the body is not one well-formed `DAV:acl`
+     * @throws BadRequest If the body is not one well-formed `DAV:acl`. A child
+     *                    of another name is not a reason: it is struck out
+     *                    before the entries are read.
      * @throws Forbidden If one of §8.1.1's conditions is violated
      *
      * @return list<Ace>
@@ -199,11 +201,15 @@ final class Acl
 
         $aces = [];
 
-        foreach ($document->children() as $child) {
-            if ($child->name() !== '{DAV:}ace') {
-                throw new BadRequest(sprintf('A DAV:acl holds DAV:ace elements, and this one holds "%s".', $child->name()));
-            }
-
+        // **An element this production does not name is not there**: RFC 3744
+        // §10 asks for "the XML element ignore rule, as specified in Section
+        // 23.3.2 of [RFC2518]", and RFC 4918 §17 grants the client what the
+        // rule answers — `(ace*)` is one of the "other element type
+        // definitions" to which "extension elements MAY be added". What is
+        // left is still `(ace*)`, and a list with no entry in it is §5.5's
+        // own case: "If the DAV:acl property is empty, no principal is
+        // granted any privilege."
+        foreach ($document->everyOneOf('{DAV:}ace') as $child) {
             $aces[] = $this->entryFrom($child, $request, $tree);
         }
 
@@ -378,7 +384,17 @@ final class Acl
      * this resource has not: `DAV:not-supported-privilege` would tell a
      * client its privilege is unsupported when what it sent was not one.
      *
-     * @throws BadRequest If it holds no privilege, or something else
+     * 📌 **And nothing inside a `DAV:privilege` is struck out**, which is
+     * where the ignore rule of §10 stops. RFC 4918 §17 hands an `ANY` element
+     * to "the normative text definition for that element", and that text
+     * names a privilege — so an element nobody here knows is read there as
+     * the name of one, and answered with §8.1.1's condition for a privilege
+     * the resource has not. Striking it would answer a client's extension
+     * privilege with silence, and this server grants exactly such a name
+     * where the resource's own tree defines it.
+     *
+     * @throws BadRequest If it holds no `DAV:privilege`, or one of them names
+     *                    anything but a single privilege
      * @throws Forbidden If a privilege is abstract or in no tree
      *
      * @return list<string>
@@ -387,11 +403,13 @@ final class Acl
     {
         $names = [];
 
-        foreach ($grant->children() as $privilege) {
-            if ($privilege->name() !== '{DAV:}privilege') {
-                throw new BadRequest(sprintf('A DAV:grant holds DAV:privilege elements, and this one holds "%s".', $privilege->name()));
-            }
-
+        // **And the same here**, `(privilege+)` being of the same kind: a
+        // privilege named without the element around it is struck with the
+        // rest, since RFC 4918 §17 counts "one that may be used in another
+        // context but is not expected here" among the unexpected. What is left
+        // is judged by the fragment, which stays normative — one privilege at
+        // the least, or the refusal below.
+        foreach ($grant->everyOneOf('{DAV:}privilege') as $privilege) {
             $named = $privilege->children();
 
             if (count($named) !== 1) {

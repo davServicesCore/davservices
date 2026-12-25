@@ -225,9 +225,11 @@ final class AnAclMethodNobodyAnsweredTest extends TestCase
             '<D:ace><D:principal/><D:grant><D:privilege><D:read/></D:privilege></D:grant></D:ace>',
         ];
 
-        yield 'something other than an ace in the list' => [
-            '<D:prop><D:acl/></D:prop>',
-        ];
+        // **Something other than an `ace` in the list used to stand here** and
+        // was refused until 25.12.2026, where `(ace*)` is one of the content
+        // models RFC 4918 §17 lets a client add an element to. What is left
+        // after the striking is the empty list of §5.5, and
+        // {@see AChildNobodyIgnoredTest} is where that case lives now.
     }
 
     /**
@@ -405,13 +407,18 @@ final class AnAclMethodNobodyAnsweredTest extends TestCase
     /**
      * Each refusal of a body, and the reason it gives for itself.
      *
-     * Three of the four have another guard behind them that would refuse the
+     * Two of the three have another guard behind them that would refuse the
      * same body with the same `400`: an empty body falls to the reader, and a
-     * `DAV:acl` or a `DAV:grant` holding something else falls to whatever
-     * reads an entry out of it. §8.1.5 prints `400 Bad Request` with
-     * `Content-Length: 0`, so the reason never reaches the client either way
-     * — which leaves the status unable to say which guard spoke, and what it
-     * says able to.
+     * `DAV:grant` left holding nothing falls to whatever reads an entry out of
+     * it. §8.1.5 prints `400 Bad Request` with `Content-Length: 0`, so the
+     * reason never reaches the client either way — which leaves the status
+     * unable to say which guard spoke, and what it says able to.
+     *
+     * **A fourth set stood here until 25.12.2026**, a `DAV:acl` holding
+     * something else, and so did the `DAV:grant` set's own reason: both named
+     * the stranger they had found. Neither does now — the stranger is struck
+     * and the grant is refused for what it is left with. See
+     * {@see AChildNobodyIgnoredTest}.
      *
      * @return iterable<string, array{string, string}>
      */
@@ -427,21 +434,16 @@ final class AnAclMethodNobodyAnsweredTest extends TestCase
             'The body of an ACL request is a DAV:acl.',
         ];
 
-        yield 'a DAV:acl holding something else' => [
-            '<?xml version="1.0" encoding="utf-8" ?><D:acl xmlns:D="DAV:"><D:prop><D:acl/></D:prop></D:acl>',
-            'A DAV:acl holds DAV:ace elements, and this one holds "{DAV:}prop".',
-        ];
-
-        yield 'a DAV:grant holding something else' => [
+        yield 'a DAV:grant holding nothing the production names' => [
             '<?xml version="1.0" encoding="utf-8" ?><D:acl xmlns:D="DAV:"><D:ace>'
             . '<D:principal><D:href>/principals/a</D:href></D:principal>'
             . '<D:grant><D:read/></D:grant></D:ace></D:acl>',
-            'A DAV:grant holds DAV:privilege elements, and this one holds "{DAV:}read".',
+            'A DAV:grant that grants nothing is not an entry.',
         ];
     }
 
     /**
-     * Four bodies, four reasons, one status: the reason is the only thing
+     * Three bodies, three reasons, one status: the reason is the only thing
      * that tells a deployment's log which of the guards refused.
      */
     #[DataProvider('bodiesAndTheReasonTheyAreRefused')]
