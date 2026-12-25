@@ -83,7 +83,9 @@ use PHPUnit\Framework\TestCase;
  *   loud, a wish is a client's and is quietly not granted.
  * - **A wish that is no XML name is not written.** Nothing a client sends can
  *   be one — a parser would not have read the document — so this guards the
- *   library against itself.
+ *   library against itself. No prefix at all is the one spelling that is no
+ *   name and is granted anyway, which {@see ANameWithNoPrefixTest} settled a
+ *   day later.
  *
  * 📌 **Rejected: declaring a namespace at the element that uses it**, so that
  * two items could keep two different prefixes for one namespace. It would meet
@@ -98,12 +100,15 @@ use PHPUnit\Framework\TestCase;
  * Information Item" — least of all a SHOULD. The wish is dropped, the value is
  * kept.
  *
- * ⚠ **Not kept: the absence of a prefix.** An element a client wrote in a
- * default namespace has no [prefix] at all, and preserving that means writing
- * it with none — one namespace of a document would have to become its default,
- * and an attribute in that namespace would then still need a prefix of its
- * own. Measured on 25.12.2026: `<author xmlns="http://example.com/ns">` comes
- * back as `<x090a50:author>`. Chunk P3-03e.
+ * **Kept since 25.12.2026: the absence of a prefix.** An element a client
+ * wrote in a default namespace has no [prefix] at all, and preserving that
+ * means writing it with none. This file measured the gap —
+ * `<author xmlns="http://example.com/ns">` came back as `<x090a50:author>` —
+ * and {@see ANameWithNoPrefixTest} is where it was closed: one namespace of a
+ * document at a time, never one an attribute is in, and never where an element
+ * of the value is in no namespace at all. Two cases of this file went with it,
+ * the one that asserted a default namespace brings no spelling and the empty
+ * spelling of {@see self::everySpellingNobodyMayHave()}.
  */
 #[CoversClass(Element::class)]
 #[CoversClass(Reader::class)]
@@ -254,6 +259,9 @@ final class APrefixTheClientWroteTest extends TestCase
     }
 
     /**
+     * No prefix at all was once on this list and is not on it any more: it is a
+     * spelling a client can write, and one this writer grants.
+     *
      * @return iterable<string, array{string}>
      */
     public static function everySpellingNobodyMayHave(): iterable
@@ -265,8 +273,6 @@ final class APrefixTheClientWroteTest extends TestCase
         yield 'a spelling that is no XML name' => ['1bad'];
 
         yield 'a spelling with a colon in it' => ['a:b'];
-
-        yield 'a spelling of nothing at all' => [''];
     }
 
     public function testANamespaceNobodyNamedKeepsItsDerivedPrefix(): void
@@ -291,17 +297,6 @@ final class APrefixTheClientWroteTest extends TestCase
                 'http://www.w3.org/1999/xhtml' => 'h',
             ],
             $notes->prefixes(),
-        );
-    }
-
-    public function testAnElementInADefaultNamespaceBringsNoPrefixToKeep(): void
-    {
-        $author = (new Reader())->parse('<author xmlns="http://example.com/ns"/>');
-
-        self::assertSame([], $author->prefixes());
-        self::assertSame(
-            '<x090a50:author xmlns:x090a50="http://example.com/ns"/>',
-            $this->written($author),
         );
     }
 
