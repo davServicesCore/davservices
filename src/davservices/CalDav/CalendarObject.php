@@ -79,6 +79,28 @@ final class CalendarObject
     private const UID = 'UID';
 
     /**
+     * The components RFC 5545 makes carry a `UID`: the grammars of §3.6.1,
+     * §3.6.2, §3.6.3 and §3.6.4 each open with `dtstamp / uid` under two
+     * comment lines of their own —
+     *
+     * > ; The following are REQUIRED,
+     * > ; but MUST NOT occur more than once.
+     *
+     * **Written as the kinds that have one rather than the kinds that have
+     * not**, because the list of the latter cannot be finished. §3.6.5 gives
+     * `VTIMEZONE` a `TZID` instead and §3.6.6 gives `VALARM` an `ACTION` and a
+     * `TRIGGER`, which are the memo's other two components — but §3.6's
+     * grammar also admits `x-comp` and `iana-comp`, whose only content is
+     * `1*contentline`, and RFC 4791 §5.3.3 makes a server support them:
+     * "Servers MUST support the use of non-standard components, properties,
+     * and parameters in calendar object resources stored via the PUT method."
+     * A kind nobody has defined yet cannot be named in an exception.
+     *
+     * @var list<string>
+     */
+    private const CARRIES_A_UID = ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY'];
+
+    /**
      * The one iCalendar object this node holds, or null where it holds none.
      */
     public static function of(INode $node): ?Component
@@ -273,42 +295,54 @@ final class CalendarObject
      * the same calendar object resource."
      *
      * So a resource carries exactly one `UID`, which is what R-CAL-07 asks
-     * for. **Not none either**: RFC 5545 §3.6.1 lists `uid` among the
-     * properties that "are REQUIRED, but MUST NOT occur more than once", and
-     * the rule above has nothing to hold on a component without one.
+     * for. **Not none either**, of the kinds that have to have one: RFC 5545
+     * makes `uid` REQUIRED in each of the four {@see self::CARRIES_A_UID}
+     * names, and the rule above has nothing to hold on a component without
+     * one.
      *
      * **A resource of nothing but zones has no `UID` to carry**, because a
      * `VTIMEZONE` has none — §3.6.5 gives it a `TZID` instead — and §5.2.3
-     * licenses such a resource.
+     * licenses such a resource. The same holds of a component this memo never
+     * defined, which RFC 4791 §5.3.3 makes a server support: asking a
+     * `X-ABC-THING` for a `UID` would be asking for a property no grammar
+     * gives it, and refusing what §5.2.3 let the calendar publish.
      *
-     * @throws Forbidden If it holds more than one `UID`, or a component
-     *                   without one
+     * @throws Forbidden If it holds more than one `UID`, or a component of a
+     *                   kind that carries one without one
      */
     private static function mustHoldOneUid(Component $object): void
     {
         $uids = [];
 
         foreach ($object->components() as $component) {
-            if (strcasecmp($component->name(), self::VTIMEZONE) === 0) {
+            $uid = $component->property(self::UID)?->value() ?? '';
+
+            // **Counted wherever there is one**, whatever the kind, because
+            // the sentence below is about components "that have different UID
+            // property values" and says nothing about which kinds they are.
+            if ($uid !== '') {
+                if (!in_array($uid, $uids, true)) {
+                    $uids[] = $uid;
+                }
+
                 continue;
             }
 
-            $uid = $component->property(self::UID)?->value() ?? '';
-
-            if ($uid === '') {
-                throw new Forbidden(
-                    sprintf(
-                        'A %s in a calendar carries a UID (RFC 5545 §3.6.1, RFC 4791 §4.1): '
-                            . 'the CALDAV:valid-calendar-object-resource precondition of §5.3.2.1.',
-                        strtoupper($component->name()),
-                    ),
-                    self::VALID_OBJECT,
-                );
+            // **And asked only of the kinds the memo gives one.** A component
+            // without a `UID` breaks no rule unless RFC 5545 made it carry
+            // one, which {@see self::CARRIES_A_UID} is the list of.
+            if (!in_array(strtoupper($component->name()), self::CARRIES_A_UID, true)) {
+                continue;
             }
 
-            if (!in_array($uid, $uids, true)) {
-                $uids[] = $uid;
-            }
+            throw new Forbidden(
+                sprintf(
+                    'A %s in a calendar carries a UID (RFC 5545 §3.6.1 to §3.6.4, RFC 4791 §4.1): '
+                        . 'the CALDAV:valid-calendar-object-resource precondition of §5.3.2.1.',
+                    strtoupper($component->name()),
+                ),
+                self::VALID_OBJECT,
+            );
         }
 
         if (count($uids) <= 1) {
