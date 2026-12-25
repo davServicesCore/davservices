@@ -13,9 +13,14 @@ declare(strict_types=1);
 
 namespace DavServices\CalDav;
 
+use DavServices\CalDav\Schedule\Inbox;
 use DavServices\Dav\IFile;
 use DavServices\Dav\INode;
+use DavServices\Dav\IResourceType;
+use DavServices\Dav\Tree;
+use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
+use DavServices\Uri\Path;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Reader;
@@ -151,6 +156,94 @@ final class CalendarObject
         }
 
         return $object;
+    }
+
+    /**
+     * The collections whose direct children are calendar object resources,
+     * each named by the memo that says so.
+     *
+     * RFC 4791 §3 for the first: "each calendar collection contains a number
+     * of resources representing calendar objects as its direct child
+     * resource." RFC 6638 §2.2 for the second, in as many words: "Scheduling
+     * Inbox collections MUST only contain calendar object resources that obey
+     * the restrictions specified in iTIP".
+     *
+     * **A scheduling Outbox is not one of them.** §2.1 makes it "the target
+     * for busy time information requests, and to manage privileges that apply
+     * to outgoing scheduling requests", and no sentence there says its
+     * children are calendar object resources — so it is left out rather than
+     * added for symmetry.
+     *
+     * @var list<string>
+     */
+    private const HOLDS_OBJECTS = [Calendar::CALENDAR, Inbox::INBOX];
+
+    /**
+     * **Whether a collection holds calendar object resources as its direct
+     * children**, asked of whatever a deployment published rather than of this
+     * library's own classes: a backend that answers `CALDAV:calendar` in its
+     * `DAV:resourcetype` has said so as plainly as {@see Calendar} does.
+     */
+    public static function containsCalendarObjects(INode $node): bool
+    {
+        if (!$node instanceof IResourceType) {
+            return false;
+        }
+
+        foreach ($node->resourceTypes() as $type) {
+            if (in_array($type, self::HOLDS_OBJECTS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * **Whether anything above a path holds calendar object resources**, which
+     * is what makes the thing at it one at all.
+     *
+     * §7.2 forbids a report considering anything else: "servers MUST only
+     * consider calendar object resources contained in calendar collections that
+     * are targeted by the REPORT request". A file loose in a folder that no
+     * calendar holds is therefore not a match a filter rejected — it is not a
+     * candidate, and §7.8 says the same from the other side, searching "for
+     * all calendar object resources that match a specified filter".
+     *
+     * 📌 **Anywhere above, not the direct collection alone**, and that is
+     * §4.2 restriction (b)'s own doing: a calendar may hold "collections that
+     * are not calendar collections", and of those the memo says "This
+     * specification does not define how collections contained in a calendar
+     * collection are used or how they relate to any calendar object resources
+     * contained in the calendar collection." Where a memo says in as many words
+     * that it defines nothing, there is nothing to obey, and the narrower
+     * reading would have been this library inventing a restriction and
+     * silently dropping what deployments already store. §7.9 points the same
+     * way for the hrefs of a `calendar-multiget`, which "MAY refer to calendar
+     * object resources at any depth within the collection".
+     *
+     * **A path whose collections are not there is in none**, which is the
+     * honest answer rather than an error: a report that fell over on a href
+     * pointing nowhere would say nothing about the calendars it was asked
+     * about.
+     */
+    public static function standsInACollectionOfThem(Tree $tree, string $path): bool
+    {
+        [$collection] = Path::split($path);
+
+        while ($collection !== '') {
+            try {
+                if (self::containsCalendarObjects($tree->node($collection))) {
+                    return true;
+                }
+            } catch (DavException) {
+                return false;
+            }
+
+            [$collection] = Path::split($collection);
+        }
+
+        return false;
     }
 
     /**
