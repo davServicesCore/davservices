@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Xml;
 
+use InvalidArgumentException;
 use XMLWriter;
 
 /**
@@ -38,12 +39,69 @@ final class Writer
     public const DEFAULT_PREFIXES = ['DAV:' => 'd'];
 
     /**
+     * The two namespaces that are nobody's to name.
+     *
+     * "Namespaces in XML 1.0" §3, under "Reserved Prefixes and Namespace
+     * Names": `xml` is bound to the first of them by definition and "MUST NOT
+     * be bound to any other namespace name", while "Other prefixes MUST NOT be
+     * bound to this namespace name"; `xmlns` is bound to the second, which
+     * "MUST NOT be declared" at all. RFC 4918 §8.2 makes both this server's
+     * business, because "All XML used in either requests or responses MUST be,
+     * at minimum, well formed and use namespaces correctly".
+     */
+    private const RESERVED = [
+        'http://www.w3.org/XML/1998/namespace' => 'xml',
+        self::XMLNS => 'xmlns',
+    ];
+
+    /** The second of them, named on its own because an element may not be in it. */
+    private const XMLNS = 'http://www.w3.org/2000/xmlns/';
+
+    /** @var array<string, string> */
+    private readonly array $prefixes;
+
+    /**
      * @param array<string, string> $prefixes Namespace URI => the prefix to
      *                                        write it with. A namespace that
-     *                                        is not named here is given one.
+     *                                        is not named here is given one,
+     *                                        and the two in {@see self::RESERVED}
+     *                                        keep theirs whatever is named
+     *
+     * @throws InvalidArgumentException If the map would bind a reserved prefix
+     *                                  to another namespace, or a reserved
+     *                                  namespace to another prefix
      */
-    public function __construct(private readonly array $prefixes = self::DEFAULT_PREFIXES)
+    public function __construct(array $prefixes = self::DEFAULT_PREFIXES)
     {
+        foreach ($prefixes as $namespace => $prefix) {
+            // **Said here rather than ignored later.** A writer that took the
+            // map and then quietly wrote something else would hide the one
+            // thing the deployment wanted to know.
+            $spokenFor = array_search($prefix, self::RESERVED, true);
+
+            if ($spokenFor !== false && $spokenFor !== $namespace) {
+                throw new InvalidArgumentException(sprintf(
+                    '"%s" is the prefix of "%s" and may be bound to nothing else.',
+                    $prefix,
+                    $spokenFor,
+                ));
+            }
+
+            $written = self::RESERVED[$namespace] ?? $prefix;
+
+            if ($written !== $prefix) {
+                throw new InvalidArgumentException(sprintf(
+                    '"%s" is written with "%s" and with no other prefix.',
+                    $namespace,
+                    $written,
+                ));
+            }
+        }
+
+        // **The reservation belongs in the map**, not in a second lookup
+        // beside it: the two namespaces are then written like any other, and
+        // what the map says about them has just been held to the memo.
+        $this->prefixes = $prefixes + self::RESERVED;
     }
 
     /**
@@ -93,10 +151,23 @@ final class Writer
      */
     private function writeElement(XMLWriter $writer, Element $element, array $declare): void
     {
+        // **"Element names MUST NOT have the prefix xmlns"** (§3 again), and
+        // that namespace has no other prefix to offer — so there is nothing
+        // legal to write. No client can ask for this: a namespace declaration
+        // is not an element and {@see Reader} never hands one back.
+        if (self::namespaceOf($element->name()) === self::XMLNS) {
+            throw new InvalidArgumentException(sprintf('"%s" is no name an element may have.', $element->name()));
+        }
+
         $writer->startElement($this->qualified($element->name()));
 
         foreach ($declare as $namespace) {
-            $writer->writeAttribute('xmlns:' . $this->prefixOf($namespace), $namespace);
+            // **A reserved namespace is not declared.** `xml` need not be
+            // — "MAY, but need not, be declared" — and `xmlns` must not be,
+            // so neither is: one rule, and the only one right for both.
+            if (!isset(self::RESERVED[$namespace])) {
+                $writer->writeAttribute('xmlns:' . $this->prefixOf($namespace), $namespace);
+            }
         }
 
         foreach ($element->attributes() as $name => $value) {
