@@ -16,6 +16,7 @@ namespace DavServices\Plugin;
 use Closure;
 use DateTimeImmutable;
 use DavServices\Backend\ILockBackend;
+use DavServices\Dav\Event\AccessControlChanging;
 use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\AfterCopy;
 use DavServices\Dav\Event\AfterCreateFile;
@@ -172,6 +173,7 @@ final class Locks
 
         $events->on(BeforeMove::class, $this->refuseAMoveThatIsHeld(...));
         $events->on(PropertiesChanging::class, $this->refuseAPropertyChangeOnAHeldPath(...));
+        $events->on(AccessControlChanging::class, $this->refuseAnAclRequestOnAHeldPath(...));
 
         // **And the seams that say something has gone.** RFC 4918 §9.6 and
         // §6.1's eighth statement: a lock whose root has been unmapped is
@@ -460,6 +462,36 @@ final class Locks
     }
 
     /**
+     * **RFC 3744 §7.5: a lock holds the access control list as well.**
+     *
+     * > A lock on a resource ensures that only the lock owner can modify ACEs
+     * > that are not inherited and not protected (these are the only ACEs that
+     * > a client can modify with an ACL request).
+     *
+     * An `ACL` request passes through none of the seams above — it writes
+     * neither content nor properties and binds nothing — so
+     * {@see AccessControlChanging} is the one it raises, and this is what
+     * hears it.
+     *
+     * 📌 **Only what holds the path, not what is held below it**, which is
+     * where this parts company with every write seam above. §8.1 says an
+     * `ACL` invocation "modifies all non-inherited and non-protected ACEs in
+     * a resource's access control list" — one resource, the one the
+     * Request-URI names — so a lock on a member is not in the way. The
+     * section's second sentence settles the one case that looks like it
+     * might be: a list written on a collection reaches its members through
+     * the entries they inherit, and "A lock does not protect inherited or
+     * protected ACEs, since a client cannot modify them with an ACL request
+     * on that resource."
+     *
+     * @throws Locked If something holds it that this request did not name
+     */
+    public function refuseAnAclRequestOnAHeldPath(AccessControlChanging $event): void
+    {
+        $this->refuseUnlessSubmitted($this->locks->locksOn($event->path(), ($this->now)()));
+    }
+
+    /**
      * **RFC 4918 §9.6: a lock does not outlive the resource it was taken on.**
      *
      * > A server processing a successful DELETE request: MUST destroy locks
@@ -573,7 +605,22 @@ final class Locks
         // only about the path would let a `COPY` wipe out a resource somebody
         // was told was held. For a file the second question costs a query and
         // finds nothing, which is a cheaper price than the rule it keeps.
-        $held = [...$this->locks->locksOn($path, $now), ...$this->locks->locksBelow($path, $now)];
+        $this->refuseUnlessSubmitted([
+            ...$this->locks->locksOn($path, $now),
+            ...$this->locks->locksBelow($path, $now),
+        ]);
+    }
+
+    /**
+     * The same refusal for a caller that has asked its own question about
+     * which locks are in the way.
+     *
+     * @param list<LockInfo> $held
+     *
+     * @throws Locked If one of them was not named by this request
+     */
+    private function refuseUnlessSubmitted(array $held): void
+    {
         $submitted = self::tokensIn($this->request?->headers()->first('If'));
 
         foreach ($held as $lock) {

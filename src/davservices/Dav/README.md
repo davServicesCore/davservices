@@ -45,6 +45,7 @@ may ask of a node; the `Tree` is the only thing that turns a path into one.
 | `Precondition\ResourceState` | What a client could have known about one resource: its tokens and its tag |
 | `Event\StateTokensRequested` | Where a plugin says which tokens a resource is in the state of |
 | `Event\CurrentPrincipalRequested` | The one question about who is asking, and the one place to answer it |
+| `Event\AccessControlChanging` | Raised by the `ACL` method before a list is written; it lives here, not with that method, so that a plugin of this layer can hear it without knowing the layer above — the same reason `Event\PrivilegeNeeded` does |
 | `Event\ListingMembers` | Raised with the paths about to be named at once — a listing, or the hrefs a report would expand; a listener may conceal some |
 | `Locks\LockInfo` | One write lock: what it reaches, and when it ends |
 | `Cards\AddressBookInfo` | One address book collection: its name, display name and description |
