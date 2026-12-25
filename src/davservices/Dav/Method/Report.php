@@ -80,6 +80,14 @@ final class Report
     /** @var array<string, Closure(Request, Element): Response> */
     private array $reports = [];
 
+    /**
+     * The privileges that reach a report of this server where `DAV:read` is
+     * not granted, as {@see self::on()} was told them.
+     *
+     * @var list<string>
+     */
+    private array $alsoReachedBy = [];
+
     public function __construct(private readonly Server $server)
     {
     }
@@ -87,15 +95,51 @@ final class Report
     /**
      * Takes a report, by the name a client asks for it under.
      *
+     * **A report may be reachable without `DAV:read`**, and this is where it
+     * says so. RFC 4791 Appendix A, which that memo marks Normative, extends
+     * RFC 3744's method privilege table with one line for this method:
+     *
+     * > REPORT | DAV:read or CALDAV:read-free-busy (on all referenced
+     * > resources)
+     *
+     * The privilege is taken as a **value** rather than as a name this
+     * directory knows, because the memo that defines it sits two layers up.
+     * What is kept here is the question an access control plugin asks before
+     * the body is read: which privileges reach any report at all. Which
+     * privilege reaches *this* report is a question for the report, after
+     * the body has named it.
+     *
      * @param string $name As `{namespace}localname`
      * @param callable(Request, Element): Response $report What answers it,
      *                                                     given the request
      *                                                     and the element the
      *                                                     client sent
+     * @param string|null $reachedBy A privilege that reaches this report
+     *                               where `DAV:read` is not granted
      */
-    public function on(string $name, callable $report): void
+    public function on(string $name, callable $report, ?string $reachedBy = null): void
     {
         $this->reports[$name] = $report(...);
+
+        if ($reachedBy !== null && !in_array($reachedBy, $this->alsoReachedBy, true)) {
+            $this->alsoReachedBy[] = $reachedBy;
+        }
+    }
+
+    /**
+     * The privileges that reach some report of this server besides
+     * `DAV:read`.
+     *
+     * **Nothing here says which report.** A guard that runs before the body
+     * is read cannot know, and refusing on the strongest of them would refuse
+     * a request the memo expects to work; the narrower question belongs to
+     * the report that was named.
+     *
+     * @return list<string>
+     */
+    public function alsoReachedBy(): array
+    {
+        return $this->alsoReachedBy;
     }
 
     /**

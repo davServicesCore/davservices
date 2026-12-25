@@ -298,7 +298,6 @@ final class Acl
         // privileges listed, if denied, MUST cause access to be denied."
         'OPTIONS' => '{DAV:}read',
         'PROPFIND' => '{DAV:}read',
-        'REPORT' => '{DAV:}read',
         // A `COPY` reads its source — that is what its request target is —
         // and writes somewhere else; the writing half is asked for at the
         // bind seam (RFC 3744 §7.2). A `MOVE` is **not** here: it carries the
@@ -313,6 +312,32 @@ final class Acl
      * for what it needs and why `UNLOCK` needs nothing.
      */
     private const TAKING_A_LOCK = 'LOCK';
+
+    /**
+     * And `REPORT`, which is the one reading method whose privilege is not
+     * `DAV:read` alone.
+     *
+     * RFC 4791 Appendix A, marked Normative in that memo, extends RFC 3744's
+     * method privilege table with one line for it:
+     *
+     * > REPORT | DAV:read or CALDAV:read-free-busy (on all referenced
+     * > resources)
+     *
+     * **"or"**, so this plugin asks whether the client holds `DAV:read` or
+     * any privilege a registered report said reaches it
+     * ({@see \DavServices\Dav\Method\Report::alsoReachedBy()}), and nothing
+     * here names a privilege of a memo two layers up.
+     *
+     * 📌 **Asked here all the same, before the body is read.** RFC 4918 §8.1
+     * wants authorisation errors first, and a client holding none of them is
+     * refused where every other reading method is refused. What this cannot
+     * decide is which report was asked for — that is a narrower question, and
+     * §6.1.1's own answer to it is that the privilege "controls which calendar
+     * collections, regular collections, and calendar object resources are
+     * examined", which is a question about members rather than about the
+     * method.
+     */
+    private const READING_A_REPORT = 'REPORT';
 
     /**
      * And `ACL`, which writes the one property no write seam of this library
@@ -388,6 +413,12 @@ final class Acl
     }
 
     /**
+     * What a `REPORT` can be reached by, asked of this rather than kept here,
+     * for the reason {@see self::register()} gives.
+     */
+    private ?Report $report = null;
+
+    /**
      * Switches the five properties on, the compliance class that tells a
      * client to ask for them, and the five reports that class stands for.
      *
@@ -401,6 +432,12 @@ final class Acl
      */
     public function register(Report $report): void
     {
+        // **Kept, not only used.** The guard on `REPORT` asks it which
+        // privileges reach a report of this server, and it asks at request
+        // time rather than here, so that a plugin registered after this one
+        // still has its answer counted.
+        $this->report = $report;
+
         $events = $this->server->events();
 
         $events->on(BeforeMethod::class, $this->guardTheRequest(...), self::BEFORE_EVERY_OTHER_GUARD);
@@ -554,6 +591,12 @@ final class Acl
             return;
         }
 
+        if ($method === self::READING_A_REPORT) {
+            $this->guardAReport($this->server->path($event->request()));
+
+            return;
+        }
+
         $needed = self::READING[$method] ?? null;
 
         if ($needed !== null) {
@@ -588,6 +631,40 @@ final class Acl
         if ($method === self::CHANGING_THE_LIST) {
             $this->refuseUnlessAllowed($this->server->path($event->request()), self::WRITING_THE_LIST);
         }
+    }
+
+    /**
+     * **RFC 4791 Appendix A's "or", asked before the body is read.**
+     *
+     * The privileges a report can be reached by are whatever a registered
+     * report said, and `DAV:read` is always one of them: RFC 3744 Appendix B
+     * pairs `REPORT` with it, and §6.1.1 of the CalDAV memo has its own
+     * privilege "aggregated in the DAV:read privilege", so whoever holds the
+     * one holds the other.
+     *
+     * **The refusal names `DAV:read`**, which is the privilege RFC 3744's own
+     * table gives this method: §7.1.1's `DAV:need-privileges` says what the
+     * client lacked, and naming a privilege of another memo would say that
+     * the server grants reports by it on this resource, which it may not.
+     *
+     * @throws Forbidden If the client holds none of them
+     */
+    private function guardAReport(string $path): void
+    {
+        $held = $this->heldOn($path);
+
+        // **No branch for the report being absent**, and none is needed: a
+        // server that has none answers no report at all, so `DAV:read` alone
+        // is the whole truth about what can reach one. The property is
+        // nullable because {@see self::register()} is where the report
+        // arrives and {@see self::guardTheRequest()} can be asked without it.
+        foreach (['{DAV:}read', ...($this->report?->alsoReachedBy() ?? [])] as $reaches) {
+            if ($held->has($reaches)) {
+                return;
+            }
+        }
+
+        throw $this->refusalToRead($path, '{DAV:}read');
     }
 
     /**
@@ -763,8 +840,18 @@ final class Acl
      */
     public function concealWhatMayNotBeRead(ListingMembers $event): void
     {
+        // **And the privilege the listing names where it has one.** RFC 4791
+        // §6.1.1 has `CALDAV:read-free-busy` control "which calendar
+        // collections, regular collections, and calendar object resources are
+        // examined when a CALDAV:free-busy-query REPORT request is processed",
+        // so for that one answer a member is reached by a privilege weaker
+        // than `DAV:read`. Whoever holds `DAV:read` holds it too — the same
+        // section has it "aggregated in the DAV:read privilege" — so asking
+        // for the weaker one asks for both.
+        $reaches = $event->reachedBy() ?? '{DAV:}read';
+
         foreach ($this->heldOnEach($event->members()) as $path => $held) {
-            if (!$held->has('{DAV:}read')) {
+            if (!$held->has($reaches)) {
                 $event->conceal($path);
             }
         }
