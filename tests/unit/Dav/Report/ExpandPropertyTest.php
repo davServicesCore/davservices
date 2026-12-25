@@ -226,10 +226,14 @@ final class ExpandPropertyTest extends TestCase
     }
 
     /**
-     * **Text that stands beside the hrefs stays.** Replacing an href does not
-     * make the rest of the value disappear — a property is whatever its
-     * owner put in it, and a report that quietly dropped the words around the
-     * links would be handing back a different property.
+     * **Text that stands beside the hrefs stays, and stays where it was.**
+     * Replacing an href does not make the rest of the value disappear — a
+     * property is whatever its owner put in it, and a report that quietly
+     * dropped the words around the links would be handing back a different
+     * property. The words before and after the link are asserted on both
+     * sides of it, because a report that kept every word and put them all in
+     * front would pass a case that only looked for them: RFC 4918 §4.3
+     * preserves "[children] of type element or character" as one list.
      */
     public function testKeepsTextThatStandsBesideTheHrefs(): void
     {
@@ -238,7 +242,8 @@ final class ExpandPropertyTest extends TestCase
             . '<D:property name="displayname"/></D:property>',
         ))->body();
 
-        self::assertStringContainsString('see also', $body);
+        self::assertStringContainsString('see also<d:response>', $body);
+        self::assertStringContainsString('</d:response> and nobody else', $body);
         self::assertStringContainsString('<d:displayname>Administrators</d:displayname>', $body);
     }
 
@@ -626,6 +631,7 @@ final class ExpandPropertyTest extends TestCase
 
         $note->appendText('see also');
         $note->append(self::href('/principals/admins'));
+        $note->appendText(' and nobody else');
 
         return $note;
     }

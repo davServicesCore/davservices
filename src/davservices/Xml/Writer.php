@@ -174,12 +174,19 @@ final class Writer
             $writer->writeAttribute($this->qualified($name), $value);
         }
 
-        if ($element->text() !== '') {
-            $writer->text($element->text());
-        }
+        // **One list, in the order it arrived.** RFC 4918 §4.3 preserves
+        // "[children] of type element or character" on every element of a
+        // value, and in the Infoset those stand side by side: writing the
+        // characters first and the elements after would hand back every part
+        // of §4.3.1's example and none of its sentence.
+        foreach ($element->content() as $part) {
+            if ($part instanceof Element) {
+                $this->writeElement($writer, $part, []);
 
-        foreach ($element->children() as $child) {
-            $this->writeElement($writer, $child, []);
+                continue;
+            }
+
+            $writer->text($part);
         }
 
         $writer->endElement();
