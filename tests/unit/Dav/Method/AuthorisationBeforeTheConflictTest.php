@@ -30,6 +30,7 @@ use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
 use DavServices\Tests\Unit\Backend\MemoryLockBackend;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
+use DavServices\Xml\Reader;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -194,7 +195,7 @@ final class AuthorisationBeforeTheConflictTest extends TestCase
             'opaquelocktoken:somebody-else',
             LockScope::Exclusive,
             true,
-            '<D:href>/principals/bob</D:href>',
+            (new Reader())->parse('<D:owner xmlns:D="DAV:"><D:href>/principals/bob</D:href></D:owner>'),
             new DateTimeImmutable('+1 hour'),
         ));
 

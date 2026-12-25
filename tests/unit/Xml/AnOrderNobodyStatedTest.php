@@ -147,7 +147,8 @@ final class AnOrderNobodyStatedTest extends TestCase
         $owner = $asked->owner();
 
         self::assertInstanceOf(Element::class, $owner);
-        self::assertSame('/principals/alice', $owner->text());
+        self::assertSame('{DAV:}owner', $owner->name());
+        self::assertSame('/principals/alice', $owner->child('{DAV:}href')?->text());
     }
 
     /**

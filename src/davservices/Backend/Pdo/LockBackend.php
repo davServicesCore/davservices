@@ -271,26 +271,18 @@ final class LockBackend implements ILockBackend
 
     /**
      * The owner goes into its column as the document the client sent, because
-     * a column holds text and RFC 4918 §14.17 allows any XML at all.
+     * a column holds text and RFC 4918 §14.17 allows any XML at all — and
+     * the `DAV:owner` element itself is the value that section forbids
+     * altering, so it is written whole and read back whole.
      */
-    private function ownerAsText(Element|string|null $owner): ?string
+    private function ownerAsText(?Element $owner): ?string
     {
-        if ($owner === null) {
-            return null;
-        }
-
-        $held = new Element('{DAV:}owner');
-
-        $owner instanceof Element ? $held->append($owner) : $held->appendText($owner);
-
-        return (new Writer())->write($held);
+        return $owner === null ? null : (new Writer())->write($owner);
     }
 
-    private function ownerFromText(string $text): Element|string
+    private function ownerFromText(string $text): Element
     {
-        $held = (new Reader())->parse($text);
-
-        return $held->children()[0] ?? $held->text();
+        return (new Reader())->parse($text);
     }
 
     /**

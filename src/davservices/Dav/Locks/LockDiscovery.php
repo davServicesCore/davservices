@@ -114,18 +114,18 @@ final class LockDiscovery
      * as it went in, and a lock nobody claimed carries no owner at all —
      * an empty element would say that somebody sent nothing, which is a
      * different thing from not having been asked.
+     *
+     * **The element is the value**, so it is handed on rather than rebuilt:
+     * anything built here would be built from a part of what arrived, and the
+     * section forbids the server to alter the value at all.
      */
-    private static function appendOwner(Element $active, Element|string|null $owner): void
+    private static function appendOwner(Element $active, ?Element $owner): void
     {
         if ($owner === null) {
             return;
         }
 
-        $held = new Element('{DAV:}owner');
-
-        $owner instanceof Element ? $held->append($owner) : $held->appendText($owner);
-
-        $active->append($held);
+        $active->append($owner);
     }
 
     private static function holding(string $name, string $child): Element

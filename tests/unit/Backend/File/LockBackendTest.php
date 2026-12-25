@@ -115,9 +115,23 @@ final class LockBackendTest extends LockBackendContract
      */
     public function testAnOwnerOfXmlComesBackAsItWentIn(): void
     {
-        $owner = new Element('{DAV:}href');
+        $backend = $this->backend();
 
-        $owner->appendText('/principals/alice');
+        $backend->set($this->lockOwnedBy($this->ownerHolding('/principals/alice')));
+
+        $found = $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner();
+
+        self::assertInstanceOf(Element::class, $found);
+        self::assertSame('{DAV:}owner', $found->name());
+        self::assertSame(['{DAV:}href'], $found->childNames());
+        self::assertSame('/principals/alice', $found->child('{DAV:}href')?->text());
+    }
+
+    public function testAnOwnerOfPlainTextKeepsThatTextInsideTheElement(): void
+    {
+        $owner = new Element('{DAV:}owner');
+
+        $owner->appendText('Alice');
 
         $backend = $this->backend();
 
@@ -126,17 +140,7 @@ final class LockBackendTest extends LockBackendContract
         $found = $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner();
 
         self::assertInstanceOf(Element::class, $found);
-        self::assertSame('{DAV:}href', $found->name());
-        self::assertSame('/principals/alice', $found->text());
-    }
-
-    public function testAnOwnerOfPlainTextComesBackAsText(): void
-    {
-        $backend = $this->backend();
-
-        $backend->set($this->lockOwnedBy('Alice'));
-
-        self::assertSame('Alice', $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner());
+        self::assertSame('Alice', $found->text());
     }
 
     /**
@@ -176,9 +180,7 @@ final class LockBackendTest extends LockBackendContract
      */
     public function testWritesSomethingAPersonCanRead(): void
     {
-        $owner = new Element('{DAV:}href');
-
-        $owner->appendText('/principals/alice');
+        $owner = $this->ownerHolding('/principals/alice');
 
         $this->backend()->set($this->lockOwnedBy($owner));
 
@@ -187,7 +189,8 @@ final class LockBackendTest extends LockBackendContract
         self::assertIsString($written);
         self::assertStringContainsString('<l:lock', $written);
         self::assertStringContainsString('xmlns:l="https://dav.services/locks"', $written);
-        self::assertStringContainsString('<l:owner>', $written);
+        self::assertStringContainsString('xmlns:d="DAV:"', $written);
+        self::assertStringContainsString('<d:owner><d:href>/principals/alice</d:href></d:owner>', $written);
         self::assertStringContainsString('calendars/work.ics', $written);
         self::assertStringContainsString('opaquelocktoken:one', $written);
     }
@@ -261,7 +264,24 @@ final class LockBackendTest extends LockBackendContract
         return new LockBackend($this->directory);
     }
 
-    private function lockOwnedBy(Element|string|null $owner): LockInfo
+    /**
+     * A `DAV:owner` holding one `DAV:href`, which is the shape §14.17 asks a
+     * client for: "if clients have URI-formatted contact information for the
+     * lock creator suitable for user display, then clients SHOULD put those
+     * URIs in 'href' child elements of the 'owner' element".
+     */
+    private function ownerHolding(string $href): Element
+    {
+        $owner = new Element('{DAV:}owner');
+        $child = new Element('{DAV:}href');
+
+        $child->appendText($href);
+        $owner->append($child);
+
+        return $owner;
+    }
+
+    private function lockOwnedBy(?Element $owner): LockInfo
     {
         return new LockInfo(
             'calendars/work.ics',

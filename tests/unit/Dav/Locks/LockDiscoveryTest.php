@@ -139,9 +139,11 @@ final class LockDiscoveryTest extends TestCase
      */
     public function testHandsTheOwnerBackAsItWasSent(): void
     {
-        $owner = new Element('{DAV:}href');
+        $owner = new Element('{DAV:}owner');
+        $href = new Element('{DAV:}href');
 
-        $owner->appendText('/principals/alice');
+        $href->appendText('/principals/alice');
+        $owner->append($href);
 
         $written = $this->written([$this->lock(owner: $owner)]);
 
@@ -150,7 +152,11 @@ final class LockDiscoveryTest extends TestCase
 
     public function testHandsBackAnOwnerThatIsPlainText(): void
     {
-        $written = $this->written([$this->lock(owner: 'Alice')]);
+        $owner = new Element('{DAV:}owner');
+
+        $owner->appendText('Alice');
+
+        $written = $this->written([$this->lock(owner: $owner)]);
 
         self::assertStringContainsString('<d:owner>Alice</d:owner>', $written);
     }
@@ -229,7 +235,7 @@ final class LockDiscoveryTest extends TestCase
         LockScope $scope = LockScope::Exclusive,
         string $token = 'opaquelocktoken:abc',
         ?string $until = '2026-09-21 13:00:00',
-        Element|string|null $owner = null,
+        ?Element $owner = null,
     ): LockInfo {
         return new LockInfo(
             'calendars/work.ics',
