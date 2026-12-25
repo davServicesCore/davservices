@@ -329,8 +329,20 @@ of XML elements." Seit dem 24.12.2026 arbeiten die sechs Leser von §9.6,
 25.12.2026 ebenso die vier CardDAV-Gegenstücke zu RFC 6352 §10.4, §10.5,
 §10.5.1 und §10.5.2 — dort steht die Erlaubnis im Memo selbst, ohne Verweis:
 „Extension elements (elements not already defined as valid child elements) may
-be added anywhere, except when explicitly stated otherwise." Drei Stellen in
-`Acl\Method\Acl` arbeiten noch nicht so.
+be added anywhere, except when explicitly stated otherwise." Und seit dem
+25.12.2026 auch die `ACL`-Methode selbst, die RFC 3744 §10 die Regel mit
+Abschnittsnummer abverlangt.
+
+**Nicht überall wird gestrichen, und RFC 4918 §17 sagt wo nicht.** Der Abschnitt
+unterscheidet die Inhaltsmodelle: „For element type definitions of "ANY", the
+normative text definition for that element defines what can be in it and what
+that means" — gegenüber „For other element type definitions, including "EMPTY",
+extension elements MAY be added". In einem `DAV:privilege` (`ANY`) ist deshalb
+nichts unerwartet: jedes Element dort ist der Name eines Rechts, und ein
+unbekannter Name wird als unbekanntes Recht beantwortet, nicht weggestrichen.
+Was nach dem Streichen übrig ist, beurteilt weiterhin das Fragment — „With DTD
+validation relaxed by the rules above, the constraints described by the DTD
+fragments are normative."
 
 | Frage | Fundstelle in RFC 5545 |
 |---|---|
