@@ -27,6 +27,7 @@ use DavServices\Http\Response;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
 use DavServices\Xml\Element;
+use DavServices\Xml\Reader;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -495,6 +496,41 @@ final class ExpandPropertyTest extends TestCase
 
         self::assertSame(207, $response->status());
         self::assertStringContainsString('<d:displayname>Administrators</d:displayname>', (string) $response->body());
+    }
+
+    /**
+     * **And the spelling a value arrived under comes with it.** RFC 4918 §4.3
+     * asks a server to preserve "[prefix]" "for any Information Item in the
+     * value" with a SHOULD, and this report is the one place that builds a
+     * value again rather than handing the stored one on. The note below
+     * arrives in a default namespace, which has no prefix at all to keep —
+     * the Information Set gives such a name a `[prefix]` of "no value" — so
+     * it is written back with none.
+     */
+    public function testAValueKeepsTheSpellingItArrivedUnder(): void
+    {
+        $root = $this->tree();
+
+        $this->personIn($root, 'alice')->withProperty(self::NOTE, (new Reader())->parse(
+            '<note xmlns="https://dav.services/test">see <D:href xmlns:D="DAV:">/principals/staff</D:href></note>',
+        ));
+
+        $body = (string) $this->expand(
+            '<D:expand-property xmlns:D="DAV:">'
+            . '<D:property name="note" namespace="https://dav.services/test">'
+            . '<D:property name="displayname"/>'
+            . '</D:property>'
+            . '</D:expand-property>',
+            $this->serverFor($root),
+        )->body();
+
+        self::assertStringContainsString(
+            '<d:multistatus xmlns:d="DAV:" xmlns="https://dav.services/test">',
+            $body,
+            'the namespace the note arrived bare in is the default of this document',
+        );
+        self::assertStringContainsString('<note>see <d:response>', $body, 'so the note itself carries no prefix');
+        self::assertStringContainsString('<d:displayname>Staff</d:displayname>', $body);
     }
 
     private function asking(string $property): string

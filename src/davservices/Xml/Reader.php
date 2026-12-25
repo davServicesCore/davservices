@@ -424,11 +424,14 @@ final class Reader
      * where {@see Writer} can spell the namespace the same way again and
      * nothing that decides anything can reach it (R-XML-03).
      *
-     * A name in no namespace has no spelling to keep, and neither has one in a
-     * default namespace: of that one the Information Set says "If the name is
-     * unprefixed, this property has no value". A namespace declaration is not
-     * an item of the value either — it is what gives the names around it their
-     * meaning — so it is passed over as it is in {@see attributesOf()}.
+     * A name in no namespace has no spelling to keep. A name in a **default**
+     * namespace has one, and it is the empty string: the Information Set says
+     * of such a name that its `[prefix]` "has no value", and that no value is
+     * "distinct from each other and from all other values", so a server that
+     * puts a prefix in front of it has changed the item rather than kept it.
+     * A namespace declaration is not an item of the value either — it is what
+     * gives the names around it their meaning — so it is passed over as it is
+     * in {@see attributesOf()}.
      *
      * @return array<string, string>
      */
@@ -466,11 +469,19 @@ final class Reader
      */
     private static function spellingOf(XMLReader $reader, array $prefixes): array
     {
-        if ($reader->prefix === '' || $reader->namespaceURI === '') {
+        if ($reader->namespaceURI === '') {
             return $prefixes;
         }
 
-        $prefixes[$reader->namespaceURI] ??= $reader->prefix;
+        // **A spelling beats none, and the first spelling beats a second.** An
+        // attribute is in a namespace only through a prefix — "The namespace
+        // name for an unprefixed attribute name always has no value" — so
+        // where one item of an element writes a namespace bare and another
+        // writes it with a prefix, the prefix is the only spelling of the two
+        // that can carry both names.
+        if (($prefixes[$reader->namespaceURI] ?? '') === '') {
+            $prefixes[$reader->namespaceURI] = $reader->prefix;
+        }
 
         return $prefixes;
     }

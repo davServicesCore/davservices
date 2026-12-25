@@ -19,7 +19,7 @@ use XMLWriter;
 /**
  * Writes an element tree out as the XML a client receives.
  *
- * Three things this class is careful about.
+ * Four things this class is careful about.
  *
  * **Everything is escaped.** A display name a user chose, a path with an
  * ampersand in it, a message from a backend — all of it goes out inside XML
@@ -41,6 +41,15 @@ use XMLWriter;
  * with a MUST — so what a deployment named, what another namespace of the
  * document already has, and the two names of {@see self::RESERVED} are not a
  * wish's to take.
+ *
+ * **And no prefix at all is a spelling too.** It is the one a document can
+ * hold only once — a default namespace declaration at the root is in force
+ * everywhere under it — so the first namespace to ask for it that nobody
+ * wrote a prefix for is written that way and the rest are not. A namespace
+ * with an attribute in it never asks, and a document with an element in no
+ * namespace has none to give: see {@see self::bareIn()} and
+ * {@see self::everyElementIsNamespaced()} for why each of those is a MUST
+ * rather than a nicety.
  */
 final class Writer
 {
@@ -126,32 +135,43 @@ final class Writer
         $writer->openMemory();
         $writer->startDocument('1.0', 'UTF-8');
 
-        $wishes = self::wishesIn($root);
+        $met = self::namespacesOf($root);
+        $wishes = self::wishesIn($met);
+        $bare = self::everyElementIsNamespaced($root) ? self::bareIn($met) : [];
 
-        $this->writeElement($writer, $root, $this->spellingFrom($wishes), array_keys($wishes));
+        $this->writeElement($writer, $root, $this->spellingFrom($wishes, $bare), array_keys($wishes));
 
         return $writer->outputMemory();
     }
 
     /**
      * Every namespace the tree uses, elements and attributes alike, each paired
-     * with the prefix that item arrived under, in the order they are met.
+     * with the spelling that item arrived under, in the order they are met.
+     *
+     * The spelling is a prefix, or the empty string where the item was written
+     * with no prefix at all, or **null** where the item carries no spelling —
+     * which is every element this library built rather than read.
      *
      * A namespace turns up once per item that uses it, not once per document:
-     * {@see wishesIn()} is what folds them together.
+     * {@see wishesIn()} and {@see bareIn()} are what fold them together.
      *
-     * @return list<array{string, string}>
+     * Each pair says last whether it came off an attribute rather than off the
+     * element's own name, which {@see bareIn()} is what asks.
+     *
+     * @return list<array{string, ?string, bool}>
      */
     private static function namespacesOf(Element $element): array
     {
         $prefixes = $element->prefixes();
         $met = [];
 
-        foreach ([$element->name(), ...array_keys($element->attributes())] as $name) {
+        // **The element's own name is the first of these**, which is what the
+        // position is asked about: everything after it is an attribute.
+        foreach ([$element->name(), ...array_keys($element->attributes())] as $position => $name) {
             $namespace = self::namespaceOf($name);
 
             if ($namespace !== '') {
-                $met[] = [$namespace, $prefixes[$namespace] ?? ''];
+                $met[] = [$namespace, $prefixes[$namespace] ?? null, $position > 0];
             }
         }
 
@@ -165,27 +185,113 @@ final class Writer
     }
 
     /**
-     * Every namespace of the tree, in the order it is met, against the
-     * spelling the first item that named one asked for — an empty string
-     * where no item named one at all.
+     * Every namespace of the tree, in the order it is met, against the prefix
+     * the first item that wrote one asked for — an empty string where no item
+     * wrote a prefix at all.
+     *
+     * That empty string says two things at once, and {@see bareIn()} is what
+     * tells them apart: a namespace a client wrote with no prefix, and one
+     * that only elements this library built ever used.
+     *
+     * @param list<array{string, ?string, bool}> $met
      *
      * @return array<string, string>
      */
-    private static function wishesIn(Element $root): array
+    private static function wishesIn(array $met): array
     {
         $wishes = [];
 
-        foreach (self::namespacesOf($root) as [$namespace, $wish]) {
-            // **The first item that asks for a spelling keeps it**, and an
-            // item that brought none is not asking: an element in a default
+        foreach ($met as [$namespace, $wish]) {
+            // **The first item that writes a prefix keeps it**, and an item
+            // that wrote none is not asking for one: an element in a default
             // namespace would otherwise take the spelling away from the next
-            // one that did write a prefix.
+            // one that did write a prefix — and that next one may be an
+            // attribute, which has no other way to be in the namespace at all.
             if (($wishes[$namespace] ?? '') === '') {
-                $wishes[$namespace] = $wish;
+                $wishes[$namespace] = $wish ?? '';
             }
         }
 
         return $wishes;
+    }
+
+    /**
+     * The namespaces some item of the tree was written in with no prefix at
+     * all, and that no attribute of it is in.
+     *
+     * **This is what tells a value a client wrote from an answer this library
+     * built.** A built element carries no spelling, so nothing of it lands
+     * here, and a namespace only such elements use is written with a derived
+     * prefix exactly as before: RFC 4918 §4.3 asks a server to keep what a
+     * client wrote and says nothing about what the server writes itself.
+     *
+     * **And an attribute takes the namespace back out again.** "Default
+     * namespace declarations do not apply directly to attribute names"
+     * ("Namespaces in XML 1.0" §6.2), and "The namespace name for an
+     * unprefixed attribute name always has no value" — so an attribute is in a
+     * namespace only through a prefix, and writing that namespace bare would
+     * put the attribute in none. §8.2 wants namespaces used "correctly" with a
+     * MUST, which outranks §4.3's SHOULD, so the prefix is what it keeps.
+     *
+     * **Two lists rather than two sets**, because only the namespaces
+     * themselves are ever read: writing `true` beside each of them would say
+     * something about those values that nothing here asks, and a probe that
+     * wrote `false` instead could not be told apart.
+     *
+     * @param list<array{string, ?string, bool}> $met
+     *
+     * @return array<int, string>
+     */
+    private static function bareIn(array $met): array
+    {
+        $bare = [];
+        $onAttributes = [];
+
+        foreach ($met as [$namespace, $wish, $onAnAttribute]) {
+            if ($onAnAttribute) {
+                $onAttributes[] = $namespace;
+            }
+
+            if ($wish === '') {
+                $bare[] = $namespace;
+            }
+        }
+
+        return array_diff($bare, $onAttributes);
+    }
+
+    /**
+     * Whether every element of the tree is in a namespace.
+     *
+     * **A document with an element in no namespace has no default namespace to
+     * give.** A default declaration is in force on every unprefixed element
+     * name under it, so such an element would have to undeclare it again with
+     * `xmlns=""`, and anything below that which is in the default namespace
+     * would have to declare it a third time — scope-chasing this writer does
+     * not do, because every declaration it writes sits on the root.
+     *
+     * RFC 4918 §4.3 is what settles it rather than taste: it keeps
+     * "[namespace name]" on every element with a MUST and "[prefix]" with a
+     * SHOULD, so where the two cannot both be had the prefix is what gives
+     * way.
+     *
+     * Attributes are not asked, because that same declaration never reaches
+     * one: "Default namespace declarations do not apply directly to attribute
+     * names" ("Namespaces in XML 1.0" §6.2).
+     */
+    private static function everyElementIsNamespaced(Element $element): bool
+    {
+        if (self::namespaceOf($element->name()) === '') {
+            return false;
+        }
+
+        foreach ($element->children() as $child) {
+            if (!self::everyElementIsNamespaced($child)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -201,10 +307,12 @@ final class Writer
      * to that namespace alone and is therefore always free.
      *
      * @param array<string, string> $wishes
+     * @param array<int, string> $bare The namespaces that may be written
+     *                                 with no prefix at all
      *
      * @return array<string, string>
      */
-    private function spellingFrom(array $wishes): array
+    private function spellingFrom(array $wishes, array $bare): array
     {
         // **Only the values of this map are read**, by `in_array`, so it goes
         // in as it stands: taking `array_values` of it first would say
@@ -220,7 +328,18 @@ final class Writer
         foreach ($wishes as $namespace => $wish) {
             // **What the deployment named is not a wish's to take**, and a
             // namespace it named is written its way whatever a client wrote.
-            if (isset($this->prefixes[$namespace]) || !self::mayBeGranted($wish, $taken)) {
+            if (isset($this->prefixes[$namespace])) {
+                continue;
+            }
+
+            // **An item that brought no spelling asks for nothing.** The empty
+            // wish of a namespace nobody wrote bare is that one, and not a
+            // wish for the document's default.
+            if ($wish === '' && !in_array($namespace, $bare, true)) {
+                continue;
+            }
+
+            if (!self::mayBeGranted($wish, $taken)) {
                 continue;
             }
 
@@ -240,9 +359,12 @@ final class Writer
      * that test — a parser would not have read the document — so what this
      * guards against is a caller of this library inventing one.
      *
-     * **An item that brought no spelling asks for nothing**, and needs no test
-     * of its own: a name is one character at the least, so the empty string
-     * fails the same pattern as `1bad` does.
+     * **No prefix at all is the one spelling that is no name and is granted
+     * anyway.** It is written as `xmlns="…"` rather than as part of a name, so
+     * the pattern has nothing to say about it, and {@see spellingFrom()} has
+     * already made sure that only a namespace a client wrote that way gets
+     * this far. What `$taken` then does is keep the second asker off it: a
+     * document has one default namespace, not one per namespace.
      *
      * @param array<array-key, string> $taken The spellings already spoken for,
      *                                        whose keys say nothing
@@ -250,7 +372,7 @@ final class Writer
     private static function mayBeGranted(string $wish, array $taken): bool
     {
         return !in_array($wish, $taken, true)
-            && preg_match('/^[\p{L}_][\p{L}\p{N}_.\-]*$/u', $wish) === 1;
+            && ($wish === '' || preg_match('/^[\p{L}_][\p{L}\p{N}_.\-]*$/u', $wish) === 1);
     }
 
     /**
@@ -291,7 +413,9 @@ final class Writer
             // — "MAY, but need not, be declared" — and `xmlns` must not be,
             // so neither is: one rule, and the only one right for both.
             if (!isset(self::RESERVED[$namespace])) {
-                $writer->writeAttribute('xmlns:' . self::prefixOf($namespace, $spelling), $namespace);
+                $prefix = self::prefixOf($namespace, $spelling);
+
+                $writer->writeAttribute($prefix === '' ? 'xmlns' : 'xmlns:' . $prefix, $namespace);
             }
         }
 
@@ -337,7 +461,17 @@ final class Writer
         $namespace = substr($name, 1, $end - 1);
         $local = substr($name, $end + 1);
 
-        return $namespace === '' ? $local : self::prefixOf($namespace, $spelling) . ':' . $local;
+        if ($namespace === '') {
+            return $local;
+        }
+
+        // **A namespace written as the document's default puts nothing in
+        // front of the name**, which is the whole of what §4.3 asks be kept
+        // here: of such a name the Information Set says its `[prefix]` "has no
+        // value".
+        $prefix = self::prefixOf($namespace, $spelling);
+
+        return $prefix === '' ? $local : $prefix . ':' . $local;
     }
 
     /**
