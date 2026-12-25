@@ -66,6 +66,9 @@ final class Reader
     /** The nodes that carry text; everything else in a body is markup. */
     private const TEXT_NODES = [XMLReader::TEXT, XMLReader::CDATA, XMLReader::SIGNIFICANT_WHITESPACE];
 
+    /** The namespace a namespace declaration is itself in. */
+    private const XMLNS = 'http://www.w3.org/2000/xmlns/';
+
     public function __construct(
         private readonly int $maximumBytes = self::DEFAULT_MAXIMUM_BYTES,
         private readonly int $maximumDepth = self::DEFAULT_MAXIMUM_DEPTH,
@@ -332,7 +335,11 @@ final class Reader
             );
         }
 
-        $element = new Element(self::nameOf($reader), self::attributesOf($reader));
+        $element = new Element(
+            self::nameOf($reader),
+            self::attributesOf($reader),
+            self::prefixesOf($reader),
+        );
 
         self::parentOf($byDepth, $reader->depth, $document)->append($element);
         $byDepth[$reader->depth] = $element;
@@ -397,7 +404,7 @@ final class Reader
         $reader->moveToFirstAttribute();
 
         do {
-            if ($reader->namespaceURI !== 'http://www.w3.org/2000/xmlns/') {
+            if ($reader->namespaceURI !== self::XMLNS) {
                 $attributes[self::attributeNameOf($reader)] = $reader->value;
             }
         } while ($reader->moveToNextAttribute());
@@ -405,6 +412,67 @@ final class Reader
         $reader->moveToElement();
 
         return $attributes;
+    }
+
+    /**
+     * The spelling the element's own name and each of its attributes arrived
+     * under, keyed by namespace.
+     *
+     * **This is the one place a prefix is read.** RFC 4918 §4.3 asks a server
+     * to preserve "[prefix]" "for any Information Item in the value", so it is
+     * taken off the document here and handed to the element beside its name,
+     * where {@see Writer} can spell the namespace the same way again and
+     * nothing that decides anything can reach it (R-XML-03).
+     *
+     * A name in no namespace has no spelling to keep, and neither has one in a
+     * default namespace: of that one the Information Set says "If the name is
+     * unprefixed, this property has no value". A namespace declaration is not
+     * an item of the value either — it is what gives the names around it their
+     * meaning — so it is passed over as it is in {@see attributesOf()}.
+     *
+     * @return array<string, string>
+     */
+    private static function prefixesOf(XMLReader $reader): array
+    {
+        $prefixes = self::spellingOf($reader, []);
+        $onAnAttribute = $reader->moveToFirstAttribute();
+
+        // **The element is asked first and the attributes after it**, which is
+        // the order the document has them in — so an element and an attribute
+        // that write one namespace two ways leave the element's spelling
+        // standing. An element with no attributes walks none of this, which is
+        // why the walk asks the reader rather than `hasAttributes`: a guard
+        // for that case would say nothing a probe could tell apart.
+        while ($onAnAttribute) {
+            if ($reader->namespaceURI !== self::XMLNS) {
+                $prefixes = self::spellingOf($reader, $prefixes);
+            }
+
+            $onAnAttribute = $reader->moveToNextAttribute();
+        }
+
+        $reader->moveToElement();
+
+        return $prefixes;
+    }
+
+    /**
+     * The spelling of whatever the reader stands on, added to the ones found
+     * already — the first item to name a namespace is the one recorded.
+     *
+     * @param array<string, string> $prefixes
+     *
+     * @return array<string, string>
+     */
+    private static function spellingOf(XMLReader $reader, array $prefixes): array
+    {
+        if ($reader->prefix === '' || $reader->namespaceURI === '') {
+            return $prefixes;
+        }
+
+        $prefixes[$reader->namespaceURI] ??= $reader->prefix;
+
+        return $prefixes;
     }
 
     /**

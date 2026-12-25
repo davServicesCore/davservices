@@ -248,6 +248,39 @@ final class TestShards
      * and `4:2-3` is now two processes rather than a target. An attempt
      * accordingly repeats one file rather than twelve. The retry stays because
      * the bug is upstream and unfixed, not because anything here cures it.
+     *
+     * ## And on 25.12.2026 a file found a trigger on its own
+     *
+     * `CalDav/Report/FreeBusyQueryTest.php`, which crashed **0 of 20** runs
+     * alone in the table above, crashed **5 of 5** on two runs of one commit
+     * and 5 of 5 again on the chunk after it — fifteen attempts, not one
+     * report written. Eleven pushes before it were green.
+     *
+     * **It was narrowed down by taking one file of that commit back at a
+     * time**, which is what this bug allows and bisecting the history does
+     * not: with `Xml\Reader` as it stood before the commit, the file
+     * measured; with `Xml\Writer` as it stood before it, the file measured;
+     * with both as the commit left them, it crashed. So the trigger is a pair
+     * again — and this time the two halves are not both generators. One is a
+     * reader that began carrying a prefix off the document, the other a writer
+     * that began folding those prefixes together while walking the tree.
+     *
+     * **The cure was the shape a third time.**
+     * {@see \DavServices\CalDav\Report\FreeBusyQuery::objectsUnder()} is
+     * the carrier that pair drives, and it is one of the three the table above
+     * cleared on twelve runs each. Written as a worklist it measured in
+     * 2389 ms where the same tree had crashed ten of ten. Taking the recursion
+     * out of the writer's own walk instead was measured first and left the
+     * file crashing 5 of 5, so what matters is the carrier rather than
+     * whatever else is in the process with it.
+     *
+     * **What that costs in confidence is worth saying.** The cure rests on
+     * one clean measurement against fifteen crashes, not on twenty of each:
+     * `bin/measure-crash-rate.php` is what would make it twenty, and the runs
+     * since have been taken as the rest. **A clearance is not a cure** — the
+     * shape sat dormant in that generator for five weeks and three live
+     * carriers are left, so the next crash is likely to be the next one of
+     * them rather than something new.
      */
     public const ATTEMPTS = 5;
 

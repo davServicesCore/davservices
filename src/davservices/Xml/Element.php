@@ -20,9 +20,15 @@ use DavServices\Exception\BadRequest;
  *
  * The name carries its namespace: `{DAV:}propfind`, `{}unqualified`. That is
  * the form the whole library uses to talk about elements and properties
- * (R-XML-03), because a prefix means nothing — the same element arrives as
+ * (R-XML-03), because a prefix decides nothing — the same element arrives as
  * `D:propfind`, `d:propfind` or `propfind` with a default namespace, and all
  * three are this one name.
+ *
+ * Deciding nothing is not the same as being nothing, which is why the spelling
+ * is kept beside the name: RFC 4918 §4.3 asks a server to preserve "[prefix]"
+ * on a dead property's value, because a value may hold an XPath or a schema
+ * type where the prefix is content. {@see prefixes()} answers what arrived,
+ * and nothing in this library but {@see Writer} reads it.
  *
  * Text is kept as it stands, whitespace and all. A `text-match` of CalDAV
  * searches for exactly what the client wrote, so trimming here would quietly
@@ -63,10 +69,14 @@ final class Element
     /**
      * @param array<string, string> $attributes Namespaced ones keyed as
      *                                          `{namespace}localname`
+     * @param array<string, string> $prefixes The spelling each namespace of
+     *                                        this element arrived under,
+     *                                        keyed by the namespace
      */
     public function __construct(
         private readonly string $name,
         private readonly array $attributes = [],
+        private readonly array $prefixes = [],
     ) {
     }
 
@@ -249,6 +259,27 @@ final class Element
     public function attributes(): array
     {
         return $this->attributes;
+    }
+
+    /**
+     * The spelling each namespace of this element arrived under, keyed by the
+     * namespace, for its own name and its attributes alike.
+     *
+     * **A spelling is carried beside the name, never in it.** RFC 4918 §4.3
+     * asks a server to preserve "[prefix]" "for any Information Item in the
+     * value", and a prefix is the one Information Item nothing may decide by:
+     * every name in this library is read as `{namespace}localname` and
+     * compared that way, so what is kept here is what {@see Writer} spells the
+     * document with again and nothing else looks at.
+     *
+     * A namespace an element wrote with no prefix at all — a default
+     * namespace — is not in here, because there is no spelling to keep.
+     *
+     * @return array<string, string>
+     */
+    public function prefixes(): array
+    {
+        return $this->prefixes;
     }
 
     /**

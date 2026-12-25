@@ -342,26 +342,41 @@ final class FreeBusyQuery
      */
     private function objectsUnder(string $path, INode $node, int $depth): Generator
     {
-        if (!$node instanceof ICollection) {
-            $object = CalendarObject::of($node);
+        // **A list of what is left to visit, rather than a generator that
+        // delegates to itself.** Xdebug's coverage collector falls over on a
+        // generator that yields and delegates in one frame, and
+        // bin/lib/TestShards.php records the two this has already cost — so
+        // a worklist walks the same members in the same order instead.
+        $pending = [[$path, $node, $depth]];
 
-            // §4.1 says what a calendar object resource is, and a member that
-            // is not one — a note, something that is no file — is passed over:
-            // a report that fell over on it would say nothing about the
-            // calendar holding it.
-            if ($object !== null) {
-                yield $path => [$node, $object];
+        while ($pending !== []) {
+            [$at, $member, $left] = array_shift($pending);
+
+            if (!$member instanceof ICollection) {
+                $object = CalendarObject::of($member);
+
+                // §4.1 says what a calendar object resource is, and a member
+                // that is not one — a note, something that is no file — is
+                // passed over: a report that fell over on it would say nothing
+                // about the calendar holding it.
+                if ($object !== null) {
+                    yield $at => [$member, $object];
+                }
+
+                continue;
             }
 
-            return;
-        }
+            if ($left === 0) {
+                continue;
+            }
 
-        if ($depth === 0) {
-            return;
-        }
+            $below = [];
 
-        foreach (VisibleMembers::of($this->server->events(), $path, $node) as $member => $child) {
-            yield from $this->objectsUnder($member, $child, $depth - 1);
+            foreach (VisibleMembers::of($this->server->events(), $at, $member) as $under => $child) {
+                $below[] = [$under, $child, $left - 1];
+            }
+
+            $pending = [...$below, ...$pending];
         }
     }
 }
