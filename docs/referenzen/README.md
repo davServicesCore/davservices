@@ -213,6 +213,7 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | Wie verhalten sich `COPY` und `MOVE` bei `Overwrite`? | §9.8, §9.9 |
 | Welche Live-Properties sind Pflicht? | §15 |
 | Wie muss `PROPPATCH` sich verhalten, wenn eine Property scheitert? | §9.2 — atomar, `424` für die übrigen |
+| **Darf ein Kind anders stehen, als das Fragment es schreibt?** | **§17 — „irrelevant unless otherwise stated"; wie eine solche Feststellung aussieht, zeigt §9.2** |
 | Wie ist XML zu verarbeiten, was ist verboten? | §17, §20.6 (Entity-Angriffe) |
 | Was tut ein Leser mit einem Element, das er nicht kennt? | §17 und Anhang A.4 — und dasselbe als Ablauf in RFC 2518 Anhang 3, auf den RFC 4791 §1.2 verweist |
 | Welche Sicherheitsfragen stellt WebDAV? | §20 |
@@ -303,6 +304,7 @@ Diese Tabellen lassen sich aus keiner Zusammenfassung rekonstruieren. Sie sind v
 | Wie ist `calendar-query` aufgebaut? | §7.8, XML in §9.5 und §9.7 |
 | Wie funktioniert `calendar-multiget`? | §7.9 |
 | Wie erzeuge ich `free-busy-query`? | §7.10 — enthält die Zuordnung von `TRANSP` und `STATUS` auf `FBTYPE` |
+| **Gilt RFC 4918 §17 für diese Fragmente?** | **§1.2 — verwiesen wird auf RFC 2518 §14 und Anhang 3; die Reihenfolge gibt keiner von beiden frei** |
 | **Wie prüfe ich `time-range` genau?** | **§9.9** |
 | Was macht `expand` gegenüber `limit-recurrence-set`? | §9.6.5 gegen §9.6.6 |
 | Wie schränke ich `calendar-data` ein? | §9.6 und §9.6.1 bis §9.6.4 |
@@ -343,6 +345,30 @@ unbekannter Name wird als unbekanntes Recht beantwortet, nicht weggestrichen.
 Was nach dem Streichen übrig ist, beurteilt weiterhin das Fragment — „With DTD
 validation relaxed by the rules above, the constraints described by the DTD
 fragments are normative."
+
+**Und die Reihenfolge gibt nicht jedes Memo frei.** Dieselbe Aufzählung trägt
+den Satz „Element ordering is irrelevant unless otherwise stated", und der Satz
+davor sagt, um wessen Fragmente es geht: „XML DTD fragments are included for
+all the XML elements defined in this specification." Wie eine solche
+Feststellung aussieht, zeigt dasselbe Memo in §9.2: „Servers MUST process
+PROPPATCH instructions in document order (an exception to the normal rule that
+ordering is irrelevant)." Eine Folge, die ein Fragment schreibt, ist diese
+Feststellung **nicht** — sonst beschriebe der Satz nichts, denn ungültig gegen
+eine DTD kann richtiges XML der Reihenfolge wegen nur dort werden, wo die DTD
+eine Folge schreibt. Darum werden `DAV:propfind` und `DAV:lockinfo` hier nach
+Namen gelesen, in jeder Reihenfolge.
+
+RFC 4791 steht außerhalb davon: §1.2 bindet die Verarbeitung seines XML an
+„the rules described in [RFC2518]; in particular, Section 14, and Appendix 3 of
+that specification", und den Entwurf, aus dem RFC 4918 wurde, führt es allein
+unter den informativen Verweisen (§14.2). RFC 2518 gibt keine Reihenfolge frei:
+§14 ist die Ignorierregel, und die einzige Stelle, die Reihenfolge nennt, steht
+in dem Absatz, der mit „There is no kindness in accepting illegal combinations
+of XML elements" endet. Deshalb halten `CompFilter`, `PropFilter`,
+`CalendarData` und `CalendarDataFilter` die Folge, die ihr Fragment schreibt —
+so wie jedes Beispiel dieses Memos sie sendet. Die jüngeren Memos derselben
+Familie sagen den Satz jeweils selbst (RFC 6352 §2, RFC 6578 §2, RFC 5689 §2),
+was keines von ihnen nötig hätte, reiste er mit einem Verweis mit.
 
 | Frage | Fundstelle in RFC 5545 |
 |---|---|
