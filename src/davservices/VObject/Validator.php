@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace DavServices\VObject;
 
+use DavServices\VObject\Value\DateTime;
+use DavServices\VObject\Value\Period;
+
 /**
  * Says what is wrong with an object, and where (R-VOBJ-04).
  *
@@ -69,6 +72,8 @@ final class Validator
     private const CARD = 'VCARD';
 
     private const ALARM = 'VALARM';
+
+    private const FREE_BUSY = 'VFREEBUSY';
 
     /**
      * RFC 5545 §3.1: `name = iana-token / x-name` and `param-name =
@@ -226,6 +231,42 @@ final class Validator
      * @var list<string>
      */
     private const HOLDS_AN_ALARM = ['VEVENT', 'VTODO'];
+
+    /**
+     * What a property's own section says its value MUST be, wherever that
+     * property stands, and in that section's own words.
+     *
+     * **Two wordings and one form.** §3.8.2.1 and §3.8.7.1 ask for "a date
+     * with UTC time", §3.8.7.2 and §3.8.7.3 for "the UTC time format", and
+     * both name the same one of §3.3.5's three: "FORM #2: DATE WITH UTC TIME",
+     * the value with a `Z` on the end. So the message quotes the section it
+     * comes from rather than levelling the two.
+     *
+     * @var array<string, string>
+     */
+    private const IN_UTC = [
+        'COMPLETED' => 'A COMPLETED is specified as a date with UTC time (RFC 5545 §3.8.2.1).',
+        'CREATED' => 'A CREATED is specified as a date with UTC time (RFC 5545 §3.8.7.1).',
+        'DTSTAMP' => 'A DTSTAMP is specified in the UTC time format (RFC 5545 §3.8.7.2).',
+        'LAST-MODIFIED' => 'A LAST-MODIFIED is specified in the UTC time format (RFC 5545 §3.8.7.3).',
+    ];
+
+    /**
+     * The same, said of a property within a free/busy component alone.
+     *
+     * §3.8.2.2 and §3.8.2.4 say it where they describe what these two mean
+     * "Within the 'VFREEBUSY' calendar component" and nowhere else: within an
+     * event the very same properties are a wall clock, which is what a `TZID`
+     * and a floating value are for, and §3.8.2.4 says so in the sentence
+     * before — "Within the 'VEVENT' calendar component, this property defines
+     * the start date and time for the event."
+     *
+     * @var array<string, string>
+     */
+    private const IN_UTC_IN_FREE_BUSY = [
+        'DTEND' => 'A DTEND in a VFREEBUSY is specified in the UTC time format (RFC 5545 §3.8.2.2).',
+        'DTSTART' => 'A DTSTART in a VFREEBUSY is specified in UTC time (RFC 5545 §3.8.2.4).',
+    ];
 
     /**
      * **What a card must hold is not the same from version to version**, and
@@ -684,6 +725,7 @@ final class Validator
                 '/TRIGGER',
                 'RELATED is specified only on a trigger whose value is a DURATION (RFC 5545 §3.8.6.3).',
             ],
+            ...self::whatIsNoUtcTime($component),
         ];
     }
 
@@ -890,6 +932,153 @@ final class Validator
             && $trigger !== null
             && strtoupper($trigger->parameter('VALUE')?->value() ?? '') === 'DATE-TIME'
             && $trigger->parameter('RELATED') !== null;
+    }
+
+    /**
+     * What is not the date with UTC time its own section asks for.
+     *
+     * **One duty in eight places, said to bind in three different ways.**
+     * Four sections say it of a property wherever that property stands
+     * ({@see self::IN_UTC}); two say it of one within a free/busy component
+     * ({@see self::IN_UTC_IN_FREE_BUSY}); §3.8.2.6 says it of the periods a
+     * `FREEBUSY` carries rather than of one value; and §3.8.6.3 says it of a
+     * value type instead of a property — "If a value type of DATE-TIME is
+     * specified, then the property value MUST be specified in the UTC time
+     * format." Each of the four shapes asks its own question, and each
+     * question carries the kind it binds to, so that nothing here depends on
+     * the order they are asked in.
+     *
+     * **Asked once per name**, however many values a component carries under
+     * it: a second value in the wrong form breaks the same sentence in the
+     * same place, and the second property itself is what §3.6's counting
+     * rules answer for.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatIsNoUtcTime(Component $component): array
+    {
+        $asked = self::nameOf($component) === self::FREE_BUSY
+            ? [...self::IN_UTC, ...self::IN_UTC_IN_FREE_BUSY]
+            : self::IN_UTC;
+
+        $couldBeWrong = [];
+
+        foreach ($asked as $name => $because) {
+            $couldBeWrong[] = [self::aValueThatIsNoUtcTime($component, $name), '/' . $name, $because];
+        }
+
+        return [
+            ...$couldBeWrong,
+            [
+                self::aFreeBusyPeriodThatIsNoUtcTime($component),
+                '/FREEBUSY',
+                'Every date and time of a FREEBUSY is a UTC time format (RFC 5545 §3.8.2.6).',
+            ],
+            [
+                self::anAbsoluteTriggerThatIsNoUtcTime($component),
+                '/TRIGGER',
+                'A TRIGGER of value type DATE-TIME is specified in the UTC time format (RFC 5545 §3.8.6.3).',
+            ],
+        ];
+    }
+
+    /**
+     * Whether any value a component carries under that name is no date with
+     * UTC time.
+     */
+    private static function aValueThatIsNoUtcTime(Component $component, string $name): bool
+    {
+        foreach ($component->properties($name) as $property) {
+            if (!self::isAUtcTime($property->value())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * §3.8.2.6: "The date and time MUST be a UTC time format." A `FREEBUSY`
+     * carries `fbvalue = period *("," period)`, and a period is two of those
+     * or one and a length (§3.3.9), so every one of them is asked and a
+     * length is nothing to ask about.
+     */
+    private static function aFreeBusyPeriodThatIsNoUtcTime(Component $component): bool
+    {
+        if (self::nameOf($component) !== self::FREE_BUSY) {
+            return false;
+        }
+
+        foreach ($component->properties('FREEBUSY') as $property) {
+            foreach (explode(',', $property->value()) as $raw) {
+                if (!self::isAUtcPeriod($raw)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * §3.8.6.3: "If a value type of DATE-TIME is specified, then the property
+     * value MUST be specified in the UTC time format." The default type is a
+     * `DURATION`, which this says nothing about, so what is asked is decided
+     * by the `VALUE` parameter — "property parameter values are
+     * case-insensitive" (§3.1), as {@see self::aRelationOnAnAbsoluteTrigger()}
+     * reads it too.
+     */
+    private static function anAbsoluteTriggerThatIsNoUtcTime(Component $component): bool
+    {
+        if (self::nameOf($component) !== self::ALARM) {
+            return false;
+        }
+
+        foreach ($component->properties('TRIGGER') as $trigger) {
+            $type = strtoupper($trigger->parameter('VALUE')?->value() ?? '');
+
+            if ($type === 'DATE-TIME' && !self::isAUtcTime($trigger->value())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a written value is §3.3.5's second form.
+     *
+     * 📌 **A value that is no date-time at all is no date with UTC time
+     * either**, and that is the whole of what these sections ask: they name
+     * one form of one value type, so a `DATE`, a duration and a word are each
+     * outside it. Saying so in a finding of its own would tell a client
+     * nothing it could act on differently.
+     */
+    private static function isAUtcTime(string $value): bool
+    {
+        try {
+            return DateTime::decode($value)->isUtc();
+        } catch (ParseError) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether both ends of a written period are §3.3.5's second form, a
+     * period written as a start and a length having only the one end to ask
+     * about.
+     */
+    private static function isAUtcPeriod(string $value): bool
+    {
+        try {
+            $period = Period::decode($value);
+        } catch (ParseError) {
+            return false;
+        }
+
+        $end = $period->end();
+
+        return $period->start()->isUtc() && ($end === null || $end->isUtc());
     }
 
     /**
