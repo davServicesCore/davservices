@@ -165,7 +165,15 @@ final class AddressBookQuery
         $reported = 0;
         $truncated = false;
 
-        foreach ($this->matchesUnder($path, $node, $depth, $filter) as $where => [$found, $card]) {
+        $matches = $this->matchesUnder(
+            $path,
+            $node,
+            $depth,
+            $filter,
+            AddressObject::standsInACollectionOfThem($this->server->tree(), $path),
+        );
+
+        foreach ($matches as $where => [$found, $card]) {
             if ($reported === $ceiling) {
                 $truncated = true;
 
@@ -226,9 +234,25 @@ final class AddressBookQuery
      *
      * @return Generator<string, array{INode, Component}>
      */
-    private function matchesUnder(string $path, INode $node, int $depth, Filter $filter): Generator
-    {
+    private function matchesUnder(
+        string $path,
+        INode $node,
+        int $depth,
+        Filter $filter,
+        bool $inABook,
+    ): Generator {
         if (!$node instanceof ICollection) {
+            // **§8.2's upper bound, asked of the collection rather than of the
+            // file.** A member that reads as one vCard is still no address
+            // object resource unless an address book holds it (§4: "as their
+            // direct child resources"), and §8.6 searches "for all address
+            // object resources that match a specified filter" — so a card
+            // loose in a folder is not a match that was filtered out, it is no
+            // candidate at all.
+            if (!$inABook) {
+                return;
+            }
+
             $card = AddressObject::of($node);
 
             if ($card !== null && $filter->holds($card)) {
@@ -246,7 +270,13 @@ final class AddressBookQuery
         }
 
         foreach (VisibleMembers::of($this->server->events(), $path, $node) as $member => $child) {
-            yield from $this->matchesUnder($member, $child, $depth - 1, $filter);
+            yield from $this->matchesUnder(
+                $member,
+                $child,
+                $depth - 1,
+                $filter,
+                $inABook || AddressObject::containsAddressObjects($node),
+            );
         }
     }
 
