@@ -30,6 +30,7 @@ use DavServices\Tests\Unit\Acl\ArrayPrivilegeResolver;
 use DavServices\Tests\Unit\Backend\MemoryLockBackend;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
+use DavServices\Xml\Reader;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -325,7 +326,7 @@ final class ALockOnlyItsCreatorMayUseTest extends TestCase
             'opaquelocktoken:from-an-older-release',
             LockScope::Exclusive,
             false,
-            'Somebody',
+            (new Reader())->parse('<D:owner xmlns:D="DAV:">Somebody</D:owner>'),
             null,
         ));
 

@@ -52,11 +52,44 @@ final class ListingMembers extends Event
      *                     hrefs
      * @param list<string> $members The paths about to be named, as they
      *                              would appear in the answer
+     * @param string|null $reachedBy A privilege that lets a member be named
+     *                               here, where the one a listener would
+     *                               otherwise ask for is not granted. `null`
+     *                               is every listing but the one that has a
+     *                               reason
      */
     public function __construct(
         private readonly string $path,
         private readonly array $members,
+        private readonly ?string $reachedBy = null,
     ) {
+    }
+
+    /**
+     * The privilege that reaches these members, where the answer being built
+     * has one of its own.
+     *
+     * **RFC 4791 §6.1.1 is why this is here.** Its privilege "controls which
+     * calendar collections, regular collections, and calendar object
+     * resources are examined when a CALDAV:free-busy-query REPORT request is
+     * processed" — a sentence about **members**, which is what this seam is
+     * asked about, and the memo ties it to one report rather than to the
+     * server as a whole. §7.10 says the same from the other end: the answer
+     * describes the resources "for which the current user is at least granted
+     * the CALDAV:read-free-busy privilege".
+     *
+     * **It says nothing about what is enough**, only what the answer being
+     * built would accept. A listener decides whether that reaches far enough,
+     * and one that does not know the privilege refuses as it always did —
+     * which is why this is a name and not a decision.
+     *
+     * 📌 **Not a privilege the listing requires.** A `null` here is not
+     * "anything goes": it means this listing has no privilege of its own and
+     * whatever a listener asks for is what counts.
+     */
+    public function reachedBy(): ?string
+    {
+        return $this->reachedBy;
     }
 
     /**

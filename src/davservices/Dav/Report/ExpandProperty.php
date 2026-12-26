@@ -186,20 +186,35 @@ final class ExpandProperty
         array $nested,
         int &$budget,
     ): Element {
-        $copy = new Element($value->name(), $value->attributes());
+        // **The spelling comes along with the name.** RFC 4918 §4.3 asks a
+        // server to preserve "[prefix]" "for any Information Item in the
+        // value", and this report builds every value again: a copy that took
+        // the name and the attributes and left the spelling behind would hand
+        // back a value spelled differently from the one stored.
+        $copy = new Element($value->name(), $value->attributes(), $value->prefixes());
 
-        $copy->appendText($value->text());
-
-        foreach ($value->children() as $child) {
-            if ($child->name() !== self::HREF) {
-                $copy->append($this->rebuilt($request, $child, $paths, $nested, $budget));
+        // **The value is built again in the order it arrived**, elements and
+        // runs of characters alike. RFC 4918 §4.3 preserves "[children] of
+        // type element or character" on every element of a value, and this
+        // report hands values back over the wire; a copy that took the
+        // characters first would return every word of a note with the words
+        // in front of the link they belong behind.
+        foreach ($value->content() as $part) {
+            if (!$part instanceof Element) {
+                $copy->appendText($part);
 
                 continue;
             }
 
-            $path = $paths[trim($child->text())] ?? null;
+            if ($part->name() !== self::HREF) {
+                $copy->append($this->rebuilt($request, $part, $paths, $nested, $budget));
 
-            $copy->append($path === null ? $child : $this->responseFor($request, $path, $nested, $budget));
+                continue;
+            }
+
+            $path = $paths[trim($part->text())] ?? null;
+
+            $copy->append($path === null ? $part : $this->responseFor($request, $path, $nested, $budget));
         }
 
         return $copy;

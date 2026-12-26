@@ -84,6 +84,11 @@
  * state every file is in now. The retry stays because the bug is upstream and
  * unfixed, and it now repeats one file rather than twelve.
  *
+ * **A file on its own is no guarantee**, and on 25.12.2026 one of them found a
+ * trigger inside its own process: five attempts of five, three runs over, and
+ * no report written. See TestShards for how it was narrowed down and what
+ * cured it — the retry did not.
+ *
  * A file whose **tests** fail exits 1 or 2, is no crash, and is not run again:
  * a real failure repeats.
  *

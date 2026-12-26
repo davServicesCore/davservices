@@ -241,6 +241,23 @@
                 // unreadable one raises a warning the suite turns into a
                 // failure either way.
                 "DavServices\\Plugin\\Scheduling::bytesIn",
+                // **`Parameter::value()` answers `?string`**, and a parameter
+                // written with no value at all is an ordinary thing to find in
+                // a 2.1 card. The cast is what turns that absence into the
+                // empty string these three lines then print, upper-case or
+                // search for — and `sprintf('%s', null)`, `strtoupper(null)`
+                // and `array_search(null, …, true)` answer the same way under
+                // PHP 8 only because it still converts null for an internal
+                // function and merely deprecates it. Reading these as
+                // equivalent would be reading today's leniency as the promise;
+                // the cast is what says what the code means, and PHP 9 will
+                // make it the difference between a string and a TypeError.
+                "DavServices\\VObject\\VCard\\Converter::inThreeZeroFromTwoOne",
+                "DavServices\\VObject\\VCard\\Converter::typesFor",
+                // And the same for a `preg_replace()` that answers `?string`:
+                // the null is for a pattern that failed, which this pattern
+                // cannot, so nothing a test can write tells the two apart.
+                "DavServices\\VObject\\VCard\\Converter::escapedForThreeZero",
             ]
         },
         "Concat": {
@@ -304,6 +321,13 @@
                 "DavServices\\CalDav\\Expander::appliedTo",
                 "DavServices\\Backend\\File\\CardBackend::put",
                 "DavServices\\Backend\\File\\CalendarBackend::put",
+                // **A sentinel below every precedence is below every
+                // precedence.** RFC 2616 §14.1 ranks a media range from 0
+                // (`*/*`) to 3 (a range with parameters), and the walk starts
+                // under all of them so that the first range that applies is
+                // taken; -1 and -2 are the same statement. What the walk does
+                // with them is measured by the memo's own worked table.
+                "DavServices\\Http\\Accepted::qualityOf",
                 // **How many matches a report will answer is a server's own
                 // number, and no test can watch the default one.** RFC 4791
                 // §7.8 asks for "server-specific, predefined limits" and names
@@ -311,9 +335,7 @@
                 // hundred and ninety-nine is the same promise. Telling them
                 // apart would mean a calendar of five thousand objects in a
                 // unit test; what the limit *does* is measured instead, with a
-                // limit the case sets itself. The same is true of
-                // `CardDav\Report\AddressBookMultiGet::__construct`, where the
-                // pair is left to be judged by whoever next reads the log.
+                // limit the case sets itself.
                 "DavServices\\CalDav\\Report\\CalendarQuery::__construct",
                 // And the same number for the report beside it: §7.9 names no
                 // figure either, and telling five thousand from four thousand
@@ -338,6 +360,21 @@
                 // twice over, because a count that ran the wrong way would
                 // never reach it.
                 "DavServices\\Plugin\\Scheduling::__construct",
+                // **And the two CardDAV reports, which this file left to
+                // whoever next read the log** — read on 26.12.2026, and the
+                // judgement is the same. RFC 6352 §8.6.2 lets a server "limit
+                // the number of resources in a response" and names no figure;
+                // §8.7 names none either, its "Postconditions: None" leaving
+                // even the condition to be borrowed. Two hundred and fifty
+                // against two hundred and forty-nine is therefore the same
+                // promise, and telling them apart would mean a book of two
+                // hundred and fifty cards in a unit test. What each limit
+                // *does* is measured instead, with a limit the case sets
+                // itself: the query answers one card and one `507`, and the
+                // multiget refuses by name with
+                // `DAV:number-of-matches-within-limits`.
+                "DavServices\\CardDav\\Report\\AddressBookQuery::__construct",
+                "DavServices\\CardDav\\Report\\AddressBookMultiGet::__construct",
             ]
         },
         // **A comparison against nothing, where nothing is already answered.**
@@ -372,6 +409,14 @@
             ]
         },
         "IncrementInteger": {
+            // **Only the order of the four precedences is a promise**, and the
+            // highest of them has nothing above it to collide with: a range
+            // carrying parameters ranked 4 instead of 3 still ranks above a
+            // bare `type/subtype` and below nothing. The three below it are
+            // measured, which is why this is one line rather than the method —
+            // `*/*` ranked as a `type/*`, or a `type/*` ranked as `*/*`, both
+            // change which range answers and both are killed by cases.
+            "ignoreSourceCodeByRegex": ["return \\$parameters === \\[\\] \\? 2 : 3;"],
             "ignore": [
                 // The token offset — see `Plus`.
                 "Scanner::useStatements",
@@ -413,6 +458,21 @@
                 // RFC 6638 §11.1 leaves to the server entirely — see the
                 // other half of this pair above.
                 "DavServices\\Plugin\\Scheduling::__construct",
+                // **And the two CardDAV reports, which this file left to
+                // whoever next read the log** — read on 26.12.2026, and the
+                // judgement is the same. RFC 6352 §8.6.2 lets a server "limit
+                // the number of resources in a response" and names no figure;
+                // §8.7 names none either, its "Postconditions: None" leaving
+                // even the condition to be borrowed. Two hundred and fifty
+                // against two hundred and forty-nine is therefore the same
+                // promise, and telling them apart would mean a book of two
+                // hundred and fifty cards in a unit test. What each limit
+                // *does* is measured instead, with a limit the case sets
+                // itself: the query answers one card and one `507`, and the
+                // multiget refuses by name with
+                // `DAV:number-of-matches-within-limits`.
+                "DavServices\\CardDav\\Report\\AddressBookQuery::__construct",
+                "DavServices\\CardDav\\Report\\AddressBookMultiGet::__construct",
                 // **Where in a hash the collection’s key is taken from is
                 // arbitrary**, and no test can say otherwise. RFC 6578 §3.2 asks
                 // the client to treat the token as opaque, so which digits they
@@ -447,6 +507,17 @@
         "PregMatchRemoveCaret": {
             "ignore": [
                 "DavServices\\VObject\\Value\\Period::decode",
+            ]
+        },
+        // **A greedy `(.*)` at the end is anchored by being greedy.** Dropping
+        // the `$` of `/^data:([^;,]+);base64,(.*)$/` leaves the same match for
+        // every value a vCard can carry: `.` does not match a newline, and a
+        // content line holds none — RFC 6350 §3.2 folds them away before a
+        // value is read. The anchor is there so the pattern says what it
+        // means.
+        "PregMatchRemoveDollar": {
+            "ignore": [
+                "DavServices\\VObject\\VCard\\Converter::fromADataUri",
             ]
         },
         // A variadic parameter is a list already, so dropping array_values()

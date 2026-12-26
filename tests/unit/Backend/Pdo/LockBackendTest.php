@@ -134,9 +134,11 @@ final class LockBackendTest extends LockBackendContract
      */
     public function testAnOwnerOfXmlComesBackAsItWentIn(): void
     {
-        $owner = new Element('{DAV:}href');
+        $owner = new Element('{DAV:}owner');
+        $principal = new Element('{DAV:}href');
 
-        $owner->appendText('/principals/alice');
+        $principal->appendText('/principals/alice');
+        $owner->append($principal);
 
         $backend = $this->backend();
 
@@ -145,17 +147,25 @@ final class LockBackendTest extends LockBackendContract
         $found = $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner();
 
         self::assertInstanceOf(Element::class, $found);
-        self::assertSame('{DAV:}href', $found->name());
-        self::assertSame('/principals/alice', $found->text());
+        self::assertSame('{DAV:}owner', $found->name());
+        self::assertSame(['{DAV:}href'], $found->childNames());
+        self::assertSame('/principals/alice', $found->child('{DAV:}href')?->text());
     }
 
-    public function testAnOwnerOfPlainTextComesBackAsText(): void
+    public function testAnOwnerOfPlainTextKeepsThatTextInsideTheElement(): void
     {
+        $owner = new Element('{DAV:}owner');
+
+        $owner->appendText('Alice');
+
         $backend = $this->backend();
 
-        $backend->set($this->lockOwnedBy('Alice'));
+        $backend->set($this->lockOwnedBy($owner));
 
-        self::assertSame('Alice', $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner());
+        $found = $this->theOne($backend->locksOn('calendars/work.ics', $this->now()))->owner();
+
+        self::assertInstanceOf(Element::class, $found);
+        self::assertSame('Alice', $found->text());
     }
 
     /**
@@ -268,7 +278,7 @@ final class LockBackendTest extends LockBackendContract
         return (int) $counted->fetchColumn();
     }
 
-    private function lockOwnedBy(Element|string|null $owner): LockInfo
+    private function lockOwnedBy(?Element $owner): LockInfo
     {
         return new LockInfo('calendars/work.ics', 'opaquelocktoken:one', LockScope::Exclusive, false, $owner, null);
     }

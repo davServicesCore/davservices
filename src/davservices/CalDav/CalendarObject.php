@@ -13,12 +13,19 @@ declare(strict_types=1);
 
 namespace DavServices\CalDav;
 
+use DavServices\CalDav\Schedule\Inbox;
 use DavServices\Dav\IFile;
 use DavServices\Dav\INode;
+use DavServices\Dav\IResourceType;
+use DavServices\Dav\Tree;
+use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
+use DavServices\Uri\Path;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Reader;
+use DavServices\VObject\Severity;
+use DavServices\VObject\Validator;
 
 /**
  * Whether a node of the tree is a calendar object, and which one (RFC 4791
@@ -132,6 +139,94 @@ final class CalendarObject
     }
 
     /**
+     * The collections whose direct children are calendar object resources,
+     * each named by the memo that says so.
+     *
+     * RFC 4791 §3 for the first: "each calendar collection contains a number
+     * of resources representing calendar objects as its direct child
+     * resource." RFC 6638 §2.2 for the second, in as many words: "Scheduling
+     * Inbox collections MUST only contain calendar object resources that obey
+     * the restrictions specified in iTIP".
+     *
+     * **A scheduling Outbox is not one of them.** §2.1 makes it "the target
+     * for busy time information requests, and to manage privileges that apply
+     * to outgoing scheduling requests", and no sentence there says its
+     * children are calendar object resources — so it is left out rather than
+     * added for symmetry.
+     *
+     * @var list<string>
+     */
+    private const HOLDS_OBJECTS = [Calendar::CALENDAR, Inbox::INBOX];
+
+    /**
+     * **Whether a collection holds calendar object resources as its direct
+     * children**, asked of whatever a deployment published rather than of this
+     * library's own classes: a backend that answers `CALDAV:calendar` in its
+     * `DAV:resourcetype` has said so as plainly as {@see Calendar} does.
+     */
+    public static function containsCalendarObjects(INode $node): bool
+    {
+        if (!$node instanceof IResourceType) {
+            return false;
+        }
+
+        foreach ($node->resourceTypes() as $type) {
+            if (in_array($type, self::HOLDS_OBJECTS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * **Whether anything above a path holds calendar object resources**, which
+     * is what makes the thing at it one at all.
+     *
+     * §7.2 forbids a report considering anything else: "servers MUST only
+     * consider calendar object resources contained in calendar collections that
+     * are targeted by the REPORT request". A file loose in a folder that no
+     * calendar holds is therefore not a match a filter rejected — it is not a
+     * candidate, and §7.8 says the same from the other side, searching "for
+     * all calendar object resources that match a specified filter".
+     *
+     * 📌 **Anywhere above, not the direct collection alone**, and that is
+     * §4.2 restriction (b)'s own doing: a calendar may hold "collections that
+     * are not calendar collections", and of those the memo says "This
+     * specification does not define how collections contained in a calendar
+     * collection are used or how they relate to any calendar object resources
+     * contained in the calendar collection." Where a memo says in as many words
+     * that it defines nothing, there is nothing to obey, and the narrower
+     * reading would have been this library inventing a restriction and
+     * silently dropping what deployments already store. §7.9 points the same
+     * way for the hrefs of a `calendar-multiget`, which "MAY refer to calendar
+     * object resources at any depth within the collection".
+     *
+     * **A path whose collections are not there is in none**, which is the
+     * honest answer rather than an error: a report that fell over on a href
+     * pointing nowhere would say nothing about the calendars it was asked
+     * about.
+     */
+    public static function standsInACollectionOfThem(Tree $tree, string $path): bool
+    {
+        [$collection] = Path::split($path);
+
+        while ($collection !== '') {
+            try {
+                if (self::containsCalendarObjects($tree->node($collection))) {
+                    return true;
+                }
+            } catch (DavException) {
+                return false;
+            }
+
+            [$collection] = Path::split($collection);
+        }
+
+        return false;
+    }
+
+    /**
      * The kinds of component in the object, each once, in the order they first
      * appear.
      *
@@ -216,6 +311,93 @@ final class CalendarObject
     }
 
     /**
+     * §5.3.2.1: "(CALDAV:valid-calendar-data): The resource submitted in the
+     * PUT request, or targeted by a COPY or MOVE request, MUST be valid data
+     * for the media type being specified (i.e., MUST contain valid iCalendar
+     * data)".
+     *
+     * **The charset half, asked of the octets before anything reads them**, and
+     * §8.1 is what makes it this precondition's: it registers the type that
+     * sentence means by "the media type being specified", and the charset it
+     * registers is one — "The charset supported by this revision of iCalendar
+     * is UTF-8." §3.1.4 says the same of a stream, so octets no UTF-8 decoder
+     * can read are not valid data for the type.
+     *
+     * **The duty itself is §6's first half**: "Applications MUST generate
+     * iCalendar streams in the UTF-8 charset". This server gives back the
+     * octets it was given — what a client wrote is what a client reads — so
+     * octets it stores are octets it will one day serve, and a stream no UTF-8
+     * decoder can read is not one generated in the UTF-8 charset. Refusing at
+     * the door is the only place the question can be asked, a writer that
+     * transcoded or choked later being the wrong answer for a writer.
+     *
+     * 📌 **The second half is rejected as the ground**, and names the same
+     * charset: "and MUST accept an iCalendar stream in the UTF-8 or US-ASCII
+     * charset." A duty to accept is a lower bound on what the server takes in
+     * and says nothing whatever about what it may refuse; read as a ground for
+     * refusing, it would be read backwards.
+     *
+     * It is kept whole all the same. It asks for two charsets and this knows
+     * one, which costs nothing, because RFC 3629 §1 makes every US-ASCII
+     * stream a UTF-8 stream: "US-ASCII characters are encoded in one octet
+     * having the normal US-ASCII value, and any octet with such a value can
+     * only stand for a US-ASCII character, and nothing else."
+     *
+     * @throws Forbidden If the octets are no UTF-8
+     */
+    public static function mustBeWrittenInUtf8(string $bytes): void
+    {
+        if (mb_check_encoding($bytes, 'UTF-8')) {
+            return;
+        }
+
+        throw new Forbidden(
+            'A calendar object is written in UTF-8 (RFC 5545 §8.1): '
+                . 'the CALDAV:valid-calendar-data precondition of RFC 4791 §5.3.2.1.',
+            TimeZone::VALID,
+        );
+    }
+
+    /**
+     * And the other half of the same precondition: everything RFC 5545 asks of
+     * what the octets turned out to hold, which is what {@see Validator} has
+     * answered from the start and nothing on this path ever asked it.
+     *
+     * **A `Severity::Repair` is refused beside a `Severity::Error`**, because
+     * both of them name a broken MUST — they differ in whether the
+     * specification leaves one way to put it right, and no sentence of RFC
+     * 4791 lets this server put a client's submission right instead of
+     * refusing it. RFC 5545 §3.6 argues the same way from the other side:
+     * "SHOULD NOT silently drop any components as that can lead to user data
+     * loss".
+     *
+     * **A `Severity::Warning` is let through**, because it says nothing is
+     * broken. The rules behind one stand under the grammar's "; The following
+     * is OPTIONAL," and "; but SHOULD NOT occur more than once.", and a SHOULD
+     * NOT that is not followed leaves the data valid.
+     *
+     * @throws Forbidden If anything in the object breaks a MUST
+     */
+    public static function mustHoldValidData(Component $object): void
+    {
+        foreach ((new Validator())->check($object) as $finding) {
+            if ($finding->severity() === Severity::Warning) {
+                continue;
+            }
+
+            throw new Forbidden(
+                sprintf(
+                    'A calendar object holds valid iCalendar data, and this does not at %s: %s '
+                        . '(the CALDAV:valid-calendar-data precondition of RFC 4791 §5.3.2.1).',
+                    $finding->where(),
+                    $finding->message(),
+                ),
+                TimeZone::VALID,
+            );
+        }
+    }
+
+    /**
      * §4.1: "Calendar object resources contained in calendar collections MUST
      * NOT specify the iCalendar METHOD property."
      *
@@ -272,38 +454,44 @@ final class CalendarObject
      * UID property value, in a given calendar collection, MUST be contained in
      * the same calendar object resource."
      *
-     * So a resource carries exactly one `UID`, which is what R-CAL-07 asks
-     * for. **Not none either**: RFC 5545 §3.6.1 lists `uid` among the
-     * properties that "are REQUIRED, but MUST NOT occur more than once", and
-     * the rule above has nothing to hold on a component without one.
+     * So a resource carries at most one `UID`, which is half of what R-CAL-07
+     * asks for.
      *
-     * **A resource of nothing but zones has no `UID` to carry**, because a
-     * `VTIMEZONE` has none — §3.6.5 gives it a `TZID` instead — and §5.2.3
+     * **A component without one is passed over here**, and the other half is
+     * answered by {@see self::mustHoldValidData()} instead. §4.1 has no
+     * sentence making a component carry a `UID`: all three of its sentences
+     * speak of components "that have different UID property values" or "with
+     * the same UID property value", which presuppose a value rather than
+     * asking for one. The kinds that must have one are made to by RFC 5545
+     * §§3.6.1 to 3.6.4, so a `VEVENT` without a `UID` is not valid iCalendar
+     * data, and §5.3.2.1's precondition about valid data is the one that
+     * plainly fits it.
+     *
+     * 📌 **Answering it here instead is rejected**, which is what this guard
+     * did until the validator reached the write path. It read §4.1's rule as
+     * unsatisfiable where there is no `UID` and called the resource no
+     * resource — an inference, against a sentence of RFC 5545 that is broken
+     * outright. Neither memo fixes an order between the preconditions, so the
+     * one whose sentence is plainly broken answers.
+     *
+     * **A resource of nothing but zones carries no `UID` either way**, because
+     * a `VTIMEZONE` has none — §3.6.5 gives it a `TZID` instead — and §5.2.3
      * licenses such a resource.
      *
-     * @throws Forbidden If it holds more than one `UID`, or a component
-     *                   without one
+     * @throws Forbidden If it holds more than one `UID`
      */
     private static function mustHoldOneUid(Component $object): void
     {
         $uids = [];
 
         foreach ($object->components() as $component) {
-            if (strcasecmp($component->name(), self::VTIMEZONE) === 0) {
-                continue;
-            }
-
             $uid = $component->property(self::UID)?->value() ?? '';
 
+            // **Counted wherever there is one**, whatever the kind, because
+            // the sentence above is about components "that have different UID
+            // property values" and says nothing about which kinds they are.
             if ($uid === '') {
-                throw new Forbidden(
-                    sprintf(
-                        'A %s in a calendar carries a UID (RFC 5545 §3.6.1, RFC 4791 §4.1): '
-                            . 'the CALDAV:valid-calendar-object-resource precondition of §5.3.2.1.',
-                        strtoupper($component->name()),
-                    ),
-                    self::VALID_OBJECT,
-                );
+                continue;
             }
 
             if (!in_array($uid, $uids, true)) {

@@ -291,6 +291,70 @@ final class SyncCollectionTest extends TestCase
     }
 
     /**
+     * §2's second rule: "Element ordering is irrelevant unless explicitly
+     * stated otherwise", and §6.1 states nothing of the sort — so the three
+     * children it requires ask for the same report in whichever of their six
+     * orders they arrive. This reader asks for each of them by name; the cases
+     * are here so that one rewritten to walk the body in document order falls
+     * over rather than quietly refusing a body this memo permits.
+     *
+     * @param string $children What the body carries
+     */
+    #[DataProvider('everyOrderTheThreeMayArriveIn')]
+    public function testTheChildrenOfASyncCollectionMayArriveInAnyOrder(string $children): void
+    {
+        $response = $this->syncOf('<sync-collection xmlns="DAV:">' . $children . '</sync-collection>');
+
+        self::assertSame(207, $response->status());
+
+        // The status alone would be green in both worlds: a reader taking the
+        // wrong child for the `DAV:prop` finds no names in it and answers a
+        // `207` that asks about nothing. What the body named has to come back.
+        self::assertStringContainsString('<d:getetag>', (string) $response->body());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function everyOrderTheThreeMayArriveIn(): iterable
+    {
+        $token = '<sync-token/>';
+        $level = '<sync-level>1</sync-level>';
+        $properties = '<prop><getetag/></prop>';
+
+        yield 'the order §6.1 writes' => [$token . $level . $properties];
+
+        yield 'the prop in the middle' => [$token . $properties . $level];
+
+        yield 'the level in front' => [$level . $token . $properties];
+
+        yield 'the level in front, the token last' => [$level . $properties . $token];
+
+        yield 'the prop in front' => [$properties . $token . $level];
+
+        yield 'the prop in front, the token last' => [$properties . $level . $token];
+    }
+
+    /**
+     * §2's third rule: "Extension elements (elements not already defined as
+     * valid child elements) may be added anywhere, except when explicitly
+     * stated otherwise". A child of a name nobody here knows is read as not
+     * being there, and what is left is the body §6.1 describes — which is
+     * what asking for each child by name does without being told to.
+     */
+    public function testAChildThisMemoDoesNotDefineIsReadPast(): void
+    {
+        $response = $this->syncOf(
+            '<sync-collection xmlns="DAV:" xmlns:E="http://www.example.com/ns/">'
+            . '<E:leave-out>*boss*</E:leave-out><sync-token/><sync-level>1</sync-level>'
+            . '<prop><getetag/></prop></sync-collection>',
+        );
+
+        self::assertSame(207, $response->status());
+        self::assertStringContainsString('<d:getetag>', (string) $response->body());
+    }
+
+    /**
      * **§3.2: "This report is only defined when the Depth header has value
      * '0'; other values result in a 400 (Bad Request) error response. Note that
      * [RFC3253], Section 3.6, states that if the Depth header is not present,

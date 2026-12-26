@@ -190,6 +190,12 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 
 **Lebende und tote Properties.** Lebende berechnet der Server (`getcontentlength`, `getetag`, `resourcetype`); tote speichert er nur ab, ohne den Inhalt zu deuten. Eine tote Property kann beliebiges XML enthalten und muss verlustfrei zurückgegeben werden — auch verschachtelte Elemente mit fremden Namensräumen.
 
+**»Verlustfrei« ist eine Liste, keine Haltung.** §4.3 zählt auf, was erhalten bleiben muß, und zwar in den Begriffen des XML Information Set: Namensraum, lokaler Name, die Attribute und »[children] of type element or character«. Das letzte Stück ist das, was man übersieht: Kinder sind im Infoset **eine** geordnete Liste, in der Text und Elemente nebeneinander stehen. Die Empfehlung sagt es in §2.2 selbst — zu `[children]` eines Elements »An ordered list of child information items, in document order«, und diese Liste »contains element, processing instruction, unexpanded entity reference, character, and comment information items«, während im selben Abschnitt zu `[attributes]` steht: »An unordered set of attribute information items«. Geordnete Liste gegen ungeordnete Menge, auf einer Seite und aus einer Feder; wer §4.3s Aufzählung für vier gleichrangige Felder hält, hat genau diesen Unterschied überlesen. Und die Grenzen eines CDATA-Abschnitts stehen im Anhang derselben Empfehlung unter dem, was **nicht** im Information Set ist, während §2.6 für jedes Datenzeichen einen Zeichenknoten vorsieht, »whether literally, as a character reference, or within a CDATA section« — ein Server muß also die Zeichen zurückgeben und darf die Klammern vergessen. Wer Text als ein Feld neben den Kindern hält, bekommt aus §4.3.1s eigenem `x:notes` — »Jane has been working way `<h:em>`too`</h:em>` long on the long-awaited revision of …« — die Antwort »Jane has been working way  long on the long-awaited revision of …`<h:em>`too`</h:em>`«: jedes Stück da, der Satz hin. Genau diese Gestalt zeigt §4.3.1 als Beispiel, und §14.17 schickt den Eigentümer eines Locks durch dieselbe Vorschrift. Seit dem 25.12.2026 hält `Xml\Element` die eine Liste, die das Infoset hat.
+
+**Und der Präfix ist ein SOLL, kein KANN.** Dieselbe Aufzählung endet mit einem Satz, den man überliest: »Since prefixes are used in some XML vocabularies (XPath and XML Schema, for example), servers SHOULD preserve, for any Information Item in the value« den »[prefix]«. Eine Bibliothek, die Namen als `{namespace}localname` führt — und das ist hier Absicht, weil ein Präfix für die Auswertung nichts bedeutet —, verliert den Präfix sonst an der Tür. Das ist kein Widerspruch zu R-XML-03, sondern eine zweite Pflicht daneben: auswerten nach Namensraum, zurückgeben unter dem Präfix, unter dem es ankam. Seit dem 25.12.2026 trägt `Xml\Element` die Schreibweise deshalb **neben** dem Namen: `prefixes()` nennt sie, und nur `Xml\Writer` liest sie. Wo dieses SOLL auf §8.2s MUSS trifft, entscheidet das MUSS — ein Präfix, den die Installation vergeben hat, ein Präfix, den ein anderer Namensraum des Dokuments schon trägt, und die beiden reservierten sind nicht zu haben. Was das Infoset einem Namen ohne Präfix zuschreibt, ist übrigens kein leerer Präfix, sondern gar keiner: »If the name is unprefixed, this property has no value« — und »no value« ist dort ausdrücklich ein eigener Wert, von allen anderen verschieden. Einem Standard-Namensraum einen Präfix zu geben erhält ihn also nicht — und seit dem 25.12.2026 bekommt er auch keinen. Ein Dokument hält zu einer Zeit genau einen Standard-Namensraum, und dieser Schreiber deklariert an der Wurzel: also wird genau ein Namensraum eines Dokuments ohne Präfix geschrieben, der erste, der danach fragt. **Drei fragen nie.** Einer, in dem ein Attribut steht — »The namespace name for an unprefixed attribute name always has no value« (»Namespaces in XML 1.0« §6.2), ein Attribut kommt also nur über einen Präfix in einen Namensraum, und ihn bar zu schreiben nähme es aus jedem heraus; §8.2s MUSS geht diesem SOLL vor. Ein Dokument, in dem ein Element in gar keinem Namensraum steht, hat keinen zu vergeben — die Vorgabedeklaration gilt für jeden unpräfigierten Elementnamen darunter, und §4.3 hält »[namespace name]« mit einem MUSS, »[prefix]« nur mit einem SOLL, also weicht der Präfix. Und was die Installation benannt hat, ist ohnehin nicht zu haben. Zwei Sätze weiter steht zudem ein MUSS, das man nur durch Wegsehen erfüllt: »Servers MUST ignore the XML attribute xml:space if present and never use it to change whitespace handling.«
+
+**Der Präfix `xml` gehört niemandem.** §8.2 verlangt von allem, was dieser Server sendet, es müsse »well formed and use namespaces correctly« sein. Was daran richtig ist, steht in »Namespaces in XML 1.0« §3 unter »Reserved Prefixes and Namespace Names«: `xml` ist an `http://www.w3.org/XML/1998/namespace` gebunden, darf deklariert werden oder nicht — und »Other prefixes MUST NOT be bound to this namespace name«. Ein Schreiber, der sich Präfixe aus dem Namensraum selbst ausrechnet, muß diese beiden ausnehmen — und keinen von ihnen erklären: der erste braucht es nicht, der zweite darf es nicht.
+
 **`207 Multi-Status`.** Die zentrale Antwortform. Sie enthält je Ressource einen eigenen Statuscode; die Gesamtantwort ist immer `207`, selbst wenn alle Teilantworten Fehler sind. Ein Client, der nur den äußeren Status auswertet, bekommt falsche Ergebnisse — deshalb muss die Struktur exakt stimmen.
 
 **Die Compliance-Klassen.** Der `DAV`-Header nennt sie: `1` für den Kern, `2` für Locking, `3` für RFC 4918 statt 2518. Dazu benannte Fähigkeiten wie `access-control`, `extended-mkcol`, `calendar-access`, `addressbook`. Clients entscheiden anhand dieses Headers, was sie überhaupt versuchen.
@@ -213,6 +219,10 @@ In davServices ist WebDAV **das Fundament** — CalDAV und CardDAV sind Aufsätz
 | Wie verhalten sich `COPY` und `MOVE` bei `Overwrite`? | §9.8, §9.9 |
 | Welche Live-Properties sind Pflicht? | §15 |
 | Wie muss `PROPPATCH` sich verhalten, wenn eine Property scheitert? | §9.2 — atomar, `424` für die übrigen |
+| **Was heißt »verlustfrei« bei einer toten Property genau?** | **§4.3 — die Liste der Information Items; §4.3.1 zeigt sie an gemischtem Inhalt** |
+| Darf der Server den Eigentümer eines Locks anfassen? | §14.17 — nur wenn der Client nichts geschickt hat; was dort stehen darf, sagt dessen Extensibility-Zeile |
+| Welchen Präfix darf `http://www.w3.org/XML/1998/namespace` tragen? | §8.2 verlangt »use namespaces correctly«; die Regel selbst steht in »Namespaces in XML 1.0« §3 |
+| **Darf ein Kind anders stehen, als das Fragment es schreibt?** | **§17 — „irrelevant unless otherwise stated"; wie eine solche Feststellung aussieht, zeigt §9.2** |
 | Wie ist XML zu verarbeiten, was ist verboten? | §17, §20.6 (Entity-Angriffe) |
 | Was tut ein Leser mit einem Element, das er nicht kennt? | §17 und Anhang A.4 — und dasselbe als Ablauf in RFC 2518 Anhang 3, auf den RFC 4791 §1.2 verweist |
 | Welche Sicherheitsfragen stellt WebDAV? | §20 |
@@ -303,6 +313,7 @@ Diese Tabellen lassen sich aus keiner Zusammenfassung rekonstruieren. Sie sind v
 | Wie ist `calendar-query` aufgebaut? | §7.8, XML in §9.5 und §9.7 |
 | Wie funktioniert `calendar-multiget`? | §7.9 |
 | Wie erzeuge ich `free-busy-query`? | §7.10 — enthält die Zuordnung von `TRANSP` und `STATUS` auf `FBTYPE` |
+| **Gilt RFC 4918 §17 für diese Fragmente?** | **§1.2 — verwiesen wird auf RFC 2518 §14 und Anhang 3; die Reihenfolge gibt keiner von beiden frei** |
 | **Wie prüfe ich `time-range` genau?** | **§9.9** |
 | Was macht `expand` gegenüber `limit-recurrence-set`? | §9.6.5 gegen §9.6.6 |
 | Wie schränke ich `calendar-data` ein? | §9.6 und §9.6.1 bis §9.6.4 |
@@ -329,8 +340,44 @@ of XML elements." Seit dem 24.12.2026 arbeiten die sechs Leser von §9.6,
 25.12.2026 ebenso die vier CardDAV-Gegenstücke zu RFC 6352 §10.4, §10.5,
 §10.5.1 und §10.5.2 — dort steht die Erlaubnis im Memo selbst, ohne Verweis:
 „Extension elements (elements not already defined as valid child elements) may
-be added anywhere, except when explicitly stated otherwise." Drei Stellen in
-`Acl\Method\Acl` arbeiten noch nicht so.
+be added anywhere, except when explicitly stated otherwise." Und seit dem
+25.12.2026 auch die `ACL`-Methode selbst, die RFC 3744 §10 die Regel mit
+Abschnittsnummer abverlangt.
+
+**Nicht überall wird gestrichen, und RFC 4918 §17 sagt wo nicht.** Der Abschnitt
+unterscheidet die Inhaltsmodelle: „For element type definitions of "ANY", the
+normative text definition for that element defines what can be in it and what
+that means" — gegenüber „For other element type definitions, including "EMPTY",
+extension elements MAY be added". In einem `DAV:privilege` (`ANY`) ist deshalb
+nichts unerwartet: jedes Element dort ist der Name eines Rechts, und ein
+unbekannter Name wird als unbekanntes Recht beantwortet, nicht weggestrichen.
+Was nach dem Streichen übrig ist, beurteilt weiterhin das Fragment — „With DTD
+validation relaxed by the rules above, the constraints described by the DTD
+fragments are normative."
+
+**Und die Reihenfolge gibt nicht jedes Memo frei.** Dieselbe Aufzählung trägt
+den Satz „Element ordering is irrelevant unless otherwise stated", und der Satz
+davor sagt, um wessen Fragmente es geht: „XML DTD fragments are included for
+all the XML elements defined in this specification." Wie eine solche
+Feststellung aussieht, zeigt dasselbe Memo in §9.2: „Servers MUST process
+PROPPATCH instructions in document order (an exception to the normal rule that
+ordering is irrelevant)." Eine Folge, die ein Fragment schreibt, ist diese
+Feststellung **nicht** — sonst beschriebe der Satz nichts, denn ungültig gegen
+eine DTD kann richtiges XML der Reihenfolge wegen nur dort werden, wo die DTD
+eine Folge schreibt. Darum werden `DAV:propfind` und `DAV:lockinfo` hier nach
+Namen gelesen, in jeder Reihenfolge.
+
+RFC 4791 steht außerhalb davon: §1.2 bindet die Verarbeitung seines XML an
+„the rules described in [RFC2518]; in particular, Section 14, and Appendix 3 of
+that specification", und den Entwurf, aus dem RFC 4918 wurde, führt es allein
+unter den informativen Verweisen (§14.2). RFC 2518 gibt keine Reihenfolge frei:
+§14 ist die Ignorierregel, und die einzige Stelle, die Reihenfolge nennt, steht
+in dem Absatz, der mit „There is no kindness in accepting illegal combinations
+of XML elements" endet. Deshalb halten `CompFilter`, `PropFilter`,
+`CalendarData` und `CalendarDataFilter` die Folge, die ihr Fragment schreibt —
+so wie jedes Beispiel dieses Memos sie sendet. Die jüngeren Memos derselben
+Familie sagen den Satz jeweils selbst (RFC 6352 §2, RFC 6578 §2, RFC 5689 §2),
+was keines von ihnen nötig hätte, reiste er mit einem Verweis mit.
 
 | Frage | Fundstelle in RFC 5545 |
 |---|---|

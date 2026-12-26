@@ -117,8 +117,9 @@ final class AlarmRulesTest extends TestCase
     /**
      * **"The "VALARM" calendar component MUST include the "ACTION" and
      * "TRIGGER" properties."** The grammar says it a second time of all three
-     * productions — "'action' and 'trigger' are both REQUIRED, but MUST NOT
-     * occur more than once" — and each property's own Conformance clause a
+     * productions, in two comment lines of its own — "; 'action' and 'trigger'
+     * are both REQUIRED," and "; but MUST NOT occur more than once." — and
+     * each property's own Conformance clause a
      * third time: §3.8.6.1 has "This property MUST be specified once in a
      * "VALARM" calendar component", §3.8.6.3 "This property MUST be specified
      * in the "VALARM" calendar component".
@@ -188,8 +189,10 @@ final class AlarmRulesTest extends TestCase
 
     /**
      * And each of them is asked for once: `dispprop` and `emailprop` both
-     * have them under "The following are REQUIRED, but MUST NOT occur more
-     * than once."
+     * have them under the same two comment lines —
+     *
+     * > ; The following are REQUIRED,
+     * > ; but MUST NOT occur more than once.
      *
      * @param non-empty-string $action
      * @param non-empty-string $twice
@@ -276,10 +279,10 @@ final class AlarmRulesTest extends TestCase
     }
 
     /**
-     * **"'duration' and 'repeat' are both OPTIONAL, and MUST NOT occur more
-     * than once each; but if one occurs, so MUST the other."** A delay with
-     * no count repeats nothing, and a count with no delay puts every repeat
-     * where the first trigger already was.
+     * **"; 'duration' and 'repeat' are both OPTIONAL,", "; and MUST NOT occur
+     * more than once each;" and "; but if one occurs, so MUST the other."** A
+     * delay with no count repeats nothing, and a count with no delay puts
+     * every repeat where the first trigger already was.
      *
      * 📌 **The other reading is rejected**, that one of them alone is merely
      * without effect: §3.6.6's Description does say "If one of these two

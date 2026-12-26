@@ -27,6 +27,7 @@ use DavServices\Http\Response;
 use DavServices\Tests\Unit\Dav\MemoryCollection;
 use DavServices\Tests\Unit\Dav\MemoryFile;
 use DavServices\Xml\Element;
+use DavServices\Xml\Reader;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 
@@ -226,10 +227,14 @@ final class ExpandPropertyTest extends TestCase
     }
 
     /**
-     * **Text that stands beside the hrefs stays.** Replacing an href does not
-     * make the rest of the value disappear — a property is whatever its
-     * owner put in it, and a report that quietly dropped the words around the
-     * links would be handing back a different property.
+     * **Text that stands beside the hrefs stays, and stays where it was.**
+     * Replacing an href does not make the rest of the value disappear — a
+     * property is whatever its owner put in it, and a report that quietly
+     * dropped the words around the links would be handing back a different
+     * property. The words before and after the link are asserted on both
+     * sides of it, because a report that kept every word and put them all in
+     * front would pass a case that only looked for them: RFC 4918 §4.3
+     * preserves "[children] of type element or character" as one list.
      */
     public function testKeepsTextThatStandsBesideTheHrefs(): void
     {
@@ -238,7 +243,8 @@ final class ExpandPropertyTest extends TestCase
             . '<D:property name="displayname"/></D:property>',
         ))->body();
 
-        self::assertStringContainsString('see also', $body);
+        self::assertStringContainsString('see also<d:response>', $body);
+        self::assertStringContainsString('</d:response> and nobody else', $body);
         self::assertStringContainsString('<d:displayname>Administrators</d:displayname>', $body);
     }
 
@@ -492,6 +498,41 @@ final class ExpandPropertyTest extends TestCase
         self::assertStringContainsString('<d:displayname>Administrators</d:displayname>', (string) $response->body());
     }
 
+    /**
+     * **And the spelling a value arrived under comes with it.** RFC 4918 §4.3
+     * asks a server to preserve "[prefix]" "for any Information Item in the
+     * value" with a SHOULD, and this report is the one place that builds a
+     * value again rather than handing the stored one on. The note below
+     * arrives in a default namespace, which has no prefix at all to keep —
+     * the Information Set gives such a name a `[prefix]` of "no value" — so
+     * it is written back with none.
+     */
+    public function testAValueKeepsTheSpellingItArrivedUnder(): void
+    {
+        $root = $this->tree();
+
+        $this->personIn($root, 'alice')->withProperty(self::NOTE, (new Reader())->parse(
+            '<note xmlns="https://dav.services/test">see <D:href xmlns:D="DAV:">/principals/staff</D:href></note>',
+        ));
+
+        $body = (string) $this->expand(
+            '<D:expand-property xmlns:D="DAV:">'
+            . '<D:property name="note" namespace="https://dav.services/test">'
+            . '<D:property name="displayname"/>'
+            . '</D:property>'
+            . '</D:expand-property>',
+            $this->serverFor($root),
+        )->body();
+
+        self::assertStringContainsString(
+            '<d:multistatus xmlns:d="DAV:" xmlns="https://dav.services/test">',
+            $body,
+            'the namespace the note arrived bare in is the default of this document',
+        );
+        self::assertStringContainsString('<note>see <d:response>', $body, 'so the note itself carries no prefix');
+        self::assertStringContainsString('<d:displayname>Staff</d:displayname>', $body);
+    }
+
     private function asking(string $property): string
     {
         return sprintf('<D:expand-property xmlns:D="DAV:">%s</D:expand-property>', $property);
@@ -626,6 +667,7 @@ final class ExpandPropertyTest extends TestCase
 
         $note->appendText('see also');
         $note->append(self::href('/principals/admins'));
+        $note->appendText(' and nobody else');
 
         return $note;
     }

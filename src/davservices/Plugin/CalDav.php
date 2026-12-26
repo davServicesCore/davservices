@@ -144,21 +144,19 @@ use DavServices\Xml\Element;
  * is REQUIRED" (§7.8), and §7.9 and §7.10 say the same of
  * `calendar-multiget` and `free-busy-query`.
  *
- * **What is left is §6.1.1**, which is a MUST of its own: "Servers MUST
- * support this privilege on all calendar collections, regular collections,
- * and calendar object resources." {@see self::FREE_BUSY} is named, hangs
- * under `DAV:read` where a deployment grows the tree, and is granted with it
- * — but it does not yet control "which calendar collections, regular
- * collections, and calendar object resources are examined when a
- * CALDAV:free-busy-query REPORT request is processed", because
- * {@see Acl} asks every `REPORT` for `DAV:read` before a body is read. A
- * principal holding only the free/busy privilege is therefore refused the
- * one report it exists for.
+ * **§6.1.1 is kept since 25.12.2026**: {@see self::FREE_BUSY} now controls
+ * "which calendar collections, regular collections, and calendar object
+ * resources are examined when a CALDAV:free-busy-query REPORT request is
+ * processed". The report is registered with it twice over — once so that
+ * {@see Acl} lets a holder past the method guard at all (Appendix A: "REPORT
+ * | DAV:read or CALDAV:read-free-busy"), and once so that the walk over the
+ * members is asked for it rather than for `DAV:read`.
  *
- * That is over-restrictive rather than leaky, and it is still a promise this
- * server cannot make: announcing the class over it would tell a client
- * something untrue. Closing it means teaching the access control guard which
- * privilege a given report needs, which is a change to that layer.
+ * **The field is still not named**, because §5.1's second sentence makes it a
+ * claim about every MUST of this memo and this server does not keep them all:
+ * the conformance matrix carries what is left. 📌 **Announcing it for the
+ * MUSTs that are kept was rejected** — a client that reads the field stops
+ * asking, so a field that means "most of it" means nothing.
  */
 final class CalDav
 {
@@ -175,18 +173,19 @@ final class CalDav
      *
      * It hangs under `DAV:read`, and {@see \DavServices\Acl\Privilege}
      * cannot name it: access control is the layer below this one, so the
-     * tree is grown from outside instead.
+     * tree is grown from outside instead. **Which is also why the report is
+     * handed this name as a value** rather than reaching for it: see
+     * {@see self::register()}.
      *
      *     $tree = Privilege::standard()->with('{DAV:}read', new Privilege(
      *         CalDav::FREE_BUSY,
      *         'see when this calendar is busy, without seeing what is in it',
      *     ));
      *
-     * **What it does not yet do is control that examination.**
-     * {@see \DavServices\CalDav\Report\FreeBusyQuery} says what is missing
-     * and why closing it belongs to the access control layer, and it is also
-     * why this plugin names no `calendar-access` in an `OPTIONS` answer:
-     * §5.1 makes that field a promise about every MUST of the memo.
+     * **And it controls that examination since 25.12.2026.**
+     * {@see \DavServices\CalDav\Report\FreeBusyQuery} is handed it, and
+     * {@see \DavServices\Dav\Event\ListingMembers::reachedBy()} is the seam
+     * that carries it to whoever decides which members may be named.
      */
     public const FREE_BUSY = '{' . self::NS . '}read-free-busy';
 
@@ -345,7 +344,17 @@ final class CalDav
     {
         $report->on(self::QUERY, (new CalendarQuery($this->server, $this->limits))(...));
         $report->on(self::MULTIGET, (new CalendarMultiGet($this->server, $this->limits))(...));
-        $report->on(self::FREE_BUSY_QUERY, (new FreeBusyQuery($this->server, $this->limits))(...));
+        // **And this is the one report §6.1.1's privilege reaches**, which
+        // the method's registry is told here: RFC 4791 Appendix A, marked
+        // Normative, pairs `REPORT` with "DAV:read or CALDAV:read-free-busy",
+        // and §6.1.1's closing paragraph names the operations the privilege
+        // does *not* reach — "GET, HEAD, OPTIONS, and PROPFIND" — with this
+        // method deliberately absent from the list.
+        $report->on(
+            self::FREE_BUSY_QUERY,
+            (new FreeBusyQuery($this->server, $this->limits, reachedBy: self::FREE_BUSY))(...),
+            self::FREE_BUSY,
+        );
     }
 
     /**
@@ -582,12 +591,16 @@ final class CalDav
 
         [$where, $collection] = $calendar;
 
+        CalendarObject::mustBeWrittenInUtf8($bytes);
+
         $object = CalendarObject::in($bytes) ?? throw new Forbidden(
             'A calendar object holds one iCalendar object: the CALDAV:valid-calendar-data precondition of RFC 4791 §5.3.2.1.',
             self::VALID_CALENDAR_DATA,
         );
 
         $this->limits->mustTake($bytes, $object, $this->kindsOf($collection));
+
+        CalendarObject::mustHoldValidData($object);
 
         CalendarObject::mustBeOneResource($object);
 

@@ -48,6 +48,12 @@ final class MemoryFile implements IFile, IMember, IProperties
      */
     public int $patchesAsked = 0;
 
+    /**
+     * How often the content has been read, so that a test can show nothing
+     * read a file to answer a question that did not need its content.
+     */
+    public int $readsAsked = 0;
+
     /** @var array<string, Element|string|null> */
     private array $properties = [];
 
@@ -66,6 +72,9 @@ final class MemoryFile implements IFile, IMember, IProperties
 
     /** Set where being read is to be refused. */
     private ?IHttpFailure $readingRefusal = null;
+
+    /** Set where being asked about at all is to be refused. */
+    private ?IHttpFailure $propertyAnswer = null;
 
     private ?MemoryCollection $parent = null;
 
@@ -100,13 +109,33 @@ final class MemoryFile implements IFile, IMember, IProperties
         return $this;
     }
 
+    /**
+     * Will not answer about itself at all, as a backend does for a member that
+     * is no longer its to describe: one that moved to another store names the
+     * place with a {@see \DavServices\Exception\Redirect}.
+     */
+    public function refuseProperties(IHttpFailure $refusal): self
+    {
+        $this->propertyAnswer = $refusal;
+
+        return $this;
+    }
+
     public function propertyNames(): array
     {
+        if ($this->propertyAnswer !== null) {
+            throw $this->propertyAnswer;
+        }
+
         return array_keys($this->properties);
     }
 
     public function properties(array $names): array
     {
+        if ($this->propertyAnswer !== null) {
+            throw $this->propertyAnswer;
+        }
+
         $this->askedFor = $names;
         $found = [];
 
@@ -201,6 +230,8 @@ final class MemoryFile implements IFile, IMember, IProperties
 
     public function get(): string
     {
+        $this->readsAsked++;
+
         if ($this->readingRefusal !== null) {
             throw $this->readingRefusal;
         }

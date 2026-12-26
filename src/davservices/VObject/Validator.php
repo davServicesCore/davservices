@@ -81,11 +81,15 @@ final class Validator
     /**
      * RFC 5545 §3.6, component by component, as its grammar comments give
      * them. Three of the four kinds of rule are worth a finding and the
-     * fourth is silence:
+     * fourth is silence. **Each comment is a pair of ABNF lines rather than a
+     * sentence**, and they are quoted here as the memo writes them:
      *
-     * - `required` — "REQUIRED, but MUST NOT occur more than once"
-     * - `once` — "OPTIONAL, but MUST NOT occur more than once"
-     * - `preferablyOnce` — "OPTIONAL, but SHOULD NOT occur more than once"
+     * - `required` — "; The following are REQUIRED," and "; but MUST NOT
+     *   occur more than once."
+     * - `once` — "; The following are OPTIONAL," and "; but MUST NOT occur
+     *   more than once."
+     * - `preferablyOnce` — "; The following is OPTIONAL," and "; but SHOULD
+     *   NOT occur more than once."
      *
      * **A property on none of these lists may appear as often as it likes**,
      * because every one of §3.6's lists ends in `x-prop / iana-prop`, so any
@@ -102,9 +106,9 @@ final class Validator
      * **`VCALENDAR` is not here**, although `calprops` is a table of the same
      * shape: its `VERSION` is a repair when missing rather than an error, and
      * this table knows only errors. {@see self::calendarRules()} holds that
-     * one, and the two entries of `calprops` that belong here — "calscale /
-     * method — OPTIONAL, but MUST NOT occur more than once" — are checked
-     * there beside it.
+     * one, and the two entries of `calprops` that belong here — `calscale /
+     * method`, under "; The following are OPTIONAL," and "; but MUST NOT
+     * occur more than once." — are checked there beside it.
      *
      * **`VALARM` is here with what every alarm holds**, and no more: §3.6.6
      * gives the component three grammars rather than one, and which of them
@@ -222,6 +226,80 @@ final class Validator
      * @var list<string>
      */
     private const HOLDS_AN_ALARM = ['VEVENT', 'VTODO'];
+
+    /**
+     * **What a card must hold is not the same from version to version**, and
+     * this server keeps two of them — see
+     * {@see \DavServices\CardDav\AddressData::KEPT}.
+     *
+     * RFC 2426 §4 writes 3.0's grammar with the body open and the duty in a
+     * comment —
+     *
+     * > vcard        = [group "."] "BEGIN" ":" "VCARD" 1*CRLF
+     * >                1*(contentline)
+     * >      ;A vCard object MUST include the VERSION, FN and N types.
+     * >                [group "."] "END" ":" "VCARD" 1*CRLF
+     *
+     * — and §1 says the same in its registration: "The vCard object MUST
+     * contain the FN, N and VERSION types." RFC 6350 §3.3 writes 4.0's with the
+     * version nailed to the front and **no `N`**:
+     *
+     * > vcard = "BEGIN:VCARD" CRLF
+     * >         "VERSION:4.0" CRLF
+     * >         1*contentline
+     * >         "END:VCARD" CRLF
+     * >   ; A vCard object MUST include the VERSION and FN properties.
+     * >   ; VERSION MUST come immediately after BEGIN:VCARD.
+     *
+     * So 3.0 asks for an `N` that 4.0 dropped, and 4.0 asks for a placement
+     * that 3.0 never had. A card held to the other one's list is refused for
+     * breaking a rule its own memo does not make.
+     *
+     * **`versionIsPinned` is everything RFC 6350 §6.7.9 pins about a
+     * `VERSION`** — one instance of it, immediately after `BEGIN:VCARD` —
+     * because that section says both in one breath and RFC 2426 says neither:
+     * its §4 comment line reads ";A vCard object MUST include the VERSION, FN
+     * and N types.", and "include" is a floor rather than a count.
+     *
+     * 📌 **A version not named here is asked neither**, which is the same
+     * silence {@see self::UNRECOGNISED} gives a component this memo never
+     * defined: a card cannot be held to a memo this library has not read. `FN`
+     * is asked of every card all the same, because both memos read in here
+     * make it mandatory and nothing in here can know what a third one would
+     * say — and so is the one rule neither of them leaves room to doubt, that
+     * a card's body is content lines.
+     *
+     * @var array<string, array{required: list<string>, versionIsPinned: bool}>
+     */
+    private const CARDS = [
+        '3.0' => ['required' => ['N'], 'versionIsPinned' => false],
+        '4.0' => ['required' => [], 'versionIsPinned' => true],
+    ];
+
+    /**
+     * What is asked of a card whose version {@see self::CARDS} does not name.
+     *
+     * 📌 **A card with no `VERSION` at all lands here too, and cannot tell
+     * this entry from the `4.0` one**: they ask for the same properties, and
+     * {@see self::versionOf()} answers an absent `VERSION` before it ever
+     * looks at `versionIsPinned`. A hand probe swapping the two is therefore
+     * equivalent rather than an untested branch — the branch itself is
+     * reached by every card of a version this library has not read.
+     */
+    private const ANY_CARD = ['required' => [], 'versionIsPinned' => false];
+
+    /**
+     * Why each mandatory property is mandatory, in the words of the memo that
+     * makes it so.
+     *
+     * @var array<string, string>
+     */
+    private const MANDATORY = [
+        'FN' => 'A vCard MUST have an FN (RFC 6350 §6.2.1, RFC 2426 §1), '
+            . 'and what it should say is nobody else to supply.',
+        'N' => 'A vCard 3.0 MUST have an N (RFC 2426 §1 and §4), '
+            . 'which RFC 6350 no longer asks of a 4.0 card.',
+    ];
 
     /**
      * Everything wrong with this object.
@@ -398,8 +476,8 @@ final class Validator
             );
         }
 
-        // The rest of `calprops`: "calscale / method — OPTIONAL, but MUST NOT
-        // occur more than once."
+        // The rest of `calprops`: `calscale / method`, under "; The
+        // following are OPTIONAL," and "; but MUST NOT occur more than once."
         foreach (['CALSCALE', 'METHOD'] as $name) {
             $findings = [...$findings, ...self::atMostOnce($calendar, $name, Severity::Error, $where)];
         }
@@ -700,8 +778,9 @@ final class Validator
     }
 
     /**
-     * §3.6.6: "'duration' and 'repeat' are both OPTIONAL, and MUST NOT occur
-     * more than once each; but if one occurs, so MUST the other."
+     * §3.6.6, in three ABNF comment lines: "; 'duration' and 'repeat' are
+     * both OPTIONAL,", "; and MUST NOT occur more than once each;" and "; but
+     * if one occurs, so MUST the other."
      *
      * A delay with no count repeats nothing, and a count with no delay puts
      * every repeat where the first trigger already was.
@@ -820,17 +899,18 @@ final class Validator
      */
     private static function cardRules(Component $card): array
     {
+        $rules = self::CARDS[$card->property('VERSION')?->value() ?? ''] ?? self::ANY_CARD;
         $findings = [];
 
-        if ($card->property('FN') === null) {
-            $findings[] = new Finding(
-                Severity::Error,
-                $card->name() . '/FN',
-                'A vCard MUST have an FN (RFC 6350 §6.2.1), and what it should say is nobody else to supply.',
-            );
+        foreach (['FN', ...$rules['required']] as $name) {
+            if ($card->property($name) !== null) {
+                continue;
+            }
+
+            $findings[] = new Finding(Severity::Error, $card->name() . '/' . $name, self::MANDATORY[$name]);
         }
 
-        $findings = [...$findings, ...self::versionOf($card)];
+        $findings = [...$findings, ...self::versionOf($card, $rules['versionIsPinned'])];
 
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
@@ -860,9 +940,15 @@ final class Validator
      * an RFC 2426 card, and telling it to be a 4.0 one would be telling it to
      * be a different document.
      *
+     * 📌 **Both of those are asked only where §6.7.9 is the memo in
+     * force**, which {@see self::CARDS} decides: a 3.0 card naming its
+     * version twice breaks no sentence of RFC 2426, and refusing it would
+     * refuse valid vCard data. A missing one is asked of every card, because
+     * the sentence that excuses it is about every earlier version.
+     *
      * @return list<Finding>
      */
-    private static function versionOf(Component $card): array
+    private static function versionOf(Component $card, bool $isPinned): array
     {
         $versions = $card->properties('VERSION');
         $version = $versions[0] ?? null;
@@ -875,9 +961,10 @@ final class Validator
             )];
         }
 
-        // §6.7.9 gives VERSION a cardinality of 1, which §6.1 reads as
-        // "Exactly one instance per vCard MUST be present".
-        if (count($versions) > 1) {
+        // §6.7.9 gives VERSION a cardinality of 1, and the table in §3.3 that
+        // defines the notation reads it as "Exactly one instance per vCard
+        // MUST be present".
+        if ($isPinned && count($versions) > 1) {
             return [new Finding(
                 Severity::Error,
                 $card->name() . '/VERSION',
@@ -885,9 +972,13 @@ final class Validator
             )];
         }
 
+        // RFC 6350 §3.3 writes "; VERSION MUST come immediately after
+        // BEGIN:VCARD" into 4.0's grammar; RFC 2426 §4 puts `1*(contentline)`
+        // after the `BEGIN` and says nothing about which of them comes first.
+        //
         // "Immediately after BEGIN:VCARD" is the first child and nothing
         // else, so the one the card holds first is the one that is in place.
-        if (($card->children()[0] ?? null) === $version) {
+        if (!$isPinned || ($card->children()[0] ?? null) === $version) {
             return [];
         }
 

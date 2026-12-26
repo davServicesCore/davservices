@@ -48,15 +48,19 @@ final class VisibleMembers
      *
      * @return array<string, INode>
      */
-    public static function of(EventEmitter $events, string $path, ICollection $node): array
-    {
+    public static function of(
+        EventEmitter $events,
+        string $path,
+        ICollection $node,
+        ?string $reachedBy = null,
+    ): array {
         $found = [];
 
         foreach ($node->children() as $child) {
             $found[Path::join($path, $child->name())] = $child;
         }
 
-        $listing = $events->emit(new ListingMembers($path, array_keys($found)));
+        $listing = $events->emit(new ListingMembers($path, array_keys($found), $reachedBy));
         $shown = array_flip($listing->visible());
         $visible = [];
 

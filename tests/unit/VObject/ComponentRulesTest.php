@@ -97,7 +97,11 @@ final class ComponentRulesTest extends TestCase
     }
 
     /**
-     * **"The following are REQUIRED, but MUST NOT occur more than once."**
+     * **The two comment lines every one of these grammars opens with** —
+     *
+     * > ; The following are REQUIRED,
+     * > ; but MUST NOT occur more than once.
+     *
      * Missing is an error rather than a repair: a `UID` nobody wrote is a
      * `UID` nobody can match again, and a `DTSTAMP` invented now would say
      * the object was written now.
@@ -160,9 +164,9 @@ final class ComponentRulesTest extends TestCase
     }
 
     /**
-     * **"The following are OPTIONAL, but MUST NOT occur more than once."**
-     * Which of the two was meant is not something anybody else can say, so it
-     * is an error and not a repair.
+     * **"; The following are OPTIONAL," and "; but MUST NOT occur more than
+     * once."** Which of the two was meant is not something anybody else can
+     * say, so it is an error and not a repair.
      *
      * @param non-empty-string $name
      * @param non-empty-string $property
@@ -252,8 +256,8 @@ final class ComponentRulesTest extends TestCase
     }
 
     /**
-     * **"The following is OPTIONAL, but SHOULD NOT occur more than once."**
-     * A SHOULD NOT is a warning and not an error — nothing is broken, but
+     * **"; The following is OPTIONAL," and "; but SHOULD NOT occur more than
+     * once."** A SHOULD NOT is a warning and not an error — nothing is broken, but
      * §3.8.5.3 says what follows: "The recurrence set generated with multiple
      * 'RRULE' properties is undefined."
      *
@@ -442,8 +446,9 @@ final class ComponentRulesTest extends TestCase
 
     /**
      * **`calprops` is a table of the same shape**, and two of its entries
-     * belong here: "calscale / method — OPTIONAL, but MUST NOT occur more
-     * than once." The calendar's own `PRODID` and `VERSION` are
+     * belong here: `calscale / method`, under "; The following are
+     * OPTIONAL," and "; but MUST NOT occur more than once." The calendar's
+     * own `PRODID` and `VERSION` are
      * {@see ValidatorTest}'s subject, because a missing `VERSION` is a repair
      * rather than an error and no table says that.
      *

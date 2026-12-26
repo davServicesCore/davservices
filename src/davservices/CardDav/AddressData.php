@@ -20,7 +20,6 @@ use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
 use DavServices\VObject\Serializer;
-use DavServices\VObject\VCard\Conversion;
 use DavServices\VObject\VCard\Converter;
 use DavServices\Xml\Element;
 
@@ -96,7 +95,17 @@ final class AddressData
 
     private const PROP = '{urn:ietf:params:xml:ns:carddav}prop';
 
-    private const VCARD = 'text/vcard';
+    /**
+     * The media type of a card, which §6.2.2 makes the default of the
+     * `content-type` attribute and of `CARDDAV:supported-address-data` alike:
+     * "In the absence of this property, the server MUST only accept data with
+     * the media type "text/vcard" and vCard version 3.0, and clients can assume
+     * that is all the server will accept." The version half of that default is
+     * {@see self::KEPT}'s; this is the type half, read from here wherever a
+     * media type is weighed against what a card is, so that the one place that
+     * spells it is this one.
+     */
+    public const VCARD = 'text/vcard';
 
     /**
      * The media types a server keeps unless it says otherwise.
@@ -116,9 +125,6 @@ final class AddressData
     private const DEFAULT_VERSION = '3.0';
 
     private const VERSION = 'VERSION';
-
-    /** The versions this library can write, whatever a server advertises. */
-    private const MAKEABLE = ['2.1', '3.0', '4.0'];
 
     /**
      * @param list<array{PropertyName, bool}> $wanted The properties named, and
@@ -227,9 +233,13 @@ final class AddressData
     private static function mustBeOneItKeeps(string $contentType, string $version, array $supported): void
     {
         foreach ($supported as [$type, $kept]) {
-            // RFC 9110 §8.3.1 makes a media type's "type, subtype, and
-            // parameter name tokens" case-insensitive. A version is a string
-            // the memo prints as it is, and is compared that way.
+            // ⚠ **This quotation was two sections stitched into one until
+            // 26.12.2026.** RFC 9110 §8.3.1 says "The type and subtype tokens
+            // are case-insensitive." and nothing of parameters; §5.6.6 carries
+            // the other half, "Parameter names are case-insensitive." Both
+            // halves hold, which is why the comparison below did not change
+            // with the citation. A version is a string the memo prints as it
+            // is, and is compared that way.
             if (strtolower($type) === $contentType && $kept === $version) {
                 return;
             }
@@ -292,15 +302,21 @@ final class AddressData
      */
     private function converted(Component $card): Component
     {
-        if ($this->contentType !== self::VCARD || !in_array($this->version, self::MAKEABLE, true)) {
+        if ($this->contentType !== self::VCARD) {
             throw $this->cannotConvert();
         }
 
         try {
-            return self::asked($card, $this->version)->card();
+            $made = Converter::to($card, $this->version);
         } catch (ParseError $unreadable) {
             throw $this->cannotConvert($unreadable);
         }
+
+        // Null is the writer's way of saying it has no such version, which is
+        // the first of the two failures above: a server may advertise a
+        // version this library cannot write, and §5.1.1's "it might not be
+        // possible for a server to convert" is then the plain truth.
+        return ($made ?? throw $this->cannotConvert())->card();
     }
 
     /**
@@ -314,27 +330,6 @@ final class AddressData
             self::CONVERSION,
             $why,
         );
-    }
-
-    /**
-     * Written as an `if` chain rather than a `match` for the reason
-     * {@see Filter\MatchType::holds()} is: an exhaustive `match` compiles with
-     * an implicit arm no value can reach, and the guard above has already left
-     * only these three.
-     *
-     * @throws ParseError If the card carries a version this cannot read
-     */
-    private static function asked(Component $card, string $version): Conversion
-    {
-        if ($version === '2.1') {
-            return Converter::toTwoOne($card);
-        }
-
-        if ($version === '3.0') {
-            return Converter::toThreeZero($card);
-        }
-
-        return Converter::toFourZero($card);
     }
 
     /**

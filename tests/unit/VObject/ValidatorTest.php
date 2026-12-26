@@ -286,6 +286,27 @@ final class ValidatorTest extends TestCase
     }
 
     /**
+     * **And an `N` on top of it, where the card says it is a 3.0 one**: RFC
+     * 2426 asks for both in one breath, its registration saying "The vCard
+     * object MUST contain the FN, N and VERSION types." and its §4 grammar
+     * ";A vCard object MUST include the VERSION, FN and N types."
+     *
+     * The card here **has** its `FN`, which is the point: the mandatory
+     * properties are a list to be walked to the end, not a first failure to
+     * stop at. RFC 6350 asks for no `N` at all, so this is the one rule in
+     * here that belongs to the older memo alone.
+     */
+    public function testAThreePointZeroCardWithoutANameIsAnError(): void
+    {
+        $card = new Component('VCARD');
+
+        $card->add(new Property('VERSION', '3.0'));
+        $card->add(new Property('FN', 'Ada Lovelace'));
+
+        self::assertContains([Severity::Error, 'VCARD/N'], $this->findingsIn($card));
+    }
+
+    /**
      * **RFC 6350 §6.7.9 answers this one itself**: "Note that earlier
      * versions of vCard allowed this property to be placed anywhere in the
      * vCard object, or even to be absent." A card without a version is an old
@@ -302,9 +323,15 @@ final class ValidatorTest extends TestCase
     }
 
     /**
-     * **And §6.7.9 gives VERSION a cardinality of 1**, which §6.1 reads as
-     * "Exactly one instance per vCard MUST be present". Which of two was
-     * meant is not something anybody else can say.
+     * **And §6.7.9 gives VERSION a cardinality of 1**, which the table in
+     * §3.3 reads as "Exactly one instance per vCard MUST be present". Which
+     * of two was meant is not something anybody else can say.
+     *
+     * 📌 **§6.1 held that table until 26.12.2026**, in this file and in
+     * {@see \DavServices\VObject\Validator} both, and it never did: §6.1 is
+     * "General Properties", and the cardinality notation is defined in §3.3
+     * over the grammar it annotates. The rule is the same one; only the
+     * section it was read from was wrong.
      */
     public function testAVCardWithTwoVersionsIsAnError(): void
     {
@@ -313,6 +340,60 @@ final class ValidatorTest extends TestCase
         $card->add(new Property('VERSION', '4.0'));
 
         self::assertContains([Severity::Error, 'VCARD/VERSION'], $this->findingsIn($card));
+    }
+
+    /**
+     * **And that cardinality is 4.0's alone**, so a 3.0 card is not held to
+     * it. RFC 2426 §4 writes 3.0's body as `1*(contentline)` with one comment
+     * line over it — ";A vCard object MUST include the VERSION, FN and N
+     * types." — and "include" is a floor rather than a count; §3.6.9 asks
+     * for presence and a value and says nothing about how often. Refusing
+     * such a card would refuse valid vCard data under a precondition about
+     * validity.
+     *
+     * 📌 **What that leaves unasked is the value**, and on purpose: a second
+     * line saying `4.0` in a 3.0 card does break §3.6.9's "The value MUST be
+     * "3.0" if the vCard corresponds to this specification", but this
+     * validator judges no VERSION value at all — see
+     * {@see \DavServices\VObject\Validator::versionOf()} on why — and a
+     * version this server does not keep is
+     * {@see \DavServices\Plugin\CardDav::mustBeAVersionItKeeps()}'s `415`
+     * rather than a validity problem.
+     */
+    public function testAThreePointZeroCardIsNotHeldToThatCardinality(): void
+    {
+        $card = new Component('VCARD');
+
+        $card->add(new Property('VERSION', '3.0'));
+        $card->add(new Property('FN', 'Ada Lovelace'));
+        $card->add(new Property('N', 'Lovelace;Ada;;;'));
+        $card->add(new Property('VERSION', '3.0'));
+
+        self::assertSame([], $this->findingsIn($card));
+    }
+
+    /**
+     * **A version neither memo in here names is asked for neither of their
+     * rules** ({@see \DavServices\VObject\Validator}'s `ANY_CARD`): a card
+     * saying `2.1` is written to a specification this library has not read,
+     * and holding it to RFC 6350's placement or to RFC 2426's `N` would refuse
+     * it for breaking a rule its own specification may never have made. `FN`
+     * is asked all the same, both memos read in here making it mandatory.
+     *
+     * Such a card does not reach this from an address book —
+     * {@see \DavServices\Plugin\CardDav::mustBeAVersionItKeeps()} answers a
+     * `415` first, `2.1` being no part of
+     * {@see \DavServices\CardDav\AddressData::KEPT} — but this validator is
+     * a library class and answers whoever asks it.
+     */
+    public function testACardOfAnotherVersionIsAskedForNeitherVersionsRules(): void
+    {
+        $card = new Component('VCARD');
+
+        $card->add(new Property('FN', 'Ada Lovelace'));
+        $card->add(new Property('VERSION', '2.1'));
+
+        self::assertSame([], $this->findingsIn($card));
     }
 
     /**
