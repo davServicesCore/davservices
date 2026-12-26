@@ -591,12 +591,16 @@ final class CalDav
 
         [$where, $collection] = $calendar;
 
+        CalendarObject::mustBeWrittenInUtf8($bytes);
+
         $object = CalendarObject::in($bytes) ?? throw new Forbidden(
             'A calendar object holds one iCalendar object: the CALDAV:valid-calendar-data precondition of RFC 4791 §5.3.2.1.',
             self::VALID_CALENDAR_DATA,
         );
 
         $this->limits->mustTake($bytes, $object, $this->kindsOf($collection));
+
+        CalendarObject::mustHoldValidData($object);
 
         CalendarObject::mustBeOneResource($object);
 

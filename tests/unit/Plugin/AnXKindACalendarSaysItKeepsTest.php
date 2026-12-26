@@ -196,9 +196,17 @@ final class AnXKindACalendarSaysItKeepsTest extends TestCase
      * kinds the memo never defined is not taking it off the kinds it did.
      *
      * Each of these four grammars — `eventprop`, `todoprop`, `jourprop` and
-     * `fbprop` — opens with `dtstamp / uid` under the two comment lines quoted
-     * in `CalendarObject::CARRIES_A_UID`, and `/calendars/things/` publishes
-     * all four, so nothing else is in the way.
+     * `fbprop` — opens with `dtstamp / uid` under two comment lines of its
+     * own, "; The following are REQUIRED," and "; but MUST NOT occur more
+     * than once.", and `/calendars/things/` publishes all four, so nothing
+     * else is in the way.
+     *
+     * **The precondition is the one about valid data**, and was
+     * `CALDAV:valid-calendar-object-resource` when this case was written.
+     * §4.1's three sentences about a `UID` presuppose a value rather than
+     * asking for one, so what a `VEVENT` without one breaks outright is RFC
+     * 5545 §3.6.1 — see
+     * {@see \DavServices\Tests\Unit\Plugin\AnInvalidCalendarNobodyCheckedTest}.
      *
      * @param non-empty-string $kind
      */
@@ -211,7 +219,7 @@ final class AnXKindACalendarSaysItKeepsTest extends TestCase
         $response = $this->putting($this->serverTaking(), '/calendars/things/no-uid.ics', $body);
 
         self::assertSame(403, $response->status());
-        self::assertStringContainsString('valid-calendar-object-resource', (string) $response->body());
+        self::assertStringContainsString('valid-calendar-data', (string) $response->body());
     }
 
     /**

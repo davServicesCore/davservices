@@ -349,16 +349,19 @@ final class CalendarObjectTest extends TestCase
     }
 
     /**
-     * **Exactly one means not none** (R-CAL-07). RFC 5545 §3.6.1 lists `uid`
-     * among the properties of a `VEVENT` that "are REQUIRED, but MUST NOT
-     * occur more than once", and §4.1's rule about which components may share
-     * a resource has nothing to hold on a component that has no `UID` at all.
+     * **Exactly one means not none** (R-CAL-07), and the half about none is
+     * §5.3.2.1's precondition for valid data rather than its one for §4.1's
+     * restrictions. RFC 5545 §3.6.1 lists `uid` among the properties of a
+     * `VEVENT` under "; The following are REQUIRED," — so an event without
+     * one is not valid iCalendar, which is a sentence broken outright, where
+     * §4.1's rules about which components may share a resource merely have
+     * nothing to hold on it.
      */
-    public function testAComponentWithoutAUidIsNoResource(): void
+    public function testAComponentWithoutAUidIsNoValidData(): void
     {
-        $this->expectRefusal('valid-calendar-object-resource', 'A VEVENT in a calendar carries a UID');
+        $this->expectRefusal('valid-calendar-data', 'UID MUST be specified once');
 
-        CalendarObject::mustBeOneResource($this->objectOf(
+        CalendarObject::mustHoldValidData($this->objectOf(
             "begin:vevent\r\ndtstamp:20041210T183904Z\r\nsummary:Nameless\r\nend:vevent\r\n",
         ));
     }
@@ -432,15 +435,17 @@ final class CalendarObjectTest extends TestCase
 
     /**
      * **Every component is asked, not just the ones before the first zone.**
-     * A `VTIMEZONE` comes first in almost every object a client sends, so a
-     * walk that stopped at it would ask nothing of the event behind it.
+     * A `VTIMEZONE` comes first in almost every object a client sends, and it
+     * carries no `UID`, so a walk that stopped at the first component without
+     * one would count nothing and refuse nothing.
      */
-    public function testAnEventBehindItsTimeZoneIsStillAsked(): void
+    public function testTheEventsBehindTheirTimeZoneAreStillAsked(): void
     {
-        $this->expectRefusal('valid-calendar-object-resource', 'A VEVENT in a calendar carries a UID');
+        $this->expectRefusal('valid-calendar-object-resource', 'different UIDs');
 
         CalendarObject::mustBeOneResource($this->objectOf(
-            self::ZONE . "BEGIN:VEVENT\r\nDTSTAMP:20041210T183904Z\r\nSUMMARY:Nameless\r\nEND:VEVENT\r\n",
+            self::ZONE . "BEGIN:VEVENT\r\nUID:1@example.com\r\nDTSTAMP:20041210T183904Z\r\nEND:VEVENT\r\n"
+            . "BEGIN:VEVENT\r\nUID:2@example.com\r\nDTSTAMP:20041210T183904Z\r\nEND:VEVENT\r\n",
         ));
     }
 

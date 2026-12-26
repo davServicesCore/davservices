@@ -81,11 +81,15 @@ final class Validator
     /**
      * RFC 5545 §3.6, component by component, as its grammar comments give
      * them. Three of the four kinds of rule are worth a finding and the
-     * fourth is silence:
+     * fourth is silence. **Each comment is a pair of ABNF lines rather than a
+     * sentence**, and they are quoted here as the memo writes them:
      *
-     * - `required` — "REQUIRED, but MUST NOT occur more than once"
-     * - `once` — "OPTIONAL, but MUST NOT occur more than once"
-     * - `preferablyOnce` — "OPTIONAL, but SHOULD NOT occur more than once"
+     * - `required` — "; The following are REQUIRED," and "; but MUST NOT
+     *   occur more than once."
+     * - `once` — "; The following are OPTIONAL," and "; but MUST NOT occur
+     *   more than once."
+     * - `preferablyOnce` — "; The following is OPTIONAL," and "; but SHOULD
+     *   NOT occur more than once."
      *
      * **A property on none of these lists may appear as often as it likes**,
      * because every one of §3.6's lists ends in `x-prop / iana-prop`, so any
@@ -102,9 +106,9 @@ final class Validator
      * **`VCALENDAR` is not here**, although `calprops` is a table of the same
      * shape: its `VERSION` is a repair when missing rather than an error, and
      * this table knows only errors. {@see self::calendarRules()} holds that
-     * one, and the two entries of `calprops` that belong here — "calscale /
-     * method — OPTIONAL, but MUST NOT occur more than once" — are checked
-     * there beside it.
+     * one, and the two entries of `calprops` that belong here — `calscale /
+     * method`, under "; The following are OPTIONAL," and "; but MUST NOT
+     * occur more than once." — are checked there beside it.
      *
      * **`VALARM` is here with what every alarm holds**, and no more: §3.6.6
      * gives the component three grammars rather than one, and which of them
@@ -398,8 +402,8 @@ final class Validator
             );
         }
 
-        // The rest of `calprops`: "calscale / method — OPTIONAL, but MUST NOT
-        // occur more than once."
+        // The rest of `calprops`: `calscale / method`, under "; The
+        // following are OPTIONAL," and "; but MUST NOT occur more than once."
         foreach (['CALSCALE', 'METHOD'] as $name) {
             $findings = [...$findings, ...self::atMostOnce($calendar, $name, Severity::Error, $where)];
         }
@@ -700,8 +704,9 @@ final class Validator
     }
 
     /**
-     * §3.6.6: "'duration' and 'repeat' are both OPTIONAL, and MUST NOT occur
-     * more than once each; but if one occurs, so MUST the other."
+     * §3.6.6, in three ABNF comment lines: "; 'duration' and 'repeat' are
+     * both OPTIONAL,", "; and MUST NOT occur more than once each;" and "; but
+     * if one occurs, so MUST the other."
      *
      * A delay with no count repeats nothing, and a count with no delay puts
      * every repeat where the first trigger already was.
