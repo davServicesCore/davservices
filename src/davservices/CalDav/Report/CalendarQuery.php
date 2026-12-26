@@ -250,7 +250,14 @@ final class CalendarQuery
 
         $report = new MultiStatus();
         $reported = 0;
-        $found = $this->matchesUnder($path, $node, $depth, $filter, $zone);
+        $found = $this->matchesUnder(
+            $path,
+            $node,
+            $depth,
+            $filter,
+            $zone,
+            CalendarObject::standsInACollectionOfThem($this->server->tree(), $path),
+        );
 
         foreach ($found as $where => [$member, $object, $moments]) {
             if ($reported === $this->atMost) {
@@ -316,8 +323,20 @@ final class CalendarQuery
         int $depth,
         Filter $filter,
         FloatingZone $zone,
+        bool $inACalendar,
     ): Generator {
         if (!$node instanceof ICollection) {
+            // **§7.2's upper bound, asked of the collection rather than of the
+            // file.** A member that reads as one `VCALENDAR` is still no
+            // calendar object resource unless a calendar collection holds it
+            // directly (§3), and §7.8 searches "for all calendar object
+            // resources that match a specified filter" — so a file loose in a
+            // folder is not a match that was filtered out, it is not a
+            // candidate at all.
+            if (!$inACalendar) {
+                return;
+            }
+
             $object = CalendarObject::of($node);
 
             if ($object === null) {
@@ -340,8 +359,10 @@ final class CalendarQuery
             return;
         }
 
+        $holdsObjects = $inACalendar || CalendarObject::containsCalendarObjects($node);
+
         foreach (VisibleMembers::of($this->server->events(), $path, $node) as $member => $child) {
-            yield from $this->matchesUnder($member, $child, $depth - 1, $filter, $zone);
+            yield from $this->matchesUnder($member, $child, $depth - 1, $filter, $zone, $holdsObjects);
         }
     }
 

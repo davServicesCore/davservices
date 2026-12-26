@@ -287,6 +287,24 @@ final class CalendarMultiGet
             return;
         }
 
+        // **§7.2's upper bound, before the body is read.** §7.9 asks the
+        // client to name "calendar object resources within that collection",
+        // and §3 makes a file that no calendar holds directly none of them,
+        // whatever it reads as — so the answer is that there is no calendar
+        // object resource at that URL. A `404` rather than the `403` below,
+        // which says the thing that is there is of the wrong kind: here
+        // nothing of the kind is there at all.
+        if (!CalendarObject::standsInACollectionOfThem($this->server->tree(), $where)) {
+            $report->addStatus(
+                $href,
+                404,
+                null,
+                'RFC 4791 §3: a calendar object resource is a direct child of a calendar collection, and this is not.',
+            );
+
+            return;
+        }
+
         $object = CalendarObject::of($node);
 
         if ($object === null) {

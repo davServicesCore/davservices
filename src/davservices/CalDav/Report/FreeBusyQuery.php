@@ -370,13 +370,24 @@ final class FreeBusyQuery
         // `VFREEBUSY`, and a range that reaches past the ceiling is refused
         // rather than cut short. Two hand probes that walked the members the
         // other way round went unnoticed for exactly that reason.
-        $pending = [[$path, $node, $depth]];
+        $pending = [[$path, $node, $depth, CalendarObject::standsInACollectionOfThem(
+            $this->server->tree(),
+            $path,
+        )]];
 
         while ($pending !== []) {
-            [$at, $member, $left] = array_shift($pending);
+            [$at, $member, $left, $inACalendar] = array_shift($pending);
 
             if (!$member instanceof ICollection) {
-                $object = CalendarObject::of($member);
+                // **§7.2's upper bound.** A member that reads as one
+                // `VCALENDAR` is no calendar object resource unless a calendar
+                // collection holds it directly (§3), and this report may
+                // "only consider calendar object resources contained in
+                // calendar collections that are targeted by the REPORT
+                // request". An hour from a file loose in a folder would
+                // otherwise be reported as busy time of calendars that never
+                // held it.
+                $object = $inACalendar ? CalendarObject::of($member) : null;
 
                 // §4.1 says what a calendar object resource is, and a member
                 // that is not one — a note, something that is no file — is
@@ -394,11 +405,12 @@ final class FreeBusyQuery
             }
 
             $below = [];
+            $holdsObjects = $inACalendar || CalendarObject::containsCalendarObjects($member);
 
             foreach (
                 VisibleMembers::of($this->server->events(), $at, $member, $this->reachedBy) as $under => $child
             ) {
-                $below[] = [$under, $child, $left - 1];
+                $below[] = [$under, $child, $left - 1, $holdsObjects];
             }
 
             $pending = [...$below, ...$pending];
