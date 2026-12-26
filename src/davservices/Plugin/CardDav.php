@@ -133,7 +133,7 @@ final class CardDav
     private const LOCATION_OK = '{' . self::NS . '}addressbook-collection-location-ok';
 
     /** §6.3.2.1: the body is valid data for its media type (i.e. valid vCard). */
-    private const VALID_ADDRESS_DATA = '{' . self::NS . '}valid-address-data';
+    private const VALID_ADDRESS_DATA = AddressObject::VALID_DATA;
 
     /** §6.3.2.1: no other card in the address book already holds that `UID`. */
     private const NO_UID_CONFLICT = '{' . self::NS . '}no-uid-conflict';
@@ -611,6 +611,8 @@ final class CardDav
             );
         }
 
+        AddressObject::mustBeWrittenInUtf8($bytes);
+
         $card = AddressObject::in($bytes) ?? throw new Forbidden(
             'An address object holds a single vCard component only: RFC 6352 §5.1, and the CARDDAV:valid-address-data precondition of §6.3.2.1.',
             self::VALID_ADDRESS_DATA,
@@ -640,6 +642,8 @@ final class CardDav
         }
 
         $this->mustBeAVersionItKeeps($version);
+
+        AddressObject::mustHoldValidData($card);
 
         $taken = $this->whoAlreadyHas($uid, $book, $collection, $path, $leaving);
 
