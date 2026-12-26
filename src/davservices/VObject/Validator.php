@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\VObject;
 
 use DavServices\VObject\Value\DateTime;
+use DavServices\VObject\Value\Integer;
 use DavServices\VObject\Value\Period;
 
 /**
@@ -267,6 +268,62 @@ final class Validator
         'DTEND' => 'A DTEND in a VFREEBUSY is specified in the UTC time format (RFC 5545 §3.8.2.2).',
         'DTSTART' => 'A DTSTART in a VFREEBUSY is specified in UTC time (RFC 5545 §3.8.2.4).',
     ];
+
+    /**
+     * §3.3.8: "The valid range for 'integer' is -2147483648 to 2147483647."
+     *
+     * **Which is a range this library reads nowhere else.** `Value\Integer`
+     * leaves it alone on purpose, because RFC 6350 §4.5 gives the very same
+     * grammar sixty-four bits and no class can hold both: which of them
+     * applies depends on which kind of file is in front of it, and that is
+     * known here.
+     */
+    private const LEAST = -2147483648;
+
+    /** The other end of the same sentence. */
+    private const MOST = 2147483647;
+
+    /**
+     * The range a property's own section states for its value, and what to
+     * say about a value outside it.
+     *
+     * **Two of the four sections state one and two state none.** §3.8.1.8 and
+     * §3.8.1.9 name their own ends; §3.8.6.2 and §3.8.7.4 name the value type
+     * and nothing more, which leaves them the range the value type carries,
+     * and so the finding for those two cites §3.3.8, where that range stands.
+     *
+     * 📌 **Zero is a percentage.** §3.8.1.8 writes "a positive integer between
+     * 0 and 100" and then "A value of '0' indicates the to-do has not yet been
+     * started": the section contradicts itself, and its own later sentence is
+     * what decides.
+     *
+     * @var array<string, array{int, int, string}>
+     */
+    private const IN_RANGE = [
+        'PERCENT-COMPLETE' => [
+            0,
+            100,
+            'A PERCENT-COMPLETE is an integer between 0 and 100 (RFC 5545 §3.8.1.8).',
+        ],
+        'PRIORITY' => [
+            0,
+            9,
+            'A PRIORITY is an integer in the range 0 to 9 (RFC 5545 §3.8.1.9).',
+        ],
+        'REPEAT' => [
+            self::LEAST,
+            self::MOST,
+            'A REPEAT is an integer in the range -2147483648 to 2147483647 (RFC 5545 §3.3.8).',
+        ],
+        'SEQUENCE' => [
+            self::LEAST,
+            self::MOST,
+            'A SEQUENCE is an integer in the range -2147483648 to 2147483647 (RFC 5545 §3.3.8).',
+        ],
+    ];
+
+    /** §3.7.1: `calvalue = "GREGORIAN"`, and that is the whole of it. */
+    private const GREGORIAN = 'GREGORIAN';
 
     /**
      * **What a card must hold is not the same from version to version**, and
@@ -523,6 +580,29 @@ final class Validator
             $findings = [...$findings, ...self::atMostOnce($calendar, $name, Severity::Error, $where)];
         }
 
+        $scale = $calendar->property('CALSCALE');
+
+        // §3.7.1 admits one name and this library computes in one calendar:
+        // every date here is counted in the proleptic Gregorian one PHP gives
+        // it, which is also the assumption this section licenses where the
+        // property is absent. A file naming another scale would be expanded,
+        // matched and reported as though it had named this one.
+        //
+        // **Read whatever its spelling**: a `calvalue` is an enumerated
+        // property value, which §3.1 reads case-insensitively, and §3.7.1
+        // writes it as an ABNF literal, which RFC 5234 §2.3 reads the same way
+        // — as {@see self::whatItsActionAsksFor()} reads an `ACTION`.
+        if ($scale !== null && strtoupper($scale->value()) !== self::GREGORIAN) {
+            $findings[] = new Finding(
+                Severity::Error,
+                $where . '/CALSCALE',
+                sprintf(
+                    'The one calendar scale RFC 5545 §3.7.1 admits is GREGORIAN, and this says "%s".',
+                    $scale->value(),
+                ),
+            );
+        }
+
         // "The following is REQUIRED if the component appears in an iCalendar
         // object that doesn't specify the 'METHOD' property" — the one rule of
         // §3.6 that depends on the object around the component, which is why
@@ -726,6 +806,7 @@ final class Validator
                 'RELATED is specified only on a trigger whose value is a DURATION (RFC 5545 §3.8.6.3).',
             ],
             ...self::whatIsNoUtcTime($component),
+            ...self::whatIsOutsideItsRange($component),
         ];
     }
 
@@ -1079,6 +1160,75 @@ final class Validator
         $end = $period->end();
 
         return $period->start()->isUtc() && ($end === null || $end->isUtc());
+    }
+
+    /**
+     * What {@see self::IN_RANGE} says of every number a component carries,
+     * asked once per name however many values stand under it, as
+     * {@see self::whatIsNoUtcTime()} is.
+     *
+     * **The range is asked of the property and not of the kind it stands in.**
+     * §3.8.1.8 and §3.8.1.9 state theirs of "the property value", and what
+     * §3.3.8 states it states of the value type: where a property may stand at
+     * all is a different sentence, and §3.6's lists are what answer it.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatIsOutsideItsRange(Component $component): array
+    {
+        $couldBeWrong = [];
+
+        foreach (self::IN_RANGE as $name => [$least, $most, $because]) {
+            $couldBeWrong[] = [
+                self::aValueOutsideItsRange($component, $name, $least, $most),
+                '/' . $name,
+                $because,
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether any value a component carries under that name is outside the
+     * range, both ends being inside it.
+     *
+     * 📌 **A value that is no integer at all is outside the range too**, as
+     * a value that is no date-time is in no UTC form ({@see self::isAUtcTime()}):
+     * these sections name one range of one value type, and a word is in
+     * neither. A finding of its own saying so would tell a client nothing it
+     * could act on differently.
+     */
+    private static function aValueOutsideItsRange(
+        Component $component,
+        string $name,
+        int $least,
+        int $most,
+    ): bool {
+        foreach ($component->properties($name) as $property) {
+            $number = self::numberOf($property->value());
+
+            if ($number === null || $number < $least || $number > $most) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The number a written value carries, or nothing where it carries none:
+     * §3.3.8's grammar, a list where the grammar of a single value admits
+     * none, and a number too large for this machine to hold are each a value
+     * no range can be measured against.
+     */
+    private static function numberOf(string $value): ?int
+    {
+        try {
+            return Integer::decode($value);
+        } catch (ParseError) {
+            return null;
+        }
     }
 
     /**
