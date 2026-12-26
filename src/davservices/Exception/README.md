@@ -11,16 +11,20 @@ turns what it catches into a response.
 | `IHttpFailure` | What the server needs to answer a failure: the status, and the precondition to name in a `DAV:error` body |
 | `DavException` | The abstract base; fixes the status of a subclass in a constant and hands it on as the exception code |
 | `BadRequest` … `InsufficientStorage` | One class per status the library reports |
+| `IPointsElsewhere` | A failure that also names where the resource is instead (RFC 4918 §13.2) |
+| `Redirect` | The one failure whose status is an argument rather than its class: the 3xx family |
 
 ## The statuses
 
 | Status | Class | Thrown when |
 |---|---|---|
+| 300, 301, 302, 303, 305, 307, 308 | `Redirect` | The resource is somewhere else, and the place goes out with it |
 | 400 | `BadRequest` | The request cannot be parsed |
 | 401 | `Unauthorized` | Credentials are missing or wrong |
 | 403 | `Forbidden` | Understood and refused |
 | 404 | `NotFound` | Nothing bound there, or the caller may not know |
 | 405 | `MethodNotAllowed` | The method does not apply to this resource |
+| 406 | `NotAcceptable` | Nothing the request will take can be made of the resource |
 | 409 | `Conflict` | The parent collection is missing |
 | 412 | `PreconditionFailed` | An `If`, `If-Match` or `If-None-Match` did not hold |
 | 413 | `PayloadTooLarge` | The body exceeds the configured limit |
@@ -59,11 +63,22 @@ A new status is one file: a class DocBlock saying when it is thrown, and
 `protected const STATUS`. Nothing else, by design — a hierarchy that costs a
 method per member grows a status nobody dares to add.
 
+`Redirect` is the exception to that shape and says why in its own DocBlock: a
+`403` is a `403` whoever throws it, while which redirect is meant — 301 or 302,
+307 or 308 — is the resource's to say. It implements `IHttpFailure` directly,
+because `DavException` fixes `status()` for good reason.
+
 ## Boundaries
 
 The `Allow` header of a `405`, the `WWW-Authenticate` of a `401` and the
 `Content-Range` of a `416` are set by the server and the plugins, which know
 the resource. An exception carries the status and its precondition, no more.
+
+The `Location` of a redirect is the one field a refusal does carry, because
+only the thing that moved knows where it went. RFC 4918 §14.9 makes it one
+fact in two places — the header, and the `DAV:location` of a Multi-Status — so
+`Dav\Server` writes the field and `Xml\MultiStatus` writes the element, both
+from `IPointsElsewhere::location()`.
 
 The first of the three is the server's, whoever raised the `405`:
 `Dav\Server::sayWhatIsAllowed()` fills it with every method a handler is
