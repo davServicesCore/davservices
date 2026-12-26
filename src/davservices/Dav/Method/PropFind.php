@@ -21,6 +21,7 @@ use DavServices\Dav\Server;
 use DavServices\Dav\VisibleMembers;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
+use DavServices\Exception\IPointsElsewhere;
 use DavServices\Exception\NotFound;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
@@ -218,23 +219,67 @@ final class PropFind
         array $names,
         int $depth,
     ): void {
-        $report->addProperties($this->server->hrefOf($path, $node), $this->answersFor($path, $node, $form, $names));
+        // **Everything this resource could refuse is asked before anything is
+        // written about it** — its properties, and the members it holds. A
+        // collection that answers its properties and then will not list what is
+        // in it would otherwise leave a `propstat` in the document that the
+        // refusal has to be reported beside, and one href would have two fates.
+        $answers = $this->answersFor($path, $node, $form, $names);
+        $members = $depth === 0 || !$node instanceof ICollection
+            ? []
+            : VisibleMembers::of($this->server->events(), $path, $node);
 
-        if ($depth === 0 || !$node instanceof ICollection) {
-            return;
-        }
+        $report->addProperties($this->server->hrefOf($path, $node), $answers);
 
-        $members = VisibleMembers::of($this->server->events(), $path, $node);
         $reported = $this->atMostMembers === null
             ? $members
             : array_slice($members, 0, $this->atMostMembers, true);
 
         foreach ($reported as $member => $child) {
-            $this->report($report, $member, $child, $form, $names, $depth - 1);
+            $this->reportMember($report, $member, $child, $form, $names, $depth - 1);
         }
 
         if (count($reported) < count($members)) {
             $this->sayThereWasMore($report, $path, $node, count($reported));
+        }
+    }
+
+    /**
+     * A member, and the one refusal that is reported rather than answered.
+     *
+     * **RFC 4918 §13.2, "Handling Redirected Child Resources":** "Multi-Status
+     * responses contain many resource addresses, but the original definition in
+     * [RFC2518] did not have any place for the server to provide the new URI
+     * for redirected resources. […] Servers MUST use this new element with
+     * redirect responses in Multi-Status." A member that lives somewhere else
+     * now is therefore a `DAV:response` of its own, with the place it went, and
+     * the listing goes on without it.
+     *
+     * **It stops there.** A member that may not be read or has just been
+     * deleted still takes the whole request down, as it always did: those are
+     * answers about the request, and a `207` that quietly reported them per
+     * member would change what every other refusal means. The redirect is
+     * singled out because it is the only one this memo tells the server to put
+     * in the document.
+     *
+     * **And nothing below it is walked.** Where the resource is is where its
+     * members are, and §13.2 has the client "reissue the request to the
+     * individual redirected resource" to find them.
+     *
+     * @param list<string> $names
+     */
+    private function reportMember(
+        MultiStatus $report,
+        string $path,
+        INode $node,
+        PropFindForm $form,
+        array $names,
+        int $depth,
+    ): void {
+        try {
+            $this->report($report, $path, $node, $form, $names, $depth);
+        } catch (IPointsElsewhere $moved) {
+            $report->addFailure($this->server->hrefOf($path, $node), $moved);
         }
     }
 

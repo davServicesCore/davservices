@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Xml;
 
 use DavServices\Exception\IHttpFailure;
+use DavServices\Exception\IPointsElsewhere;
 use DavServices\Http\Response;
 
 /**
@@ -99,12 +100,15 @@ final class MultiStatus
      *                                   applies: its name where it is empty,
      *                                   the element itself where it carries
      *                                   detail of its own
+     * @param string|null $location Where the resource is instead, for a
+     *                              redirect (RFC 4918 §13.2)
      */
     public function addStatus(
         string $href,
         int $status,
         Element|string|null $error = null,
         ?string $description = null,
+        ?string $location = null,
     ): void {
         $response = self::responseFor($href);
 
@@ -115,6 +119,7 @@ final class MultiStatus
         }
 
         self::describe($response, $description);
+        self::sayWhereInstead($response, $location);
 
         $this->responses[] = $response;
     }
@@ -123,15 +128,30 @@ final class MultiStatus
      * Adds a resource that was refused, as the refusal itself describes it.
      *
      * Every method that reports a failure per path does it the same way: the
-     * status, the precondition where the refusal names one, and the message
-     * where there is one to read. A refusal that came without a message says
-     * nothing rather than saying nothing at length.
+     * status, the precondition where the refusal names one, the message where
+     * there is one to read, and — where the resource is elsewhere — the place
+     * it went. A refusal that came without a message says nothing rather than
+     * saying nothing at length.
+     *
+     * **The redirect is why this method exists at all** (RFC 4918 §13.2):
+     * "Multi-Status responses contain many resource addresses, but the
+     * original definition in [RFC2518] did not have any place for the server to
+     * provide the new URI for redirected resources. […] Servers MUST use this
+     * new element with redirect responses in Multi-Status." Every method that
+     * reports per path comes through here, so the duty is kept in one place
+     * for all of them.
      */
     public function addFailure(string $href, IHttpFailure $failure): void
     {
         $message = $failure->getMessage();
 
-        $this->addStatus($href, $failure->status(), $failure->errorElement(), $message === '' ? null : $message);
+        $this->addStatus(
+            $href,
+            $failure->status(),
+            $failure->errorElement(),
+            $message === '' ? null : $message,
+            $failure instanceof IPointsElsewhere ? $failure->location() : null,
+        );
     }
 
     /**
@@ -308,6 +328,30 @@ final class MultiStatus
         $element->appendText(rtrim(sprintf('HTTP/1.1 %d %s', $status, (new Response($status))->reason())));
 
         return $element;
+    }
+
+    /**
+     * `DAV:location`, which RFC 4918 §14.9 fills with "a single href element
+     * with the same value that would be used in a Location header".
+     *
+     * It comes last, after the condition and after the description, because
+     * §14.24 puts it there:
+     *
+     *     <!ELEMENT response (href, ((href*, status)|(propstat+)),
+     *                         error?, responsedescription? , location?) >
+     */
+    private static function sayWhereInstead(Element $response, ?string $location): void
+    {
+        if ($location === null) {
+            return;
+        }
+
+        $element = new Element('{DAV:}location');
+        $target = new Element('{DAV:}href');
+
+        $target->appendText($location);
+        $element->append($target);
+        $response->append($element);
     }
 
     private static function describe(Element $response, ?string $description): void

@@ -23,6 +23,7 @@ use DavServices\Event\EventEmitter;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
+use DavServices\Exception\IPointsElsewhere;
 use DavServices\Exception\NotFound;
 use DavServices\Exception\NotImplemented;
 use DavServices\Exception\PayloadTooLarge;
@@ -736,10 +737,34 @@ final class Server
         $precondition = $failure->errorElement();
 
         if ($precondition === null) {
-            return new Response($failure->status());
+            return $this->sayWhereInstead(new Response($failure->status()), $failure);
         }
 
-        return (new Response($failure->status(), body: $this->writer->write(Error::of($precondition))))
-            ->withHeader('Content-Type', 'application/xml; charset=utf-8');
+        return $this->sayWhereInstead(
+            (new Response($failure->status(), body: $this->writer->write(Error::of($precondition))))
+                ->withHeader('Content-Type', 'application/xml; charset=utf-8'),
+            $failure,
+        );
+    }
+
+    /**
+     * The `Location` of a resource that is somewhere else.
+     *
+     * RFC 4918 §14.9 defines its `DAV:location` as the value "that would be
+     * used in a Location header", so a refusal that names a place names it in
+     * the field HTTP already has wherever there is no Multi-Status to carry
+     * the element — and §13.1 leaves the field undefined inside one, so a
+     * resource the request is about is answered this way rather than reported.
+     * RFC 9110 §15.4 asks it of each of these statuses in turn, of 307 as
+     * "The server SHOULD generate a Location header field in the response
+     * containing a URI reference for the different URI."
+     */
+    private function sayWhereInstead(Response $answer, IHttpFailure $failure): Response
+    {
+        if (!$failure instanceof IPointsElsewhere) {
+            return $answer;
+        }
+
+        return $answer->withHeader('Location', $failure->location());
     }
 }
