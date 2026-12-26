@@ -14,7 +14,9 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Dav\Method;
 
 use DateTimeImmutable;
+use DavServices\Dav\Event\RepresentationRequested;
 use DavServices\Dav\Method\Get;
+use DavServices\Dav\Representation;
 use DavServices\Dav\Server;
 use DavServices\Dav\Tree;
 use DavServices\Exception\MethodNotAllowed;
@@ -297,6 +299,70 @@ final class GetTest extends TestCase
         $server->onMethod('HEAD', $get(...));
 
         return $server->handle(new Request($method, $target, new Headers($headers)));
+    }
+
+    /**
+     * **What a listener offers is what goes out** (RFC 9110 §12). Content
+     * negotiation cannot live in this method — what a card converts into is
+     * CardDAV's knowledge — so the question is asked, and whatever comes back
+     * is described and sent as if the tree had held it.
+     */
+    public function testSendsTheRepresentationAListenerOffers(): void
+    {
+        $response = $this->negotiated();
+
+        self::assertSame(200, $response->status());
+        self::assertSame('made for this client', $response->body());
+        self::assertSame('text/plain; charset=utf-8', $response->headers()->first('Content-Type'));
+        self::assertSame('20', $response->headers()->first('Content-Length'));
+    }
+
+    /**
+     * **And the listener is asked before the conditions are weighed.** RFC
+     * 9110 §8.8.3 makes a tag "the current entity tag for the selected
+     * representation": the stored file's tag is `"abc"`, and a client holding
+     * that tag is holding
+     * the stored octets — answering `304` to it while sending something else
+     * would be answering about a body it never had.
+     */
+    public function testWeighsTheConditionsAgainstTheRepresentationThatGoesOut(): void
+    {
+        $response = $this->negotiated(['If-None-Match' => '"abc"']);
+
+        self::assertSame(200, $response->status());
+        self::assertSame('made for this client', $response->body());
+    }
+
+    /**
+     * A server whose listener answers with a representation of whatever file
+     * the event hands it.
+     *
+     * @param array<string, string> $headers
+     */
+    private function negotiated(array $headers = []): Response
+    {
+        $root = new MemoryCollection('');
+        $root->add(new StreamFile('work.ics', self::CONTENT));
+
+        $server = new Server(new Tree($root));
+
+        $server->events()->on(
+            RepresentationRequested::class,
+            static function (RepresentationRequested $event): void {
+                self::assertSame('work.ics', $event->path());
+
+                $event->answerWith(new Representation(
+                    $event->file(),
+                    'made for this client',
+                    'text/plain; charset=utf-8',
+                ));
+            },
+        );
+
+        $get = new Get($server);
+        $server->onMethod('GET', $get(...));
+
+        return $server->handle(new Request('GET', '/work.ics', new Headers($headers)));
     }
 
     /**

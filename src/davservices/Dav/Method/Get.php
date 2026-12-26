@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Dav\Method;
 
 use DateTimeInterface;
+use DavServices\Dav\Event\RepresentationRequested;
 use DavServices\Dav\IFile;
 use DavServices\Dav\Precondition\HttpConditions;
 use DavServices\Dav\Server;
@@ -59,13 +60,16 @@ final class Get
      */
     public function __invoke(Request $request): Response
     {
-        $node = $this->server->tree()->node($this->server->path($request));
+        $path = $this->server->path($request);
+        $node = $this->server->tree()->node($path);
 
         if (!$node instanceof IFile) {
             // It is there, so this is no `404`; `GET` simply does not apply to
             // it while nothing is registered to make a page out of it.
             throw new MethodNotAllowed('A collection cannot be fetched.');
         }
+
+        $node = $this->chosenRepresentation($request, $node, $path);
 
         // **RFC 9110 §13.2.1 puts the conditions here**, after the checks of
         // the method and before it acts: "a recipient cache or origin server
@@ -89,6 +93,30 @@ final class Get
         $response = $this->send($node, $request, $response);
 
         return $request->method() === 'HEAD' ? $response->withBody(null) : $response;
+    }
+
+    /**
+     * **Which representation of the file goes out** (RFC 9110 §12).
+     *
+     * Content negotiation is not this method's business and cannot be: what a
+     * `text/vcard` of one version converts into is CardDAV's knowledge, and
+     * what an image scales down to is somebody else's. So the question is
+     * asked, and whatever is offered is described, conditioned and ranged
+     * below as if the tree had held it — which is the whole reason the seam is
+     * a file rather than an answer.
+     *
+     * **It is asked before the preconditions are weighed**, because RFC 9110
+     * §8.8.3 makes an entity tag "the current entity tag for the selected
+     * representation" — one way of having several being "content negotiation
+     * resulting in multiple representations being valid at the same time". A
+     * `304` owed to the stored octets would be the wrong answer to a client
+     * holding a converted body.
+     */
+    private function chosenRepresentation(Request $request, IFile $file, string $path): IFile
+    {
+        $asked = new RepresentationRequested($request, $file, $path);
+
+        return $this->server->events()->emit($asked)->representation() ?? $file;
     }
 
     /**

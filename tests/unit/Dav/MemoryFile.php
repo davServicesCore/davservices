@@ -48,6 +48,12 @@ final class MemoryFile implements IFile, IMember, IProperties
      */
     public int $patchesAsked = 0;
 
+    /**
+     * How often the content has been read, so that a test can show nothing
+     * read a file to answer a question that did not need its content.
+     */
+    public int $readsAsked = 0;
+
     /** @var array<string, Element|string|null> */
     private array $properties = [];
 
@@ -201,6 +207,8 @@ final class MemoryFile implements IFile, IMember, IProperties
 
     public function get(): string
     {
+        $this->readsAsked++;
+
         if ($this->readingRefusal !== null) {
             throw $this->readingRefusal;
         }
