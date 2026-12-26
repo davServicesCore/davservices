@@ -232,6 +232,25 @@ final class AddressBookMultiGet
             return;
         }
 
+        // §8.2 again, and before the body is read: a href a client wrote is no
+        // licence to consider what §4 says is not there. §8.7 asks for a
+        // response all the same — "In the case of an error accessing any of
+        // the provided DAV:href resources, the server MUST return the
+        // appropriate error status code in the DAV:status element of the
+        // corresponding DAV:response element" — and `404` is the appropriate
+        // one: the file is plainly there to a client that may read the folder,
+        // and what is absent is an address object resource at that URL.
+        if (!AddressObject::standsInACollectionOfThem($this->server->tree(), $where)) {
+            $report->addStatus(
+                $href,
+                404,
+                null,
+                'RFC 6352 §4: an address object resource is a direct child of an address book collection, and this is not.',
+            );
+
+            return;
+        }
+
         $card = AddressObject::of($node);
 
         if ($card === null) {

@@ -15,7 +15,11 @@ namespace DavServices\CardDav;
 
 use DavServices\Dav\IFile;
 use DavServices\Dav\INode;
+use DavServices\Dav\IResourceType;
+use DavServices\Dav\Tree;
+use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
+use DavServices\Uri\Path;
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
 use DavServices\VObject\Reader;
@@ -102,6 +106,76 @@ final class AddressObject
         }
 
         return $card;
+    }
+
+    /**
+     * **Whether a collection holds address object resources as its direct
+     * children**, asked of whatever a deployment published rather than of this
+     * library's own classes: a backend answering `CARDDAV:addressbook` in its
+     * `DAV:resourcetype` has said so as plainly as {@see AddressBook} does,
+     * §5.2 making that element the thing a book reports.
+     *
+     * 📌 **There is one such kind and no second**, which is where this parts
+     * company with
+     * {@see \DavServices\CalDav\CalendarObject::containsCalendarObjects()}: a
+     * scheduling Inbox holds calendar object resources by RFC 6638 §2.2, and
+     * CardDAV has nothing of the sort — no memo read here names a second
+     * collection whose children are cards.
+     */
+    public static function containsAddressObjects(INode $node): bool
+    {
+        return $node instanceof IResourceType
+            && in_array(AddressBook::ADDRESSBOOK, $node->resourceTypes(), true);
+    }
+
+    /**
+     * **Whether anything above a path holds address object resources**, which
+     * is what makes the thing at it one at all.
+     *
+     * §8.2 forbids a report considering anything else: "servers MUST only
+     * consider address object resources contained in address book collections
+     * that are targeted by the REPORT based on the value of the Depth request
+     * header". A card loose in a folder that no address book holds is therefore
+     * not a match a filter rejected — it is no candidate, and §8.6 says the
+     * same from the other side, searching "for all address object resources
+     * that match a specified filter".
+     *
+     * 📌 **Anywhere above, not the direct collection alone**, and §5.2
+     * restriction (b) is its own reason: a book may hold "collections that are
+     * not address book collections", and of those the memo says "This
+     * specification does not define how collections contained in an address
+     * book collection are used or how they relate to any address object
+     * resources contained in the address book collection." Where a memo says in
+     * as many words that it defines nothing, there is nothing to obey, and the
+     * narrower reading would have this library invent a restriction and
+     * silently drop what deployments already store. §8.7 points the same way,
+     * its hrefs needing to be "members (not necessarily internal members) of
+     * the resource identified by the Request-URI".
+     *
+     * **Nor is there a question of which book**, (b) forbidding one inside
+     * another "at any depth".
+     *
+     * **A path whose collections are not there is in none**, which is the
+     * honest answer rather than an error: a report that fell over on a href
+     * pointing nowhere would say nothing about the books it was asked about.
+     */
+    public static function standsInACollectionOfThem(Tree $tree, string $path): bool
+    {
+        [$collection] = Path::split($path);
+
+        while ($collection !== '') {
+            try {
+                if (self::containsAddressObjects($tree->node($collection))) {
+                    return true;
+                }
+            } catch (DavException) {
+                return false;
+            }
+
+            [$collection] = Path::split($collection);
+        }
+
+        return false;
     }
 
     /**

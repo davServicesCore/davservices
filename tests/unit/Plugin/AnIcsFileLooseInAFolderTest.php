@@ -163,6 +163,13 @@ final class AnIcsFileLooseInAFolderTest extends TestCase
             '<d:href>/folders/work/meeting.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status>',
             $body,
         );
+
+        // **And once**, §7.9 asking for "a DAV:response element for each
+        // calendar object resource" and not for two. Added on 26.12.2026 from
+        // the CardDAV twin of this case (RFC 6352 §8.2): a guard that says its
+        // piece and then reads the body anyway answers the same href twice,
+        // and both assertions above still hold while it does.
+        self::assertSame(1, substr_count($body, '/folders/loose.ics'));
     }
 
     /**

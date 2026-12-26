@@ -311,9 +311,7 @@
                 // hundred and ninety-nine is the same promise. Telling them
                 // apart would mean a calendar of five thousand objects in a
                 // unit test; what the limit *does* is measured instead, with a
-                // limit the case sets itself. The same is true of
-                // `CardDav\Report\AddressBookMultiGet::__construct`, where the
-                // pair is left to be judged by whoever next reads the log.
+                // limit the case sets itself.
                 "DavServices\\CalDav\\Report\\CalendarQuery::__construct",
                 // And the same number for the report beside it: §7.9 names no
                 // figure either, and telling five thousand from four thousand
@@ -338,6 +336,21 @@
                 // twice over, because a count that ran the wrong way would
                 // never reach it.
                 "DavServices\\Plugin\\Scheduling::__construct",
+                // **And the two CardDAV reports, which this file left to
+                // whoever next read the log** — read on 26.12.2026, and the
+                // judgement is the same. RFC 6352 §8.6.2 lets a server "limit
+                // the number of resources in a response" and names no figure;
+                // §8.7 names none either, its "Postconditions: None" leaving
+                // even the condition to be borrowed. Two hundred and fifty
+                // against two hundred and forty-nine is therefore the same
+                // promise, and telling them apart would mean a book of two
+                // hundred and fifty cards in a unit test. What each limit
+                // *does* is measured instead, with a limit the case sets
+                // itself: the query answers one card and one `507`, and the
+                // multiget refuses by name with
+                // `DAV:number-of-matches-within-limits`.
+                "DavServices\\CardDav\\Report\\AddressBookQuery::__construct",
+                "DavServices\\CardDav\\Report\\AddressBookMultiGet::__construct",
             ]
         },
         // **A comparison against nothing, where nothing is already answered.**
@@ -413,6 +426,21 @@
                 // RFC 6638 §11.1 leaves to the server entirely — see the
                 // other half of this pair above.
                 "DavServices\\Plugin\\Scheduling::__construct",
+                // **And the two CardDAV reports, which this file left to
+                // whoever next read the log** — read on 26.12.2026, and the
+                // judgement is the same. RFC 6352 §8.6.2 lets a server "limit
+                // the number of resources in a response" and names no figure;
+                // §8.7 names none either, its "Postconditions: None" leaving
+                // even the condition to be borrowed. Two hundred and fifty
+                // against two hundred and forty-nine is therefore the same
+                // promise, and telling them apart would mean a book of two
+                // hundred and fifty cards in a unit test. What each limit
+                // *does* is measured instead, with a limit the case sets
+                // itself: the query answers one card and one `507`, and the
+                // multiget refuses by name with
+                // `DAV:number-of-matches-within-limits`.
+                "DavServices\\CardDav\\Report\\AddressBookQuery::__construct",
+                "DavServices\\CardDav\\Report\\AddressBookMultiGet::__construct",
                 // **Where in a hash the collection’s key is taken from is
                 // arbitrary**, and no test can say otherwise. RFC 6578 §3.2 asks
                 // the client to treat the token as opaque, so which digits they
