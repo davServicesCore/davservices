@@ -256,6 +256,44 @@ final class Converter
     }
 
     /**
+     * Whether this library writes that version at all.
+     *
+     * Asked where a version is chosen before a card is in hand — which is what
+     * content negotiation does: RFC 6352 §5.1.1 lets a client say which
+     * versions it can read, and a server picking one it could not write would
+     * promise an answer and then fail to make it.
+     */
+    public static function canWrite(string $version): bool
+    {
+        return in_array($version, self::VERSIONS, true);
+    }
+
+    /**
+     * This card in the version named, or null where that is no version this
+     * library writes.
+     *
+     * The three methods above are the whole of the list, and this is the one
+     * place that turns a version into the one that answers for it. Two callers
+     * need that — the report of RFC 6352 §10.4 and the `Accept` of §5.1.1 —
+     * and a second table would be a second thing to keep in step.
+     *
+     * @throws ParseError If the component is not a vCard, or carries a
+     *                    version this cannot read
+     */
+    public static function to(Component $card, string $version): ?Conversion
+    {
+        if ($version === self::V21) {
+            return self::toTwoOne($card);
+        }
+
+        if ($version === self::V30) {
+            return self::toThreeZero($card);
+        }
+
+        return $version === self::V40 ? self::toFourZero($card) : null;
+    }
+
+    /**
      * The card in the version asked for, one neighbouring step at a time.
      *
      * **2.1 reaches 4.0 through 3.0**, and that is a decision rather than a

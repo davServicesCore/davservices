@@ -966,6 +966,47 @@ final class ConverterTest extends TestCase
     }
 
     /**
+     * **The three versions it writes, asked before a card is in hand.**
+     * Content negotiation picks a version from what a client will take (RFC
+     * 6352 §5.1.1) and only then goes looking for the card, so the question
+     * has to be answerable on its own.
+     */
+    public function testKnowsWhichVersionsItWrites(): void
+    {
+        foreach (['2.1', '3.0', '4.0'] as $version) {
+            self::assertTrue(Converter::canWrite($version), $version);
+        }
+
+        self::assertFalse(Converter::canWrite('5.0'));
+        self::assertFalse(Converter::canWrite(''));
+    }
+
+    /**
+     * **A version it has no writer for is no conversion**, rather than the
+     * nearest one it does have: a card answered as 4.0 where 5.0 was asked for
+     * would be a promise about data the caller never made.
+     */
+    public function testAVersionItHasNoWriterForIsNoConversion(): void
+    {
+        self::assertNull(Converter::to(self::card('3.0'), '5.0'));
+    }
+
+    /**
+     * **A version this library cannot read is named in the refusal.** The
+     * message is what a caller passes on — `Plugin\CardDav` carries it as the
+     * cause of the `406` it answers an `Accept` with — and one that said only
+     * that some version was wrong would leave whoever reads it to open the card
+     * themselves.
+     */
+    public function testAVersionItCannotReadIsNamedInTheRefusal(): void
+    {
+        $this->expectException(ParseError::class);
+        $this->expectExceptionMessageMatches('/"9\.9"/');
+
+        Converter::toThreeZero(self::read("BEGIN:VCARD\r\nVERSION:9.9\r\nFN:Frank Dawson\r\nEND:VCARD\r\n"));
+    }
+
+    /**
      * **Only a vCard is converted.** A component of another name is refused
      * rather than given a `VERSION` it has no business carrying.
      */
@@ -1021,17 +1062,17 @@ final class ConverterTest extends TestCase
         }
     }
 
+    /**
+     * Through the one method that turns a version into the writer answering
+     * for it, so that these nine pairs hold it to the three above as well.
+     */
     private static function toVersion(Component $card, string $version): Conversion
     {
-        if ($version === '2.1') {
-            return Converter::toTwoOne($card);
-        }
+        $converted = Converter::to($card, $version);
 
-        if ($version === '3.0') {
-            return Converter::toThreeZero($card);
-        }
+        self::assertInstanceOf(Conversion::class, $converted);
 
-        return Converter::toFourZero($card);
+        return $converted;
     }
 
     /**

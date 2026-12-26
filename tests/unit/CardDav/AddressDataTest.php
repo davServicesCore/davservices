@@ -18,6 +18,7 @@ use DavServices\Exception\BadRequest;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\UnsupportedMediaType;
 use DavServices\VObject\Component;
+use DavServices\VObject\ParseError;
 use DavServices\VObject\Reader;
 use DavServices\Xml\Element;
 use DavServices\Xml\Reader as XmlReader;
@@ -393,6 +394,12 @@ final class AddressDataTest extends TestCase
                 $refusal->errorElement(),
             );
             self::assertStringContainsString('3.0', $refusal->getMessage());
+
+            // **And the parse error is kept as the cause.** What could not be
+            // read is the one thing this refusal cannot say by itself: the
+            // status and the precondition are about the conversion, the cause
+            // names the version the card really carried.
+            self::assertInstanceOf(ParseError::class, $refusal->getPrevious());
 
             return;
         }

@@ -28,17 +28,25 @@ use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeWriteContent;
 use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PropertiesRequested;
+use DavServices\Dav\Event\RepresentationRequested;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IFile;
 use DavServices\Dav\INode;
 use DavServices\Dav\Method\Report;
 use DavServices\Dav\PropFindResult;
+use DavServices\Dav\Representation;
 use DavServices\Dav\Server;
 use DavServices\Exception\Forbidden;
+use DavServices\Exception\NotAcceptable;
 use DavServices\Exception\NotFound;
 use DavServices\Exception\PayloadTooLarge;
 use DavServices\Exception\UnsupportedMediaType;
+use DavServices\Http\Accepted;
 use DavServices\Uri\Path;
+use DavServices\VObject\Component;
+use DavServices\VObject\ParseError;
+use DavServices\VObject\Serializer;
+use DavServices\VObject\VCard\Converter;
 use DavServices\Xml\Element;
 
 /**
@@ -207,6 +215,7 @@ final class CardDav
         $events->on(BeforeMove::class, $this->refuseABadDestination(...));
         $events->on(BeforeCreateFile::class, $this->validateTheCard(...));
         $events->on(BeforeWriteContent::class, $this->validateTheCard(...));
+        $events->on(RepresentationRequested::class, $this->negotiateTheCard(...));
 
         $this->answerTheReportsItOwes($report);
     }
@@ -310,6 +319,195 @@ final class CardDav
                 $event->to(),
             ),
             self::LOCATION_OK,
+        );
+    }
+
+    /**
+     * **Which version of a card goes out** (RFC 6352 §5.1.1, §5.1.1.1).
+     *
+     * §5.1.1 tells a client to ask with the header HTTP already has — "clients
+     * can use standard HTTP content negotiation behavior (the Accept request
+     * header defined in Section 14.1 of [RFC2616])" — and §5.1.1.1 names the
+     * precondition for the case where the server cannot answer it:
+     * "(CARDDAV:supported-address-data-conversion): The resource targeted by
+     * the GET request can be converted to the media type specified in the
+     * Accept request header included with the request."
+     *
+     * **The conversion is done where it can be done.** §5.1.1 puts the
+     * precondition on the failure — "In some cases, it might not be possible
+     * for a server to convert from one media type to another" — and this
+     * server advertises both versions in `CARDDAV:supported-address-data`, of
+     * which the same section says "servers have to accept all media types that
+     * they advertise". A server that can convert and says it cannot would be
+     * saying something untrue.
+     *
+     * **Only what an address book holds is negotiated.** §5.1.1.1 speaks of
+     * "the resource targeted by the GET request" in a memo whose subject is
+     * address object resources, and §8.2's line between a card and a file that
+     * merely sits in a folder is already drawn once, in
+     * {@see AddressObject::standsInACollectionOfThem()}.
+     *
+     * @throws NotAcceptable If nothing the request will take can be made of
+     *                       this card (§5.1.1.1; RFC 2616 §14.1 for the status)
+     */
+    public function negotiateTheCard(RepresentationRequested $event): void
+    {
+        $accept = Accepted::of($event->request()->headers()->first('Accept'));
+        $wanted = $this->whatItWouldTake($accept);
+
+        if ($wanted === [] || self::leavesTheChoiceOpen($wanted)) {
+            return;
+        }
+
+        if (!AddressObject::standsInACollectionOfThem($this->server->tree(), $event->path())) {
+            return;
+        }
+
+        $card = AddressObject::in(self::bytesIn($event->file()->get()));
+
+        // 📌 **The stored octets are weighed as `text/vcard`**, whatever the
+        // node says its media type is. §5.1 settles what is in there — "vCard
+        // components in an address book collection MUST have a UID property
+        // value" — and a backend answering `application/octet-stream`, as one
+        // that keeps files by name will, has said nothing to the contrary.
+        $stored = $card?->property('VERSION')?->value();
+        $asStored = $stored === null
+            ? 0.0
+            : $accept->qualityOf(AddressData::VCARD, ['version' => $stored]);
+
+        [$type, $version, $quality] = self::theMostWelcomeOf($wanted);
+
+        if ($asStored < $quality) {
+            $event->answerWith($this->madeInto($event->file(), $card, $type, $version));
+
+            return;
+        }
+
+        // RFC 2616 §3.9: "If a parameter has a quality value of 0, then
+        // content with this parameter is `not acceptable' for the client." The
+        // stored card is the last candidate there was, so nothing is.
+        if ($asStored === 0.0) {
+            throw new NotAcceptable(sprintf(
+                'Nothing this request will take can be made of the card at "%s": the CARDDAV:supported-address-data-conversion precondition of RFC 6352 §5.1.1.1.',
+                $event->path(),
+            ), AddressData::CONVERSION);
+        }
+    }
+
+    /**
+     * How willingly this client takes each media type the server both
+     * advertises and can make, as `[type, version, quality]`.
+     *
+     * **One it advertises but cannot write is left out** rather than offered
+     * and then failed on. §5.1.1 puts that duty where the promise is —
+     * "servers have to accept all media types that they advertise via the
+     * CARDDAV:supported-address-data WebDAV property" — so an application that
+     * advertises a version this library cannot write has broken its own
+     * promise; what is still owed to the client is the best of what there
+     * really is, which is RFC 2616 §14.1's "send me any audio type if it is
+     * the best available".
+     *
+     * @return list<array{string, string, float}>
+     */
+    private function whatItWouldTake(Accepted $accept): array
+    {
+        $wanted = [];
+
+        foreach ($this->supportedAddressData as [$type, $version]) {
+            // RFC 2616 §3.7, the memo §5.1.1 points at: "The type, subtype,
+            // and parameter attribute names are case-insensitive." A version is
+            // a string the memo prints as it is, and is compared that way.
+            if (strtolower($type) !== AddressData::VCARD || !Converter::canWrite($version)) {
+                continue;
+            }
+
+            $wanted[] = [$type, $version, $accept->qualityOf($type, ['version' => $version])];
+        }
+
+        return $wanted;
+    }
+
+    /**
+     * Whether what is stored cannot lose: every media type this server could
+     * send is as welcome as every other, and none of them was refused.
+     *
+     * **Then the card is never read.** A client that sends no `Accept`, or one
+     * that accepts anything, has said nothing about versions — which is nearly
+     * every request — and parsing a card to find that out would make every
+     * `GET` in the store pay for a negotiation nobody asked for.
+     *
+     * @param non-empty-list<array{string, string, float}> $wanted
+     */
+    private static function leavesTheChoiceOpen(array $wanted): bool
+    {
+        $qualities = array_column($wanted, 2);
+
+        return min($qualities) === max($qualities) && max($qualities) > 0.0;
+    }
+
+    /**
+     * The one this client would most like, of those that can be sent.
+     *
+     * **The first of equals stands**, which is the order the application
+     * advertised them in: RFC 2616 §14.1 ranks media ranges by precedence and
+     * says nothing of a tie, and a server that reshuffled equals would answer
+     * the same request differently from one run to the next.
+     *
+     * @param non-empty-list<array{string, string, float}> $wanted
+     *
+     * @return array{string, string, float}
+     */
+    private static function theMostWelcomeOf(array $wanted): array
+    {
+        $best = $wanted[0];
+
+        foreach ($wanted as $candidate) {
+            if ($candidate[2] > $best[2]) {
+                $best = $candidate;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * The card as the version chosen, to go out in place of the stored octets.
+     *
+     * @param Component|null $card What the stored octets held, or null where
+     *                             they are no single vCard at all
+     *
+     * @throws NotAcceptable If this card cannot be turned into what was asked
+     *                       for (§5.1.1, §5.1.1.1)
+     */
+    private function madeInto(IFile $file, ?Component $card, string $type, string $version): IFile
+    {
+        try {
+            $made = $card === null ? null : Converter::to($card, $version);
+        } catch (ParseError $unreadable) {
+            throw self::cannotSend($type, $version, $unreadable);
+        }
+
+        if ($made === null) {
+            throw self::cannotSend($type, $version);
+        }
+
+        return new Representation(
+            $file,
+            (new Serializer())->write($made->card()),
+            sprintf('%s; version=%s', $type, $version),
+        );
+    }
+
+    /**
+     * §5.1.1's "it might not be possible for a server to convert from one
+     * media type to another", said in the status line as well as in the body.
+     */
+    private static function cannotSend(string $type, string $version, ?ParseError $why = null): NotAcceptable
+    {
+        return new NotAcceptable(
+            sprintf('Unable to convert this card to "%s" version %s (RFC 6352 §5.1.1).', $type, $version),
+            AddressData::CONVERSION,
+            $why,
         );
     }
 
