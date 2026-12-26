@@ -539,7 +539,10 @@ final class ObjectSetTest extends TestCase
     public function testAnIdentifierInAnotherFormOfTimeIsRefused(): void
     {
         $this->expectException(ParseError::class);
-        $this->expectExceptionMessage('local time');
+        $this->expectExceptionMessage(
+            'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
+            . '(RFC 5545 §3.8.4.4).',
+        );
 
         self::expand([
             self::weekly(),
@@ -573,7 +576,9 @@ final class ObjectSetTest extends TestCase
     public function testAMasterWithoutAStartIsRefused(): void
     {
         $this->expectException(ParseError::class);
-        $this->expectExceptionMessage('master component has none');
+        $this->expectExceptionMessage(
+            'A series is computed from a DTSTART, and its master component has none (RFC 5545 §3.8.5.1).',
+        );
 
         self::expand([
             [

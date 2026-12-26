@@ -128,6 +128,8 @@ final class ExpandedSet
      * @param Zone|null $zone The zone the values are written in, where a
      *                        `TZID` names one: it decides which instances
      *                        §3.3.10 passes over for having no local time
+     * @param array<string, Period> $periods What each `RDATE` of type `PERIOD`
+     *                                       named, by the start it gives
      */
     public function __construct(
         private readonly Date|DateTime $start,
@@ -137,6 +139,7 @@ final class ExpandedSet
         private readonly array $exceptions,
         private readonly int $iterations = Iterator::ITERATIONS,
         private readonly ?Zone $zone = null,
+        private readonly array $periods = [],
     ) {
     }
 
@@ -169,7 +172,31 @@ final class ExpandedSet
             self::datesIn($component, 'EXDATE'),
             $iterations,
             $zone,
+            self::periodsIn($component, 'RDATE'),
         );
+    }
+
+    /**
+     * The period an `RDATE` named for the instance beginning there, or null
+     * where none did.
+     *
+     * **§5's second practice is what this is for**: "If the 'RDATE' property
+     * is specified as a PERIOD value the duration of the recurrence instance
+     * will be the one specified by the 'RDATE' property, and not the duration
+     * of the recurrence instance defined by the 'DTSTART' property." The set
+     * itself is a set of starts — "all of the start DATE-TIME values" — so the
+     * length an explicit period named is asked for beside it, by the start it
+     * gave.
+     *
+     * **Asked by the written value and not by the object**, which is also what
+     * answers §5's first practice: where a rule and a period produce the same
+     * start, the two "should be collapsed to, and considered as, a single
+     * instance", and that one instance lasts as long as the period says —
+     * whichever of the two streams the value in hand came out of.
+     */
+    public function periodStartingAt(Date|DateTime $value): ?Period
+    {
+        return $this->periods[$value->encode()] ?? null;
     }
 
     /**
@@ -382,6 +409,38 @@ final class ExpandedSet
     }
 
     /**
+     * Every period an `RDATE` of that name wrote out, by the start it gives.
+     *
+     * **Read a second time rather than carried out of {@see datesIn()}**,
+     * which gathers the starts of three value types for two properties: a
+     * period is a fact about one of them, and a gatherer that answered pairs
+     * for `EXDATE` as well would be answering a question nothing asks.
+     * §3.8.5.1 gives an `EXDATE` no `PERIOD` at all — "The value type can be
+     * set to DATE." and nothing further.
+     *
+     * @return array<string, Period>
+     */
+    private static function periodsIn(Component $component, string $name): array
+    {
+        $periods = [];
+
+        foreach ($component->properties($name) as $property) {
+            $type = $property->parameter('VALUE')?->value();
+
+            if ($type === null || strcasecmp($type, 'PERIOD') !== 0) {
+                continue;
+            }
+
+            foreach (explode(',', $property->value()) as $raw) {
+                $period = Period::decode($raw);
+                $periods[$period->start()->encode()] = $period;
+            }
+        }
+
+        return $periods;
+    }
+
+    /**
      * One value of a recurrence property, the `VALUE` parameter saying which
      * kind it is.
      *
@@ -390,10 +449,11 @@ final class ExpandedSet
      * without regard to case**, §3.1 saying that "property parameter values
      * are case-insensitive".
      *
-     * **A period contributes its start and nothing else**, because that is
-     * what the memo gathers: "all of the **start** DATE-TIME values". How
-     * long an instance lasts is a property of the instance rather than of the
-     * set, and `DTEND`/`DURATION` are where a component says so.
+     * **A period contributes its start to the set**, because that is what the
+     * memo gathers: "all of the **start** DATE-TIME values". How long the
+     * instance it adds lasts is §5's second practice and is asked for beside
+     * the set — {@see periodStartingAt()} — so that a set of starts stays a
+     * set of starts.
      *
      * @throws ParseError If the raw value is none of the three
      */
