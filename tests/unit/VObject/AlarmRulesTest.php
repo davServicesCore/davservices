@@ -776,7 +776,7 @@ final class AlarmRulesTest extends TestCase
     /**
      * An event holding the alarm, sound in itself.
      *
-     * @param list<string> $properties What it says beyond its `DTSTART`
+     * @param list<non-empty-string> $properties What it says beyond its `DTSTART`
      */
     private static function eventAround(Component $alarm, array $properties = []): Component
     {
@@ -790,7 +790,7 @@ final class AlarmRulesTest extends TestCase
     /**
      * A to-do holding the alarm, which §3.6.2 asks for far less of.
      *
-     * @param list<string> $properties
+     * @param list<non-empty-string> $properties
      */
     private static function todoAround(Component $alarm, array $properties): Component
     {
@@ -805,16 +805,39 @@ final class AlarmRulesTest extends TestCase
      * A component with the properties it is given and nothing else.
      *
      * @param non-empty-string $name
-     * @param list<string> $properties
+     * @param list<non-empty-string> $properties
      */
     private static function componentWith(string $name, array $properties): Component
     {
         $component = new Component($name);
 
         foreach ($properties as $property) {
-            $component->add(new Property($property, $property === 'DURATION' ? 'PT1H' : '19980101T050000Z'));
+            $component->add(new Property($property, self::aValueFor($property)));
         }
 
         return $component;
+    }
+
+    /**
+     * A value the property's own section admits, so that a case about a
+     * trigger says nothing about anything else.
+     *
+     * **Since 26.12.2026 the order of the two bounds matters**: §3.8.2.2 and
+     * §3.8.2.3 ask for an end "later in time" than the start, and the
+     * validator asks them (see {@see ATypeThatDidNotMatchTest}). Before that
+     * day every value here was the same moment, so every event these cases
+     * built ended when it began.
+     *
+     * @param non-empty-string $name
+     *
+     * @return non-empty-string
+     */
+    private static function aValueFor(string $name): string
+    {
+        if ($name === 'DURATION') {
+            return 'PT1H';
+        }
+
+        return in_array($name, ['DTEND', 'DUE'], true) ? '19980101T060000Z' : '19980101T050000Z';
     }
 }

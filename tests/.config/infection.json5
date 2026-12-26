@@ -548,6 +548,20 @@
             "ignore": [
                 "DavServices\\VObject\\Repairer::repair",
             ]
+        },
+        // **An "if and only if" compares a predicate with itself.** RFC 5545
+        // §3.8.2.2 asks for a `DTEND` to be "specified as a date with local
+        // time if and only if the 'DTSTART' property is also specified as a
+        // date with local time", so `Validator::anEndThatFloatsUnlikeItsStart()`
+        // asks this of both bounds and compares the two answers — and that is
+        // the only place it is asked. Negating it negates both sides of an
+        // inequality, which is the same inequality: no input can tell the
+        // mutant from the original. If a second caller ever asks the question
+        // on its own, this entry goes with it.
+        "LogicalAndNegation": {
+            "ignore": [
+                "DavServices\\VObject\\Validator::isALocalTime",
+            ]
         }
     }
 }

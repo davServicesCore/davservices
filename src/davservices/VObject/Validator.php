@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\VObject;
 
+use DavServices\VObject\Value\Date;
 use DavServices\VObject\Value\DateTime;
 use DavServices\VObject\Value\Integer;
 use DavServices\VObject\Value\Period;
@@ -324,6 +325,58 @@ final class Validator
 
     /** §3.7.1: `calvalue = "GREGORIAN"`, and that is the whole of it. */
     private const GREGORIAN = 'GREGORIAN';
+
+    /** §3.8.2.2: "The default value type is DATE-TIME." */
+    private const DATE_TIME = 'DATE-TIME';
+
+    /** §3.8.2.2: "The value type can be set to a DATE value type." */
+    private const DATE = 'DATE';
+
+    /**
+     * §3.3.6: `dur-day = 1*DIGIT "D"` and `dur-week = 1*DIGIT "W"`, the two
+     * productions §3.8.2.5 names by name, behind the sign `dur-value` allows
+     * in front of any of them.
+     */
+    private const IN_WHOLE_DAYS = '/^[+-]?P[0-9]+[DW]$/';
+
+    /**
+     * The property that says when a component ends, and the section that says
+     * it MUST end after it began.
+     *
+     * §3.8.2.2 says it twice, once of an event — "its value MUST be later in
+     * time than the value of the 'DTSTART' property" — and once more where it
+     * describes the same property "Within the 'VFREEBUSY' calendar
+     * component": "The value MUST be later in time than the value of the
+     * 'DTSTART' property." §3.8.2.3 says it of a `DUE`.
+     *
+     * @var array<string, array{string, string}>
+     */
+    private const ENDS_AFTER_ITS_START = [
+        'VEVENT' => ['DTEND', '3.8.2.2'],
+        'VFREEBUSY' => ['DTEND', '3.8.2.2'],
+        'VTODO' => ['DUE', '3.8.2.3'],
+    ];
+
+    /**
+     * The same two properties where their section asks them to be written the
+     * way the start is: "The value type of this property MUST be the same as
+     * the 'DTSTART' property" and "this property MUST be specified as a date
+     * with local time if and only if the 'DTSTART' property is also specified
+     * as a date with local time."
+     *
+     * **A free/busy component is not here**, although its `DTEND` is in the
+     * table above: §3.8.2.2 writes those two sentences where it describes the
+     * property "Within the 'VEVENT' calendar component", and the paragraph
+     * about a free/busy component says the one about the order instead. There
+     * both bounds MUST be UTC anyway ({@see self::IN_UTC_IN_FREE_BUSY}), so
+     * saying more would be this library legislating rather than reading.
+     *
+     * @var array<string, array{string, string}>
+     */
+    private const ENDS_AS_ITS_START_DOES = [
+        'VEVENT' => ['DTEND', '3.8.2.2'],
+        'VTODO' => ['DUE', '3.8.2.3'],
+    ];
 
     /**
      * **What a card must hold is not the same from version to version**, and
@@ -807,6 +860,13 @@ final class Validator
             ],
             ...self::whatIsNoUtcTime($component),
             ...self::whatIsOutsideItsRange($component),
+            ...self::whatTheEndOwesItsStart($component),
+            [
+                self::aDurationFinerThanTheDateItMeasures($component),
+                '/DURATION',
+                'A DURATION beside a DTSTART of value type DATE is a dur-day or a dur-week value '
+                . '(RFC 5545 §3.8.2.5).',
+            ],
         ];
     }
 
@@ -1226,6 +1286,223 @@ final class Validator
     {
         try {
             return Integer::decode($value);
+        } catch (ParseError) {
+            return null;
+        }
+    }
+
+    /**
+     * What the property that ends a component owes the one that begins it:
+     * three sentences, two of which only an event and a to-do are asked.
+     *
+     * §A.1 lists the first of them among the restrictions this memo added —
+     * "The value type of the 'DTEND' or 'DUE' properties MUST match the value
+     * type of 'DTSTART' property." — and §3.6.1 says it of the component:
+     * "If such a 'VEVENT' has a 'DTEND' property, it MUST be specified as a
+     * DATE value also." Three statements of one duty, and the finding cites
+     * the property section, which is where the duty is written out in full.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatTheEndOwesItsStart(Component $component): array
+    {
+        $kind = self::nameOf($component);
+        $couldBeWrong = [];
+
+        if (isset(self::ENDS_AFTER_ITS_START[$kind])) {
+            [$name, $section] = self::ENDS_AFTER_ITS_START[$kind];
+            $couldBeWrong[] = [
+                self::anEndNoLaterThanItsStart($component, $name),
+                '/' . $name,
+                sprintf('A %s is later in time than its DTSTART (RFC 5545 §%s).', $name, $section),
+            ];
+        }
+
+        if (isset(self::ENDS_AS_ITS_START_DOES[$kind])) {
+            [$name, $section] = self::ENDS_AS_ITS_START_DOES[$kind];
+            $couldBeWrong[] = [
+                self::anEndOfAnotherTypeThanItsStart($component, $name),
+                '/' . $name,
+                sprintf(
+                    'A %s has the same value type as its DTSTART (RFC 5545 §%s).',
+                    $name,
+                    $section,
+                ),
+            ];
+            $couldBeWrong[] = [
+                self::anEndThatFloatsUnlikeItsStart($component, $name),
+                '/' . $name,
+                sprintf(
+                    'A %s is a date with local time if and only if its DTSTART is '
+                    . '(RFC 5545 §%s).',
+                    $name,
+                    $section,
+                ),
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether the two bounds declare two different value types.
+     *
+     * 📌 **The type compared is the one the file declares**, which is what a
+     * `VALUE` parameter says (§3.2.20) and otherwise the default the property's
+     * own section gives. {@see \DavServices\CalDav\Moments::isADate()} reads an
+     * eight-digit value with no parameter as a date because it has to
+     * **compute** a moment from whatever a client wrote; a validator judges
+     * what is written, and a value that does not match its own declared type is
+     * what `dtendval = date-time / date ;Value MUST match value type` says — a
+     * sentence of its own.
+     */
+    private static function anEndOfAnotherTypeThanItsStart(Component $component, string $name): bool
+    {
+        $start = $component->property('DTSTART');
+        $end = $component->property($name);
+
+        return $start !== null && $end !== null && self::typeOf($start) !== self::typeOf($end);
+    }
+
+    /**
+     * Whether one bound is a date with local time and the other is not:
+     * §3.3.5's first form, which the memo asks for on both or on neither.
+     */
+    private static function anEndThatFloatsUnlikeItsStart(Component $component, string $name): bool
+    {
+        $bounds = self::theTwoBoundsOf($component, $name);
+
+        return $bounds !== null && self::isALocalTime($bounds[0]) !== self::isALocalTime($bounds[1]);
+    }
+
+    /**
+     * Whether the end is at or before the start.
+     *
+     * 📌 **Equal is not later**: "MUST be later in time" admits no tie, and
+     * §3.6.1 reads the same way from the component's side, the anniversary type
+     * spanning more than one date where it spans several.
+     *
+     * 📌 **Two values in different zones are not compared.** Which of them is
+     * later needs a table of zones, and §3.2.19's duty to find one is a question
+     * of its own; the comparison is made where the written values settle it —
+     * two dates, two UTC values, two floating values, or two naming one zone.
+     * In a free/busy component that is every case, both bounds being UTC there.
+     */
+    private static function anEndNoLaterThanItsStart(Component $component, string $name): bool
+    {
+        $bounds = self::theTwoBoundsOf($component, $name);
+
+        if ($bounds === null || !self::standInOneFrame($bounds[0], $bounds[1])) {
+            return false;
+        }
+
+        return self::canonically($bounds[1]) <= self::canonically($bounds[0]);
+    }
+
+    /**
+     * §3.8.2.5: "When the 'DURATION' property relates to a 'DTSTART' property
+     * that is specified as a DATE value, then the 'DURATION' property MUST be
+     * specified as a 'dur-day' or 'dur-week' value." §3.6.1 says it of an
+     * all-day event in the same words.
+     *
+     * **The relation is the condition.** A `DURATION` in a `VALARM` relates to
+     * a `REPEAT` rather than to a start (§3.6.6), and an alarm carries no
+     * `DTSTART` of its own, so this asks nothing of it.
+     */
+    private static function aDurationFinerThanTheDateItMeasures(Component $component): bool
+    {
+        $start = $component->property('DTSTART');
+        $length = $component->property('DURATION');
+
+        return $start !== null
+            && $length !== null
+            && self::typeOf($start) === self::DATE
+            && preg_match(self::IN_WHOLE_DAYS, $length->value()) !== 1;
+    }
+
+    /**
+     * The two bounds of a component where both are there and both can be read,
+     * and nothing where one of them is missing or in no form this memo gives:
+     * a comparison needs two values to compare, and what a `DATE-TIME` looks
+     * like is §3.3.5's sentence rather than one of these.
+     *
+     * @return array{Property, Property}|null
+     */
+    private static function theTwoBoundsOf(Component $component, string $name): ?array
+    {
+        $start = $component->property('DTSTART');
+        $end = $component->property($name);
+
+        if ($start === null || $end === null) {
+            return null;
+        }
+
+        if (self::canonically($start) === null || self::canonically($end) === null) {
+            return null;
+        }
+
+        return [$start, $end];
+    }
+
+    /**
+     * Whether two written values stand in one frame, so that which is later
+     * needs nothing from outside the file: the same value type, and the same
+     * answer to where they stand.
+     */
+    private static function standInOneFrame(Property $start, Property $end): bool
+    {
+        return self::typeOf($start) === self::typeOf($end)
+            && self::frameOf($start) === self::frameOf($end);
+    }
+
+    /**
+     * Whether a property is specified as a date with local time: §3.3.5's first
+     * form, a `DATE-TIME` with neither a `Z` nor a zone to read it in.
+     */
+    private static function isALocalTime(Property $property): bool
+    {
+        return self::typeOf($property) === self::DATE_TIME && self::frameOf($property) === '';
+    }
+
+    /**
+     * Where a written value says it stands: `Z` where the value fixes itself to
+     * UTC, otherwise the zone a `TZID` names, and nothing at all where it names
+     * none — which for a `DATE-TIME` is §3.3.5's first form.
+     *
+     * **The `Z` is asked first and the parameter second**, because §3.3.5 says
+     * the parameter may not be there at all beside one: "The 'TZID' property
+     * parameter MUST NOT be applied to DATE-TIME properties whose time values
+     * are specified in UTC." A value that carries both says where it stands
+     * twice, and the half the memo admits is the half that is read.
+     */
+    private static function frameOf(Property $property): string
+    {
+        return str_ends_with($property->value(), 'Z')
+            ? 'Z'
+            : $property->parameter('TZID')?->value() ?? '';
+    }
+
+    /**
+     * The value type a property declares: what its `VALUE` parameter says
+     * (§3.2.20), read whatever its spelling because §3.1 has it that "property
+     * parameter values are case-insensitive", and otherwise the default.
+     */
+    private static function typeOf(Property $property): string
+    {
+        return strtoupper($property->parameter('VALUE')?->value() ?? self::DATE_TIME);
+    }
+
+    /**
+     * A written value in the one spelling its declared type has, so that two of
+     * them in one frame can be compared as they stand — both forms count
+     * upwards from the year — or nothing where it is in no spelling at all.
+     */
+    private static function canonically(Property $property): ?string
+    {
+        try {
+            return self::typeOf($property) === self::DATE
+                ? Date::decode($property->value())->encode()
+                : DateTime::decode($property->value())->encode();
         } catch (ParseError) {
             return null;
         }
