@@ -443,7 +443,7 @@ final class AclTest extends TestCase
         $response = $server->handle(new Request('OPTIONS', '/'));
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -461,7 +461,7 @@ final class AclTest extends TestCase
 
         $server->onMethod('OPTIONS', $options(...));
 
-        self::assertSame('1', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
+        self::assertSame('1, 3', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
     }
 
     /**

@@ -68,7 +68,9 @@ final class PlainWebDavServerTest extends TestCase
 {
     /**
      * R-LOCK-06: **no class 2**, because the compliance classes come from the
-     * plugins and there are none.
+     * plugins and there are none. Class 3 is there without it, which §10.1
+     * allows in so many words: "support for compliance class 3 does not
+     * require support for compliance class 2".
      *
      * It says `extended-mkcol` all the same, and that is not a plugin's claim
      * to make: RFC 5689 §3.1 owes the token "on any URI that supports use of
@@ -84,7 +86,7 @@ final class PlainWebDavServerTest extends TestCase
 
         self::assertContains('1', $classes);
         self::assertNotContains('2', $classes);
-        self::assertSame(['1', 'extended-mkcol'], $classes);
+        self::assertSame(['1', '3', 'extended-mkcol'], $classes);
     }
 
     /**

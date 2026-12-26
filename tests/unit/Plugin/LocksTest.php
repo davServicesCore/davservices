@@ -116,7 +116,7 @@ final class LocksTest extends TestCase
 
         $response = $server->handle(new Request('OPTIONS', '/'));
 
-        self::assertSame('1, 2', $response->headers()->first('DAV'));
+        self::assertSame('1, 2, 3', $response->headers()->first('DAV'));
         self::assertStringContainsString('LOCK', $response->headers()->first('Allow') ?? '');
         self::assertStringContainsString('UNLOCK', $response->headers()->first('Allow') ?? '');
     }

@@ -84,13 +84,30 @@ final class OptionsRequested extends Event
     }
 
     /**
-     * The compliance classes, in the order they were named.
+     * The compliance classes: the numbered ones first and in order, then the
+     * named ones as they were named.
+     *
+     * 📌 **No memo asks for that order and every one of them shows it** — RFC
+     * 6352 §6.1.1's example is `DAV: 1, 2, 3, access-control, addressbook`,
+     * RFC 5689 §3.1.1's `DAV: 1, 2, 3, access-control, extended-mkcol`, RFC
+     * 4791 §5.1.1's `DAV: 1, 2, access-control, calendar-access`. The other
+     * reason is that a class is a fact about the server: left in the order
+     * they arrive, two deployments that registered the same plugins in a
+     * different order would send a different header.
      *
      * @return list<string>
      */
     public function compliance(): array
     {
-        return $this->compliance;
+        // `array_merge()` renumbers what `array_filter()` kept the keys of, and
+        // `sort()` does the same for the half it orders, so neither half is
+        // wrapped in an `array_values()` that would have nothing to do.
+        $numbered = array_filter($this->compliance, ctype_digit(...));
+        $named = array_filter($this->compliance, static fn (string $class): bool => !ctype_digit($class));
+
+        sort($numbered, SORT_NUMERIC);
+
+        return array_merge($numbered, $named);
     }
 
     /**
