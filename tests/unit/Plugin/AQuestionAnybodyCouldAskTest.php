@@ -151,7 +151,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($this->answering([]));
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -185,8 +185,10 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
      * method", so the refusal is built from what every plugin claims rather
      * than from what this one does.
      *
-     * The lock plugin is registered second and its class is named last, which
-     * §10.1 leaves to the server: "Identifiers can appear in any order."
+     * The lock plugin is registered second and its class comes out second all
+     * the same, the numbered classes being ordered before the named ones here
+     * — which §10.1 leaves to the server either way: "Identifiers can appear
+     * in any order."
      */
     public function testTheClassAnotherPluginNamesSurvivesTheRefusal(): void
     {
@@ -197,7 +199,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($server);
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, access-control, 2', $response->headers()->first('DAV'));
+        self::assertSame('1, 2, 3, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -215,7 +217,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($server);
 
         self::assertSame(403, $response->status());
-        self::assertSame('1, extended-mkcol, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, 3, extended-mkcol, access-control', $response->headers()->first('DAV'));
     }
 
     /**
@@ -258,7 +260,7 @@ final class AQuestionAnybodyCouldAskTest extends TestCase
         $response = $this->ask($this->answering([], true));
 
         self::assertSame(404, $response->status());
-        self::assertSame('1, access-control', $response->headers()->first('DAV'));
+        self::assertSame('1, 3, access-control', $response->headers()->first('DAV'));
     }
 
     /**

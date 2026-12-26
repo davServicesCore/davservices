@@ -45,12 +45,15 @@ final class OptionsTest extends TestCase
     }
 
     /**
-     * RFC 4918 §18.1: every WebDAV server is at least class 1, and a server
-     * that claimed nothing would be taken for a plain HTTP server.
+     * RFC 4918 §10.1: "All DAV-compliant resources MUST return the DAV header
+     * with compliance-class "1" on all OPTIONS responses", and a server that
+     * claimed nothing would be taken for a plain HTTP server. Class 3 stands
+     * beside it since 26.12.2026; {@see \DavServices\Tests\Unit\Dav\AClassNobodyClaimedTest}
+     * is where that one is held to §18.3.
      */
     public function testSaysItIsAWebDavServerAtAll(): void
     {
-        self::assertSame('1', $this->answer()->headers()->first('DAV'));
+        self::assertSame('1, 3', $this->answer()->headers()->first('DAV'));
     }
 
     /**
@@ -98,9 +101,13 @@ final class OptionsTest extends TestCase
     }
 
     /**
-     * R-HTTP-11: the classes are worked out from what is registered. The lock
-     * plugin says `2`, access control says `3`, CalDAV says
-     * `calendar-access` — and a server without them says none of it.
+     * R-HTTP-11: the classes beyond the server's own are worked out from what
+     * is registered. The lock plugin says `2`, access control
+     * `access-control`, CalDAV `calendar-access` — and a server without them
+     * says none of it. (It said access control named `3` until 24.12.2026,
+     * and nothing named it at all between then and 26.12.2026, when the
+     * server took it up as its own: RFC 4918 §18.3 is a claim about this
+     * memo, not about a plugin.)
      */
     public function testAPluginNamesItsOwnComplianceClass(): void
     {
@@ -109,7 +116,7 @@ final class OptionsTest extends TestCase
             $event->addCompliance('2');
         });
 
-        self::assertSame('1, 2', $this->answer($this->server($events))->headers()->first('DAV'));
+        self::assertSame('1, 2, 3', $this->answer($this->server($events))->headers()->first('DAV'));
     }
 
     public function testAPluginMayNameSeveralAtOnce(): void
@@ -202,7 +209,7 @@ final class OptionsTest extends TestCase
         $server = $this->server();
         $server->onMethod('MKCOL', static fn (): Response => new Response(201));
 
-        self::assertSame('1, extended-mkcol', $this->answer($server)->headers()->first('DAV'));
+        self::assertSame('1, 3, extended-mkcol', $this->answer($server)->headers()->first('DAV'));
 
         // Asked directly as well as through the server, because the two are
         // not the same path to Xdebug: a method registered as a first-class
@@ -210,7 +217,7 @@ final class OptionsTest extends TestCase
         // exercised only one way leaves the other half unmeasured.
         $direct = (new Options($server))(new Request('OPTIONS', '/'));
 
-        self::assertSame('1, extended-mkcol', $direct->headers()->first('DAV'));
+        self::assertSame('1, 3, extended-mkcol', $direct->headers()->first('DAV'));
     }
 
     /**
@@ -220,7 +227,7 @@ final class OptionsTest extends TestCase
      */
     public function testSaysNothingAboutMkColWhereThereIsNone(): void
     {
-        self::assertSame('1', $this->answer()->headers()->first('DAV'));
+        self::assertSame('1, 3', $this->answer()->headers()->first('DAV'));
     }
 
     /**
@@ -233,7 +240,7 @@ final class OptionsTest extends TestCase
         $response = (new Options($this->server()))(new Request('OPTIONS', '/'));
 
         self::assertSame('OPTIONS', $response->headers()->first('Allow'));
-        self::assertSame('1', $response->headers()->first('DAV'));
+        self::assertSame('1, 3', $response->headers()->first('DAV'));
     }
 
     private function server(?EventEmitter $events = null): Server

@@ -423,14 +423,28 @@ final class Server
      * {@see Method\Options} answers a request with it, and
      * {@see self::sayWhatIsSupported()} puts it on the answers that method
      * never gave. It is raised here rather than in either of them because
-     * both need the same two facts, and both read them off the register this
-     * class keeps: the class `1` a server is by being a WebDAV server at all
-     * (RFC 4918 §18.1), and the `extended-mkcol` of one that has the `MKCOL`
-     * handler. Whether this server answers the method is a question the one
-     * caller that can be there without it asks for itself.
+     * both need the same facts, and both read them off the register this
+     * class keeps: the classes `1` and `3` a server is by being this memo's
+     * WebDAV server at all (RFC 4918 §18.1 and §18.3), and the
+     * `extended-mkcol` of one that has the `MKCOL` handler. Whether this
+     * server answers the method is a question the one caller that can be
+     * there without it asks for itself.
      *
-     * **Everything beyond those two is somebody else's to claim** — the lock
-     * plugin names class `2`, access control `3` and `access-control`, CalDAV
+     * **Class `3` belongs here beside `1` and nowhere else.** §18.3: "A
+     * resource can explicitly advertise its support for the revisions to
+     * [RFC2518] made in this document. Class 1 MUST be supported as well."
+     * The claim is about this memo, so it is made by the part of the library
+     * that is this memo — not by a plugin, and least of all by access
+     * control, which said it until 24.12.2026 and made switching access
+     * control on the thing that claimed RFC 4918. What the pair means is also
+     * the section's own: without class `2` it promises "all the requirements
+     * in this specification except possibly those that involve locking
+     * support", which is exactly what a deployment with no lock plugin
+     * supports, and the lock plugin's `2` widens it to the rest by being
+     * there.
+     *
+     * **Everything beyond those three is somebody else's to claim** — the
+     * lock plugin names class `2`, access control `access-control`, CalDAV
      * `calendar-access` — and a server without them names none of it
      * (R-HTTP-11).
      */
@@ -439,7 +453,7 @@ final class Server
         $event = new OptionsRequested($request);
 
         $event->allowMethod(self::DISCOVERY, ...$this->methods());
-        $event->addCompliance('1');
+        $event->addCompliance('1', '3');
 
         // **RFC 5689 §3.1 wants the token "on any URI that supports use of
         // the extended MKCOL method"**, and what makes that true here is that
