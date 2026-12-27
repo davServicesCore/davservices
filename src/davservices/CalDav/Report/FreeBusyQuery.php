@@ -15,6 +15,7 @@ namespace DavServices\CalDav\Report;
 
 use Closure;
 use DateTimeImmutable;
+use DavServices\Acl\Principal;
 use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\FreeBusy;
 use DavServices\CalDav\Limits;
@@ -23,13 +24,17 @@ use DavServices\CalDav\TimeRange;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\INode;
 use DavServices\Dav\IResourceType;
+use DavServices\Dav\Property\Answers;
+use DavServices\Dav\PropFindForm;
 use DavServices\Dav\ReportDepth;
 use DavServices\Dav\Server;
 use DavServices\Dav\VisibleMembers;
 use DavServices\Exception\BadRequest;
+use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
+use DavServices\Uri\MalformedPath;
 use DavServices\VObject\Component;
 use DavServices\VObject\Property;
 use DavServices\VObject\Serializer;
@@ -142,6 +147,34 @@ use Generator;
  * — whether any of them is held at all — and §7.10's `404` for a client
  * holding neither is R-ACL-06's setting.
  *
+ * ## The organiser a publication owes
+ *
+ * RFC 5545 §3.6.4 gives a `VFREEBUSY` three uses — it describes "either a
+ * request for free/busy time, describe a response to a request for free/busy
+ * time, or describe a published set of busy time" — and what comes back here
+ * is the third. Nobody sent an iTIP request, so there is nothing to reply to,
+ * and this answer carries no `METHOD` at all.
+ *
+ * **Which makes §3.8.4.3's second conformance sentence this answer's**: "This
+ * property MUST be specified in an iCalendar object that specifies the
+ * publication of a calendar user's busy time." Which user it names is in its
+ * description — "When publishing a "VFREEBUSY" calendar component, the
+ * property is used to specify the calendar that the published busy time came
+ * from" — and that is the collection the report ran on, written as the first
+ * calendar user address of the principal its `DAV:owner` names. The other
+ * sentence of that description, the one about "the calendar user requesting
+ * the free or busy time", belongs to a reply, and that is the one
+ * {@see \DavServices\Plugin\Scheduling} writes on an Outbox: the organiser
+ * of the request it answers.
+ *
+ * **Where this server can name nobody, nothing is written.** RFC 3744 §5.1
+ * lets a server "return an empty DAV:owner element as property value in case
+ * no owner information is available", and RFC 6638 §2.4.1 has an address set
+ * that is "not present" mean "the associated calendar user is not enabled for
+ * scheduling on the server". Both are shapes the protocol admits, and busy
+ * time published under a name nobody holds would specify nothing, which is
+ * the one thing the sentence asks the property to do.
+ *
  * ## The preconditions, and the postcondition that refuses rather than truncates
  *
  * §7.10 lists no preconditions of its own — "Preconditions: None" — but §7.8's
@@ -185,6 +218,26 @@ final class FreeBusyQuery
     private const WITHIN_LIMITS = '{DAV:}number-of-matches-within-limits';
 
     private const CALENDAR = 'VCALENDAR';
+
+    /**
+     * RFC 5545 §3.8.4.3, the property a publication of busy time owes.
+     */
+    private const ORGANIZER = 'ORGANIZER';
+
+    /**
+     * RFC 3744 §5.1, which says whose this collection is.
+     */
+    private const OWNER = '{DAV:}owner';
+
+    /**
+     * RFC 6638 §2.4.1, which says what that principal is called in a calendar.
+     */
+    private const ADDRESS_SET = '{urn:ietf:params:xml:ns:caldav}calendar-user-address-set';
+
+    /**
+     * The one child both of those properties are read out of.
+     */
+    private const HREF = '{DAV:}href';
 
     /** @var Closure(): DateTimeImmutable */
     private readonly Closure $now;
@@ -298,7 +351,9 @@ final class FreeBusyQuery
             ++$considered;
         }
 
-        return (new Response(200, body: (new Serializer())->write($this->objectAround($busy))))
+        return (new Response(200, body: (new Serializer())->write(
+            $this->objectAround($busy, $this->organizerOf($path, $node)),
+        )))
             ->withHeader('Content-Type', Limits::MEDIA_TYPE . '; charset=utf-8');
     }
 
@@ -333,16 +388,138 @@ final class FreeBusyQuery
      * RFC 5545 §3.6 makes `PRODID` and `VERSION` mandatory in a `VCALENDAR`
      * and §3.4 puts the properties before the components; §5.2.4 of RFC 4791
      * has this server keep version 2.0. The order is §7.10.1's own.
+     *
+     * **And the organiser goes inside the busy time, not beside it.** RFC 5545
+     * §3.8.4.3 is specified "within the "VFREEBUSY" calendar component", and
+     * §3.6 gives a `VCALENDAR` no such property at all.
+     *
+     * @param string|null $organizer A calendar user address of the collection
+     *                               this answers for, or null where this
+     *                               server can name none
      */
-    private function objectAround(FreeBusy $busy): Component
+    private function objectAround(FreeBusy $busy, ?string $organizer): Component
     {
         $calendar = new Component(self::CALENDAR);
+        $written = $busy->component(($this->now)());
+
+        if ($organizer !== null) {
+            $written->add(new Property(self::ORGANIZER, $organizer));
+        }
 
         $calendar->add(new Property('VERSION', Limits::VERSION));
         $calendar->add(new Property('PRODID', $this->product));
-        $calendar->add($busy->component(($this->now)()));
+        $calendar->add($written);
 
         return $calendar;
+    }
+
+    /**
+     * A calendar user address of whoever owns this collection, or null where
+     * this server can name none.
+     *
+     * **The calendar the busy time came from is the collection the report ran
+     * on**, whoever its members belong to: §7.10 answers about "all the
+     * calendar object resources targeted by the request", and the request
+     * targets one collection.
+     *
+     * **Read through {@see Answers} rather than from the node**, which is the
+     * one way this server finds out what it says about a property: a dead
+     * property store is reached there, and access control gets the first word.
+     * The same reading {@see \DavServices\Plugin\Scheduling::ownerAt()} makes
+     * of `DAV:owner`, and the same one it makes of the address set.
+     *
+     * **The first address of the set.** RFC 6638 §2.4.1 lets a user have
+     * several and gives no order a reader could mean by one of them, so the
+     * value this writes is the first the set holds — one address names the
+     * calendar user, and that is the whole of what the sentence asks for,
+     * §3.6.4's `fbprop` admitting one `ORGANIZER`.
+     */
+    private function organizerOf(string $path, INode $node): ?string
+    {
+        $href = self::firstHrefIn($this->whatIsSaidAbout($path, $node, self::OWNER));
+
+        if ($href === null) {
+            return null;
+        }
+
+        $owner = $this->principalAt($href);
+
+        if ($owner === null) {
+            return null;
+        }
+
+        [$where, $who] = $owner;
+
+        return self::firstHrefIn($this->whatIsSaidAbout($where, $who, self::ADDRESS_SET));
+    }
+
+    /**
+     * What this server answers about one property of one node.
+     */
+    private function whatIsSaidAbout(string $path, INode $node, string $name): mixed
+    {
+        return Answers::about($this->server->events(), $path, $node, PropFindForm::Named, [$name])
+            ->byStatus()[200][$name] ?? null;
+    }
+
+    /**
+     * The principal a URL names, with its path, or null where it names none.
+     *
+     * **It has to be a principal.** RFC 3744 §5.1 opens on `DAV:owner` with
+     * "This property identifies a particular principal as being the "owner" of
+     * the resource", so an href naming anything else has named no owner — and
+     * an address read off something that is not a principal would publish busy
+     * time under a name nobody holds. The same reading
+     * {@see \DavServices\Plugin\Scheduling::principalAt()} makes.
+     *
+     * @return array{string, Principal}|null
+     */
+    private function principalAt(string $href): ?array
+    {
+        try {
+            $path = $this->server->pathOf($href);
+        } catch (DavException | MalformedPath) {
+            return null;
+        }
+
+        if (!$this->server->tree()->exists($path)) {
+            return null;
+        }
+
+        $node = $this->server->tree()->node($path);
+
+        return $node instanceof Principal ? [$path, $node] : null;
+    }
+
+    /**
+     * The first href such a property holds, or null where it holds none.
+     *
+     * Two properties are read this way here, `DAV:owner` and §2.4.1's
+     * addresses, and both are defined as holding hrefs and nothing else.
+     * **What is in them is read rather than assumed**, because whatever
+     * answered is another plugin or a store: an element of some other name is
+     * not an href, and one that arrives pretty-printed carries its own
+     * indentation. The same reading
+     * {@see \DavServices\Plugin\Scheduling::hrefsIn()} makes of the three it
+     * reads there.
+     *
+     * **The first, and not the list**, because one href is the whole of what
+     * this report can write: `fbprop` admits one `ORGANIZER`, and the rest of
+     * §2.4.1's set would be read only to be dropped.
+     */
+    private static function firstHrefIn(mixed $property): ?string
+    {
+        if (!$property instanceof Element) {
+            return null;
+        }
+
+        foreach ($property->children() as $child) {
+            if ($child->name() === self::HREF) {
+                return trim($child->text());
+            }
+        }
+
+        return null;
     }
 
     /**
