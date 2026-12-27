@@ -617,13 +617,19 @@ final class ObjectSetTest extends TestCase
      * not the original value of `20041213T120000Z`, it is another value that
      * happens to name the same wall clock.
      *
-     * Where two identifiers name one moment the series' own wins, which is
-     * what {@see earliestIn()} is strict about, and `overrideFor()` then finds
-     * no override for it because it compares written forms. **So the override
-     * does not apply and the series answers for the instance.** Which answer
-     * the memo wants is the third sentence of §3.8.4.4 — "the value MUST be
-     * the calendar date for the recurrence instance" — and that row is open:
-     * this case says what the library does today, not what the memo settled.
+     * Where two identifiers read alike the series' own wins, which is what
+     * {@see earliestIn()} is strict about, and `overrideFor()` then finds no
+     * override for it: the values are compared as read, and a value with a
+     * `TZID` reads as the wall clock it carries. **So the override does not
+     * apply and the series answers for the instance.**
+     *
+     * ⚠ **And being dropped is not the same as not applying.** By this
+     * library's own reading an identifier the master does not generate is an
+     * instance in its own right, so this component should stand beside the
+     * three rather than vanish — its own start, `20041213T140000` in Berlin,
+     * is nowhere in the answer. It is lost to the tie, and telling the two
+     * values apart needs the zone that `momentOf()` does not resolve.
+     * §3.8.4.4's row carries it; this case pins what the library does.
      */
     public function testAnIdentifierNamingTheSeriesMomentInAnotherFormGoesToTheSeries(): void
     {

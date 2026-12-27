@@ -282,13 +282,31 @@ final class ObjectSet
      * answers for it itself.
      *
      * A handful of overrides is all a component ever has, so they are looked
-     * through rather than indexed — and the comparison is on the written
-     * form, two values being equal when they are written the same way.
+     * through rather than indexed.
+     *
+     * **And the comparison is of the values as read, not as written.**
+     * §3.8.4.4 says what the value holds — "The DATE-TIME value is set to the
+     * time when the original recurrence instance would occur" — which is a
+     * time and not a spelling, and §3.3.5 says how a time carrying the second
+     * 60 is read. A series written at a leap second therefore begins at the
+     * second before it, and an override whose identifier is written the way
+     * that `DTSTART` was written names exactly that instance:
+     * {@see DateTime::asRead()} is where the two meet.
+     *
+     * **What the instance carries is still what was written.** The reading is
+     * for the comparison; §3.8.4.4 has the value fixed "for a given pair of
+     * "UID" and "SEQUENCE" property values", and an identifier this server had
+     * rewritten would be one no client could name again.
+     *
+     * Two components naming one instance is a shape the memos leave open —
+     * RFC 4791 §4.1 knows one master recurring component per resource and says
+     * nothing of a second override — and the first in recurrence identifier
+     * order stands, that being the order this set is walked in anyway.
      */
     private function overrideFor(Date|DateTime $identifier): ?Instance
     {
         foreach ($this->overrides as $override) {
-            if ($override->recurrenceId()->encode() === $identifier->encode()) {
+            if ($override->recurrenceId()->asRead() === $identifier->asRead()) {
                 return $override;
             }
         }

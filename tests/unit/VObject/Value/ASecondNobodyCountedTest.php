@@ -238,23 +238,22 @@ final class ASecondNobodyCountedTest extends TestCase
     }
 
     /**
-     * ⚠ **And this one is not what §3.8.4.4 asks for, before this change or
-     * after it.** A `RECURRENCE-ID` written at the leap second names the same
-     * moment as the instance read at the second 59, and the component that
-     * carries it is dropped all the same, because
-     * {@see \DavServices\VObject\Recur\ObjectSet} matches an override to an
-     * instance by the **written** value. Measured on `782b8ab` it was dropped
-     * too — there the series stood at midnight and the identifier a day
-     * later — so the case pins what the library does and not what the section
-     * wants. It belongs to §3.8.4.4's open row, where the identity of an
-     * instance is the question.
+     * **And the same where the identifier is written at the leap second.**
+     * This case pinned a gap when PR #276 landed: the component was dropped,
+     * {@see \DavServices\VObject\Recur\ObjectSet} having matched an override
+     * to an instance by the **written** value, so an identifier at the second
+     * 60 and an instance read at the second 59 named one moment and missed
+     * each other all the same. They are matched as read since PR #278, and
+     * what the instance carries is still the value the client wrote —
+     * §3.8.4.4 has it fixed "for a given pair of "UID" and "SEQUENCE"
+     * property values".
      */
-    public function testAnOverrideWrittenAtTheLeapSecondFindsNoInstanceOfItsOwn(): void
+    public function testAnOverrideWrittenAtTheLeapSecondTakesItsPlaceAsWell(): void
     {
         self::assertSame(
             [
                 '19970630T235959Z' => 'master',
-                '19970701T235959Z' => 'master',
+                '19970701T235960Z' => 'override',
             ],
             self::seriesWithAnOverrideAt('19970701T235960Z'),
         );
