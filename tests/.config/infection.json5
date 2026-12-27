@@ -533,6 +533,25 @@
                 // type says it is, and dropping it changes nothing a test
                 // could see.
                 "DavServices\\Xml\\Writer::namespacesOf",
+                // And again, where `ksort()` has just put string keys on the
+                // overrides: every caller walks the answer with `foreach`, so
+                // only `@return list<Instance>` tells the two apart. Measured
+                // on 27.12.2026: `composer analyse` refuses the mutant and the
+                // suite cannot see it.
+                "DavServices\\VObject\\Recur\\ObjectSet::inIdentifierOrder",
+            ]
+        },
+        // **A nullsafe operator the type system asks for and the caller makes
+        // unreachable.** `Component::property()` answers `?Property`, so
+        // `$component->property('RECURRENCE-ID')?->parameter('RANGE')` is the
+        // only form PHPStan admits — and `isThisAndFuture()` is called on an
+        // overriding component alone, which RFC 4791 §4.1 defines as one that
+        // carries that property. No input reaches the null the operator is
+        // there for. Measured on 27.12.2026: `composer analyse` refuses the
+        // mutant and the suite cannot see it.
+        "NullSafeMethodCall": {
+            "ignore": [
+                "DavServices\\VObject\\Recur\\ObjectSet::isThisAndFuture",
             ]
         },
         // **A repairer can answer with at most one repair today**, so keeping
@@ -552,15 +571,23 @@
         // **An "if and only if" compares a predicate with itself.** RFC 5545
         // §3.8.2.2 asks for a `DTEND` to be "specified as a date with local
         // time if and only if the 'DTSTART' property is also specified as a
-        // date with local time", so `Validator::anEndThatFloatsUnlikeItsStart()`
-        // asks this of both bounds and compares the two answers — and that is
-        // the only place it is asked. Negating it negates both sides of an
-        // inequality, which is the same inequality: no input can tell the
-        // mutant from the original. If a second caller ever asks the question
-        // on its own, this entry goes with it.
+        // date with local time", and §3.8.4.4 asks the same of a
+        // `RECURRENCE-ID` against the start of the series it names. Both
+        // questions are asked of two values and the two answers compared —
+        // `Validator::anEndThatFloatsUnlikeItsStart()`,
+        // `Validator::whatTheIdentifierOwesTheSeries()` and
+        // `ObjectSet::refuseAMismatchedIdentifier()` are every place either
+        // predicate is read. Negating one negates both sides of an inequality,
+        // which is the same inequality: no input can tell the mutant from the
+        // original. If a caller ever asks the question on its own, the entry
+        // for that predicate goes with it.
         "LogicalAndNegation": {
             "ignore": [
                 "DavServices\\VObject\\Validator::isALocalTime",
+                // Read the same way and compared the same way in the engine,
+                // where §3.8.4.4's sentence is asked of a master's DTSTART and
+                // of each override's RECURRENCE-ID.
+                "DavServices\\VObject\\Recur\\ObjectSet::isALocalTime",
             ]
         }
     }

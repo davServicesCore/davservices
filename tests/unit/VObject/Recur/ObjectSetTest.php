@@ -533,8 +533,8 @@ final class ObjectSetTest extends TestCase
      * property contained within the recurring component is specified as a
      * date with local time."
      *
-     * (The third form, a date with a time zone reference, is a `TZID`
-     * parameter and waits for P4-11 with everything else that needs the zone.)
+     * (A floating identifier against a series in UTC. The third form, a date
+     * with a time zone reference, is the case below.)
      */
     public function testAnIdentifierInAnotherFormOfTimeIsRefused(): void
     {
@@ -552,6 +552,112 @@ final class ObjectSetTest extends TestCase
                 ['DTSTART', '20041213T140000'],
             ],
         ]);
+    }
+
+    /**
+     * **And a `TZID` is the third form, not the first.** §3.3.5 says which
+     * values are dates with local time where it names that form: "FORM #1:
+     * DATE WITH LOCAL TIME  The date with local time form is simply a
+     * DATE-TIME value that **does not contain the UTC designator nor does it
+     * reference a time zone**." So a series written in a zone and an override
+     * naming the instance with a floating value break the sentence, although
+     * neither of the two values carries a `Z`.
+     */
+    public function testAFloatingIdentifierAgainstASeriesInAZoneIsRefused(): void
+    {
+        $this->expectException(ParseError::class);
+        $this->expectExceptionMessage(
+            'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
+            . '(RFC 5545 §3.8.4.4).',
+        );
+
+        self::expand([
+            self::weeklyInAZone(),
+            [
+                ['UID', 'zoned@example.com'],
+                ['RECURRENCE-ID', '20041213T120000'],
+                ['DTSTART', '20041213T140000', null, null, 'Europe/Berlin'],
+            ],
+        ]);
+    }
+
+    /**
+     * **The same sentence the other way round**, a series of floating values
+     * whose override names its instance in a zone.
+     */
+    public function testAnIdentifierInAZoneAgainstAFloatingSeriesIsRefused(): void
+    {
+        $this->expectException(ParseError::class);
+        $this->expectExceptionMessage(
+            'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
+            . '(RFC 5545 §3.8.4.4).',
+        );
+
+        self::expand([
+            [
+                ['UID', 'floating@example.com'],
+                ['DTSTART', '20041206T120000'],
+                ['RRULE', 'FREQ=WEEKLY'],
+            ],
+            [
+                ['UID', 'floating@example.com'],
+                ['RECURRENCE-ID', '20041213T120000', null, null, 'Europe/Berlin'],
+                ['DTSTART', '20041213T140000'],
+            ],
+        ]);
+    }
+
+    /**
+     * **An identifier that names the series' moment in another form goes to
+     * the series.** §3.8.4.4's two MUST sentences let it through — a UTC start
+     * and an identifier in a zone are both something other than a date with
+     * local time — but its Description says what the value is for: "The
+     * property value is the **original** value of the 'DTSTART' property of
+     * the recurrence instance", and `TZID=Europe/Berlin:20041213T120000` is
+     * not the original value of `20041213T120000Z`, it is another value that
+     * happens to name the same wall clock.
+     *
+     * Where two identifiers name one moment the series' own wins, which is
+     * what {@see earliestIn()} is strict about, and `overrideFor()` then finds
+     * no override for it because it compares written forms. **So the override
+     * does not apply and the series answers for the instance.** Which answer
+     * the memo wants is the third sentence of §3.8.4.4 — "the value MUST be
+     * the calendar date for the recurrence instance" — and that row is open:
+     * this case says what the library does today, not what the memo settled.
+     */
+    public function testAnIdentifierNamingTheSeriesMomentInAnotherFormGoesToTheSeries(): void
+    {
+        self::assertSame(
+            ['20041206T120000Z', '20041213T120000Z', '20041220T120000Z'],
+            self::expand([
+                self::weekly(),
+                [
+                    ['UID', 'weekly@example.com'],
+                    ['RECURRENCE-ID', '20041213T120000', null, null, 'Europe/Berlin'],
+                    ['DTSTART', '20041213T140000', null, null, 'Europe/Berlin'],
+                ],
+            ], 3),
+        );
+    }
+
+    /**
+     * **Two values that both name a zone are one form**, so the series
+     * expands: neither of them is a date with local time, and which zone each
+     * of them names is {@see Zone}'s question rather than this sentence's.
+     */
+    public function testAnIdentifierInAZoneAgainstASeriesInAZoneIsKept(): void
+    {
+        self::assertSame(
+            ['20041206T120000', '20041213T120000 -> 20041213T140000'],
+            self::expand([
+                self::weeklyInAZone(),
+                [
+                    ['UID', 'zoned@example.com'],
+                    ['RECURRENCE-ID', '20041213T120000', null, null, 'Europe/Berlin'],
+                    ['DTSTART', '20041213T140000', null, null, 'Europe/Berlin'],
+                ],
+            ], 2),
+        );
     }
 
     /**
@@ -606,6 +712,21 @@ final class ObjectSetTest extends TestCase
             4,
             'weekly@example.com',
         );
+    }
+
+    /**
+     * The same master written in §3.3.5's third form: a wall clock with a
+     * zone beside it rather than a `Z` on the end.
+     *
+     * @return list<array{0: string, 1: string, 2?: string|null, 3?: string|null, 4?: string|null}>
+     */
+    private static function weeklyInAZone(): array
+    {
+        return [
+            ['UID', 'zoned@example.com'],
+            ['DTSTART', '20041206T120000', null, null, 'Europe/Berlin'],
+            ['RRULE', 'FREQ=WEEKLY'],
+        ];
     }
 
     /**
@@ -667,7 +788,7 @@ final class ObjectSetTest extends TestCase
      * The instances of an object built from the components given, each as its
      * identifier and, where the two differ, the start it actually has.
      *
-     * @param list<list<array{0: string, 1: string, 2?: string|null, 3?: string|null}>> $components
+     * @param list<list<array{0: string, 1: string, 2?: string|null, 3?: string|null, 4?: string|null}>> $components
      *
      * @return list<string>
      */
@@ -690,7 +811,7 @@ final class ObjectSetTest extends TestCase
     }
 
     /**
-     * @param list<list<array{0: string, 1: string, 2?: string|null, 3?: string|null}>> $components
+     * @param list<list<array{0: string, 1: string, 2?: string|null, 3?: string|null, 4?: string|null}>> $components
      * @param string|null $uid The series to ask for, or null for the one the
      *                         first component carries
      */
@@ -705,6 +826,7 @@ final class ObjectSetTest extends TestCase
                 $added = new Property($property[0], $property[1]);
                 $range = $property[2] ?? null;
                 $type = $property[3] ?? null;
+                $names = $property[4] ?? null;
 
                 if ($range !== null) {
                     $added->add(new Parameter('RANGE', [$range]));
@@ -712,6 +834,10 @@ final class ObjectSetTest extends TestCase
 
                 if ($type !== null) {
                     $added->add(new Parameter('VALUE', [$type]));
+                }
+
+                if ($names !== null) {
+                    $added->add(new Parameter('TZID', [$names]));
                 }
 
                 $event->add($added);

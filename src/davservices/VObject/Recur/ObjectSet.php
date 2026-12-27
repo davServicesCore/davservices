@@ -161,6 +161,7 @@ final class ObjectSet
     ): self {
         $master = null;
         $overrides = [];
+        $identifiers = [];
 
         foreach ($object->components() as $component) {
             if ($component->property('UID')?->value() !== $uid) {
@@ -176,6 +177,7 @@ final class ObjectSet
             }
 
             $overrides[] = self::overrideOf($component, $identifier);
+            $identifiers[] = $identifier;
         }
 
         if ($master === null && $overrides === []) {
@@ -192,7 +194,7 @@ final class ObjectSet
                 );
             }
 
-            self::refuseAMismatchedIdentifier(self::dateOf($start), $overrides);
+            self::refuseAMismatchedIdentifier($start, $identifiers);
         }
 
         return new self($master, self::inIdentifierOrder($overrides), $iterations, $zone);
@@ -364,38 +366,58 @@ final class ObjectSet
      * > the "DTSTART" property contained within the recurring component is
      * > specified as a date with local time.**
      *
-     * The third form a `date-time` can take, §3.3.5's "FORM #3: DATE WITH
-     * LOCAL TIME AND TIME ZONE REFERENCE", is a `TZID` parameter rather than
-     * part of the value: **both halves are then local times and the sentence
-     * is met**, and which zone each of them names is a question for
-     * {@see Zone} rather than for this comparison.
+     * **The properties are compared and not their values**, because
+     * §3.3.5's third form is a parameter rather than part of the value:
+     * "FORM #3: DATE WITH LOCAL TIME AND TIME ZONE REFERENCE". A value and
+     * its `TZID` are one statement, and reading the value alone would put
+     * that form in the first.
      *
-     * @param Date|DateTime $start The `DTSTART` of the master component
-     * @param list<Instance> $overrides
+     * @param Property $start The `DTSTART` of the master component
+     * @param list<Property> $identifiers The `RECURRENCE-ID` of each override
      *
      * @throws ParseError If one of them does not match the series
      */
-    private static function refuseAMismatchedIdentifier(Date|DateTime $start, array $overrides): void
+    private static function refuseAMismatchedIdentifier(Property $start, array $identifiers): void
     {
-        $days = $start instanceof Date;
-        $local = $start instanceof DateTime && !$start->isUtc();
+        $days = self::dateOf($start) instanceof Date;
+        $local = self::isALocalTime($start);
 
-        foreach ($overrides as $override) {
-            $identifier = $override->recurrenceId();
-
-            if ($identifier instanceof Date !== $days) {
+        foreach ($identifiers as $identifier) {
+            if (self::dateOf($identifier) instanceof Date !== $days) {
                 throw new ParseError(
                     'A RECURRENCE-ID has the same value type as the DTSTART it identifies (RFC 5545 §3.8.4.4).',
                 );
             }
 
-            if ($identifier instanceof DateTime && !$identifier->isUtc() !== $local) {
+            if (self::isALocalTime($identifier) !== $local) {
                 throw new ParseError(
                     'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
                     . '(RFC 5545 §3.8.4.4).',
                 );
             }
         }
+    }
+
+    /**
+     * Whether a property is specified as a date with local time, which
+     * §3.3.5 defines by what it has not:
+     *
+     * > FORM #1: DATE WITH LOCAL TIME  The date with local time form is
+     * > simply a DATE-TIME value that **does not contain the UTC designator
+     * > nor does it reference a time zone**.
+     *
+     * So a `DATE` is none, a value ending in `Z` is none, and a value a
+     * `TZID` puts in a zone is none either — that one is the third form,
+     * which the memo names as a form of its own. Which zone it names is a
+     * question for {@see Zone} rather than for this one.
+     *
+     * @throws ParseError If the value is in no form this memo gives
+     */
+    private static function isALocalTime(Property $property): bool
+    {
+        $value = self::dateOf($property);
+
+        return $value instanceof DateTime && !$value->isUtc() && $property->parameter('TZID') === null;
     }
 
     /**

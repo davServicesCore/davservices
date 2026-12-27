@@ -861,6 +861,7 @@ final class Validator
             ...self::whatIsNoUtcTime($component),
             ...self::whatIsOutsideItsRange($component),
             ...self::whatTheEndOwesItsStart($component),
+            ...self::whatTheIdentifierOwesTheSeries($component, $within),
             [
                 self::aDurationFinerThanTheDateItMeasures($component),
                 '/DURATION',
@@ -1418,6 +1419,89 @@ final class Validator
             && $length !== null
             && self::typeOf($start) === self::DATE
             && preg_match(self::IN_WHOLE_DAYS, $length->value()) !== 1;
+    }
+
+    /**
+     * What a recurrence identifier owes the series it names: two of the three
+     * sentences §3.8.2.2 says of an end, about a `DTSTART` in **another**
+     * component.
+     *
+     * > This property MUST have the same value type as the "DTSTART" property
+     * > contained within the recurring component. Furthermore, this property
+     * > MUST be specified as a date with local time if and only if the
+     * > "DTSTART" property contained within the recurring component is
+     * > specified as a date with local time.
+     *
+     * **The third sentence of that section is not asked here**: "If the value
+     * of the "DTSTART" property is a DATE type value, then the value MUST be
+     * the calendar date for the recurrence instance." That one asks which
+     * days the series generates, which is
+     * {@see \DavServices\VObject\Recur\ObjectSet}'s answer and needs the
+     * rule expanded rather than the file read.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatTheIdentifierOwesTheSeries(
+        Component $component,
+        Component $within,
+    ): array {
+        $identifier = $component->property('RECURRENCE-ID');
+
+        if ($identifier === null) {
+            return [];
+        }
+
+        $start = self::theStartOfTheSeriesOf($component, $within);
+
+        if ($start === null) {
+            return [];
+        }
+
+        return [
+            [
+                self::typeOf($identifier) !== self::typeOf($start),
+                '/RECURRENCE-ID',
+                'A RECURRENCE-ID has the same value type as the DTSTART it identifies (RFC 5545 §3.8.4.4).',
+            ],
+            [
+                self::isALocalTime($identifier) !== self::isALocalTime($start),
+                '/RECURRENCE-ID',
+                'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
+                . '(RFC 5545 §3.8.4.4).',
+            ],
+        ];
+    }
+
+    /**
+     * The `DTSTART` of the component this one is an instance of: the one
+     * beside it carrying the same `UID` and no identifier of its own.
+     *
+     * RFC 4791 §4.1 gives the two words — a "master" recurring component
+     * "does not contain any RECURRENCE-ID property" where an overridden
+     * instance does — and §3.8.4.4 pairs the two by the `UID`, the property
+     * being "used in conjunction with the "UID" and "SEQUENCE" properties to
+     * identify a specific instance of a recurring "VEVENT", "VTODO", or
+     * "VJOURNAL" calendar component".
+     *
+     * 📌 **A component with no `UID` is paired with nothing.** A missing
+     * `UID` is §3.6.1's finding, and reading every component without one as
+     * an instance of every other would make a second fault out of the first.
+     */
+    private static function theStartOfTheSeriesOf(Component $component, Component $within): ?Property
+    {
+        $uid = $component->property('UID')?->value();
+
+        if ($uid === null) {
+            return null;
+        }
+
+        foreach ($within->components() as $beside) {
+            if ($beside->property('UID')?->value() === $uid && $beside->property('RECURRENCE-ID') === null) {
+                return $beside->property('DTSTART');
+            }
+        }
+
+        return null;
     }
 
     /**
