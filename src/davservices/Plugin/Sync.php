@@ -111,15 +111,17 @@ use DavServices\Sync\Token;
  * data for a collection due to storage or performance reasons" — and §3.1 has
  * the client fall back to a full synchronisation, which it does correctly.
  *
- * ## What is not here yet
+ * ## A child collection the report may not follow
  *
- * **§3.3's `403` for a child collection that cannot be synchronised**, which
- * §3.2 gives a shape of its own: "one DAV:status with a value set to '403
- * Forbidden', a DAV:error containing DAV:supported-report or
- * DAV:sync-traversal-supported". It is unreachable for a server with a
- * journal — a journal knows the state of every collection it is asked about —
- * and needs a walk that asks about each collection on the way down for one
- * whose `IRevisions` answers for some collections and not others.
+ * **§3.3's `403` is sent since 26.12.2026**, in the shape §3.2 gives it: "one
+ * DAV:status with a value set to '403 Forbidden', a DAV:error containing
+ * DAV:supported-report or DAV:sync-traversal-supported […] and MUST NOT
+ * contain any DAV:propstat element". A level of `infinite` goes into a child
+ * collection only where this seam keeps a revision of it, and names the rest
+ * instead — {@see \DavServices\Sync\Report\SyncCollection} carries which of
+ * the two elements is this server's, and why the question is asked of that
+ * level alone. A server handed {@see \DavServices\Sync\Journal} never meets
+ * it: a journal knows the state of every collection it is asked about.
  */
 final class Sync
 {

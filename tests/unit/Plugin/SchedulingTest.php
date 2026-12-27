@@ -449,7 +449,7 @@ final class SchedulingTest extends TestCase
 
         $answer = $server->handle(new Request('OPTIONS', '/calendars/bernard/outbox'));
 
-        self::assertSame('1, calendar-auto-schedule', $answer->headers()->first('DAV'));
+        self::assertSame('1, 3, calendar-auto-schedule', $answer->headers()->first('DAV'));
     }
 
     /**

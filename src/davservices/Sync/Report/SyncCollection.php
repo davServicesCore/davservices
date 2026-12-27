@@ -123,6 +123,14 @@ use DavServices\Xml\MultiStatus;
  * precondition {@see \DavServices\Dav\Method\Report} raises for a report this
  * server does not answer at all.
  *
+ * **And the same question decides what becomes of a child collection**, §3.3
+ * reporting every member at every depth "provided child collections
+ * themselves also support the DAV:sync-collection report". A child this
+ * server keeps no revision of is named with that section's `403` rather than
+ * walked into — {@see sayItCannotBeFollowed()} carries which of the two error
+ * elements §3.3 offers is this server's, and {@see cannotBeFollowed()} why
+ * the question is only asked of a level that would have gone in.
+ *
  * **Where the revision comes from is a seam and not a guess.** Nothing a node
  * offers says it: `INode::lastModified()` is null for every store that keeps no
  * such thing, and a server that read a collection's own entity tag would be
@@ -258,7 +266,7 @@ final class SyncCollection
             self::VALID_SYNC_TOKEN,
         );
 
-        $this->describeWhatChanged($report, $path, $changed->members(), $names);
+        $this->describeWhatChanged($report, $path, $changed->members(), $depth, $names);
 
         // §3.6: "the DAV:sync-token value returned in the response MUST
         // represent the correct state for the partial set of changes
@@ -513,7 +521,15 @@ final class SyncCollection
         int $depth,
         array $names,
     ): void {
-        foreach ($this->membersUnder($path, $node, $depth) as $member => $child) {
+        [$found, $notFollowed] = $this->membersUnder($path, $node, $depth);
+
+        foreach ($found as $member => $child) {
+            if (isset($notFollowed[$member])) {
+                $this->sayItCannotBeFollowed($report, $member, $notFollowed[$member]);
+
+                continue;
+            }
+
             $this->describe($report, $member, $child, $names);
         }
     }
@@ -544,14 +560,22 @@ final class SyncCollection
      * access to this member" — and dropping one because its resource has gone
      * would leave a client holding it for ever.
      *
+     * **And a child collection this report may not follow is named rather
+     * than described** (§3.3), wherever it was reached from: §3.2's three
+     * response shapes are what a member gets, and the history is no more
+     * entitled to the second of them than the tree is.
+     *
      * @param array<string, Change> $changes What became of each member, as
      *                                       much of it as this answer carries
+     * @param int $depth §3.3's level, which decides whether this answer would
+     *                   have gone into a child collection at all
      * @param list<string> $names What the `DAV:prop` asked for
      */
     private function describeWhatChanged(
         MultiStatus $report,
         string $path,
         array $changes,
+        int $depth,
         array $names,
     ): void {
         $present = $this->whatIsStillThere($changes);
@@ -567,10 +591,89 @@ final class SyncCollection
                 continue;
             }
 
-            if (isset($visible[$member])) {
-                $this->describe($report, $member, $child, $names);
+            if (!isset($visible[$member])) {
+                continue;
             }
+
+            if ($child instanceof ICollection && $this->cannotBeFollowed($member, $depth)) {
+                $this->sayItCannotBeFollowed($report, $member, $child);
+
+                continue;
+            }
+
+            $this->describe($report, $member, $child, $names);
         }
+    }
+
+    /**
+     * Whether §3.3 has this report name that child collection rather than go
+     * into it.
+     *
+     * **The question belongs to the level that would have gone in**, which is
+     * where §3.3 writes it: its `infinite` reports every member "provided
+     * child collections themselves also support the DAV:sync-collection
+     * report", where its `1` reports "only appropriate internal member URLs
+     * (immediate children) of the collection specified as the request-URI"
+     * with no proviso of any kind. The paragraph that asks for the `403` says
+     * the same from the other side — "when a server supports a DAV:sync-level
+     * XML element with a value of 'infinite', it might not be possible to
+     * synchronize some child collections **within the collection targeted by
+     * the report**".
+     *
+     * 📌 **§3.2 states the shape unqualified** — "For members that are
+     * collections and are unable to support the DAV:sync-collection report"
+     * — and that reading is not taken: the sentence hands the circumstance on
+     * by name, "see Section 3.3 for which is appropriate", and at a level of
+     * `1` there is nothing the report was unable to do. Such a child is a
+     * member like any other there, which is what §3.4's "All types of member
+     * (collection or non-collection) MUST be reported" asks for.
+     *
+     * @param string $member The child's path inside the tree
+     * @param int $depth §3.3's level as {@see levelIn()} counts it
+     */
+    private function cannotBeFollowed(string $member, int $depth): bool
+    {
+        return $depth === self::ENDLESS && $this->revisions->revisionOf($member) === null;
+    }
+
+    /**
+     * §3.3's `403` for a child collection this report may not go into.
+     *
+     * > The server MUST include a DAV:response element for the child
+     * > collection with status 403 (Forbidden). […] In addition, the server
+     * > MUST include a DAV:error element in the DAV:response element,
+     * > indicating one of two possible causes for this:
+     *
+     * **Of the two causes §3.3 offers, this library can only ever have the
+     * first**: "The DAV:sync-collection report is not supported at all on the
+     * child collection. The DAV:error element MUST contain the
+     * DAV:supported-report element." {@see IRevisions::revisionOf()} answers
+     * the same wherever it is asked, so a report sent straight at this child
+     * meets that very element — see {@see __invoke()}, which refuses it there.
+     *
+     * 📌 **`DAV:sync-traversal-supported` is the other cause and not this
+     * server's**: it is for a server "unwilling to report results for the
+     * child collection when a DAV:sync-collection report with the
+     * DAV:sync-level XML element set to 'infinite' is executed on a parent
+     * resource […] for example, [when] the synchronization state of the
+     * collection resource is controlled by another subsystem", and §3.3 ends
+     * that cause with the advice it implies: "In such cases clients can
+     * perform the DAV:sync-collection report directly on the child collection
+     * instead." That advice would send a client where it would meet this same
+     * refusal, so the element that carries it is not sent and the message
+     * here invites nothing.
+     *
+     * The collection is named with its trailing slash, RFC 4918 §5.2 asking
+     * for one wherever a server produces the URL of a collection.
+     */
+    private function sayItCannotBeFollowed(MultiStatus $report, string $member, ICollection $child): void
+    {
+        $report->addStatus(
+            $this->server->hrefOf($member, $child),
+            403,
+            self::SUPPORTED_REPORT,
+            'This server keeps no synchronisation state for that collection, so this report does not go into it: RFC 6578 §3.3.',
+        );
     }
 
     /**
@@ -667,11 +770,20 @@ final class SyncCollection
      * a tool — a worklist and an array are ordinary code, and the recursion
      * and the laziness each bought nothing.
      *
-     * @return array<string, INode>
+     * **It hands back two things**: every member it found, and which of those
+     * are child collections it did not go into because §3.3 does not let it
+     * ({@see cannotBeFollowed()}). Both are needed, and the second is not the
+     * first asked again: a refused child is still a member and is still
+     * reported — with the `403` {@see sayItCannotBeFollowed()} writes rather
+     * than with its properties — and asking a second time would put the same
+     * question to a backend twice per collection.
+     *
+     * @return array{array<string, INode>, array<string, ICollection>}
      */
     private function membersUnder(string $path, ICollection $node, int $depth): array
     {
         $found = [];
+        $notFollowed = [];
 
         /** @var list<array{string, ICollection, int}> $pending */
         $pending = [[$path, $node, $depth]];
@@ -690,23 +802,27 @@ final class SyncCollection
             foreach (VisibleMembers::of($this->server->events(), $where, $collection) as $member => $child) {
                 $found[$member] = $child;
 
-                // §3.3: "all appropriate member URLs […] are reported, provided
-                // child collections themselves also support the
-                // DAV:sync-collection report." A child collection that does
-                // not is §3.3's own `403` case, which is still to come: it is
-                // unreachable for a server with a journal, a journal knowing
-                // the state of every collection it is asked about, and for one
-                // whose `IRevisions` answers for some collections and not
-                // others it needs this walk to ask about each collection on
-                // the way down — and §3.3's "The 403 response MUST be sent
-                // once, when the collection is first reported to the client"
-                // decides when. Until then every collection here is walked.
-                if ($child instanceof ICollection) {
-                    $pending[] = [$member, $child, $left - 1];
+                if (!$child instanceof ICollection) {
+                    continue;
                 }
+
+                // §3.3: "all appropriate member URLs […] are reported,
+                // provided child collections themselves also support the
+                // DAV:sync-collection report." The one that does not is asked
+                // about here rather than at the end, because the answer
+                // decides whether this walk goes any further: a collection
+                // that cannot be synchronised has members this report must
+                // not name, and §3.3's `403` is what stands in their place.
+                if ($this->cannotBeFollowed($member, $depth)) {
+                    $notFollowed[$member] = $child;
+
+                    continue;
+                }
+
+                $pending[] = [$member, $child, $left - 1];
             }
         }
 
-        return $found;
+        return [$found, $notFollowed];
     }
 }

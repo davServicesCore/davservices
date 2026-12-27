@@ -452,6 +452,14 @@ final readonly class CompFilter
      * its own, and the one that applies is the one the component's own
      * `DTSTART` named.
      *
+     * **And the component asked is the instance's own**, which is how §9.9's
+     * "infer an effective value for DTSTART, DTEND, DURATION, and DUE
+     * properties for an instance" is kept where an `RDATE` of type `PERIOD`
+     * named a length of its own: {@see \DavServices\VObject\Recur\ObjectSet}
+     * hands such an instance a component that lasts as long as its period, so
+     * the table below is asked about the instance that is there rather than
+     * about the one the series would otherwise have had.
+     *
      * **Where either of the two is no moment, the component is asked as it
      * stands.** That happens where a start falls in an hour the clocks skip —
      * RFC 5545 §3.3.10's "nonexistent local time" — and the answer is the same

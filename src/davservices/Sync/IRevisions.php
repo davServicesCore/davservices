@@ -86,7 +86,10 @@ interface IRevisions
      * synchronisation state for is one it cannot hand a token for at all: it
      * gets no `DAV:sync-token` property, names no state token for an `If`
      * header, and the report refuses it with RFC 3253 §3.6's own
-     * `DAV:supported-report`. Answering zero instead would promise a state
+     * `DAV:supported-report` — and where it is a child of a collection being
+     * synchronised at RFC 6578 §3.3's level of `infinite`, that answer is
+     * what has the report name it with a `403` and that same element instead
+     * of going into it. Answering zero instead would promise a state
      * that never moves, and §5's conditional writes would then pass for ever.
      *
      * **The number only has to grow.** R-SYNC-02 asks for tokens that are

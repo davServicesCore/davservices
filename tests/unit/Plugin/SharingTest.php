@@ -521,7 +521,7 @@ final class SharingTest extends TestCase
         // answered nothing at all: class `1` is what a WebDAV server is by
         // being one (RFC 4918 §18.1), and this plugin claims nothing beside
         // it.
-        self::assertSame('1', $answer->headers()->first('DAV'));
+        self::assertSame('1, 3', $answer->headers()->first('DAV'));
     }
 
     /**

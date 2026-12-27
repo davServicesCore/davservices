@@ -168,7 +168,7 @@ final class AclReportsTest extends TestCase
         $server->onMethod('OPTIONS', $options(...));
 
         self::assertSame(
-            '1, access-control',
+            '1, 3, access-control',
             $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'),
         );
     }

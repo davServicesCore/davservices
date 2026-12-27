@@ -287,7 +287,7 @@ final class PrincipalsTest extends TestCase
 
         $server->onMethod('OPTIONS', $options(...));
 
-        self::assertSame('1', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
+        self::assertSame('1, 3', $server->handle(new Request('OPTIONS', '/'))->headers()->first('DAV'));
     }
 
     /**

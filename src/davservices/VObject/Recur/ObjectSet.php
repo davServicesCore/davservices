@@ -21,6 +21,7 @@ use DavServices\VObject\ParseError;
 use DavServices\VObject\Property;
 use DavServices\VObject\Value\Date;
 use DavServices\VObject\Value\DateTime;
+use DavServices\VObject\Value\Period;
 use Generator;
 
 /**
@@ -94,15 +95,39 @@ use Generator;
  * ## What waits for another chunk
  *
  * §3.8.4.4 says one more thing about a range: "Similarly, if the duration of
- * the given recurrence instance is modified, then all subsequent instances
+ * the given recurrence instance is modified, then all subsequence instances
  * are also modified to have this same duration." **A duration is not part of
  * the recurrence set**, which is a set of starts, and where a component says
  * how long an instance lasts — `DTEND`, `DURATION`, `DUE` — is P6-05's
  * subject together with `time-range`. The sentence is quoted here so that it
- * is not lost.
+ * is not lost: a range moves the starts of the instances after it, and what
+ * each of those instances lasts is still its component's.
+ *
+ * ## The one length that is the set's business
+ *
+ * **An `RDATE` of type `PERIOD` names a start and a duration in one value**,
+ * and RFC 5545 §5 gives that duration to the instance it adds: "If the
+ * 'RDATE' property is specified as a PERIOD value the duration of the
+ * recurrence instance will be the one specified by the 'RDATE' property, and
+ * not the duration of the recurrence instance defined by the 'DTSTART'
+ * property." So this is the one place where the set has something to say
+ * about how long an instance is — {@see lasting()} says it by handing that
+ * instance a component with that length — and RFC 4791 §9.9 is what asks for
+ * it, a time range test having "to infer an effective value for DTSTART,
+ * DTEND, DURATION, and DUE properties for an instance".
  */
 final class ObjectSet
 {
+    /**
+     * Where each kind of component says when its instance is over.
+     *
+     * RFC 5545 §3.6.1 gives a `VEVENT` a `DTEND` and §3.6.2 a `VTODO` a `DUE`,
+     * each beside a `DURATION` that says the same thing as a length. §3.6.3
+     * gives a `VJOURNAL` neither, and an observance of §3.6.5 neither, so
+     * there is nothing of theirs for a period's end to be.
+     */
+    private const ENDS = ['VEVENT' => 'DTEND', 'VTODO' => 'DUE'];
+
     /**
      * @param Component|null $master The component that defines the series, or
      *                               null for an object of overrides alone
@@ -195,7 +220,8 @@ final class ObjectSet
             return;
         }
 
-        $identifiers = $this->identifierStreams($master);
+        $set = ExpandedSet::of($master, $this->iterations, $this->zone);
+        $identifiers = $this->identifierStreams($set);
         $shift = 0;
 
         while (($identifier = self::earliestIn($identifiers)) !== null) {
@@ -204,7 +230,11 @@ final class ObjectSet
             $override = $this->overrideFor($identifier);
 
             if ($override === null) {
-                yield new Instance($identifier, self::shiftedBy($identifier, $shift), $master);
+                yield new Instance(
+                    $identifier,
+                    self::shiftedBy($identifier, $shift),
+                    self::lasting($master, $set->periodStartingAt($identifier)),
+                );
 
                 continue;
             }
@@ -231,7 +261,7 @@ final class ObjectSet
      *
      * @return list<\Iterator<int, Date|DateTime>>
      */
-    private function identifierStreams(Component $master): array
+    private function identifierStreams(ExpandedSet $set): array
     {
         $identifiers = [];
 
@@ -240,7 +270,7 @@ final class ObjectSet
         }
 
         return [
-            ExpandedSet::of($master, $this->iterations, $this->zone)->instances(),
+            $set->instances(),
             new ArrayIterator($identifiers),
         ];
     }
@@ -334,11 +364,11 @@ final class ObjectSet
      * > the "DTSTART" property contained within the recurring component is
      * > specified as a date with local time.**
      *
-     * The third form a `date-time` can take, "a date with local time and time
-     * zone reference" (§3.3.5), is a `TZID` parameter rather than part of the
-     * value: **both halves are then local times and the sentence is met**, and
-     * which zone each of them names is a question for {@see Zone} rather than
-     * for this comparison.
+     * The third form a `date-time` can take, §3.3.5's "FORM #3: DATE WITH
+     * LOCAL TIME AND TIME ZONE REFERENCE", is a `TZID` parameter rather than
+     * part of the value: **both halves are then local times and the sentence
+     * is met**, and which zone each of them names is a question for
+     * {@see Zone} rather than for this comparison.
      *
      * @param Date|DateTime $start The `DTSTART` of the master component
      * @param list<Instance> $overrides
@@ -430,6 +460,62 @@ final class ObjectSet
                 $stream->next();
             }
         }
+    }
+
+    /**
+     * The component that describes an instance, lasting as long as the period
+     * that named it.
+     *
+     * > RFC 5545 §5: If the "RDATE" property is specified as a PERIOD value
+     * > the duration of the recurrence instance will be the one specified by
+     * > the "RDATE" property, and not the duration of the recurrence instance
+     * > defined by the "DTSTART" property.
+     *
+     * **It is the length that travels and not the end**, which is what that
+     * sentence says and what every reader of an instance needs: a caller
+     * works out where an instance lies from the gap between its own start and
+     * the start of the component describing it, so an end written at the
+     * period's own moment would be moved by that gap a second time. Written
+     * against this component's start, the same arithmetic lands it exactly
+     * where the period put it.
+     *
+     * **The end is written as an end**, RFC 5545 §3.3.9 giving a period two
+     * forms that come to one pair of moments, and any `DURATION` beside it
+     * taken away: §3.6.1 says of a `VEVENT`'s `DTEND` and `DURATION` that they
+     * "MUST NOT occur in the same 'eventprop'", and §3.6.2 of a `VTODO`'s
+     * `DUE` and `DURATION` that they "MUST NOT occur in the same 'todoprop'".
+     * A kind that has neither to give is handed back untouched
+     * ({@see self::ENDS}).
+     *
+     * **A period says nothing about an overridden instance**, which is why
+     * this is asked only where the series answers for one: §3.8.4.4 has an
+     * overriding component carry its own start and its own end, and RFC 4791
+     * §4.1 makes that component what the client wrote about that instance.
+     */
+    private static function lasting(Component $master, ?Period $period): Component
+    {
+        if ($period === null) {
+            return $master;
+        }
+
+        $name = self::ENDS[strtoupper($master->name())] ?? null;
+        $start = $master->property('DTSTART');
+
+        if ($name === null || $start === null) {
+            return $master;
+        }
+
+        [$begins, $finishes] = $period->instants();
+        $lasting = $master->copy();
+        $lasting[$name] = new Property(
+            $name,
+            self::shiftedBy(self::dateOf($start), $finishes->getTimestamp() - $begins->getTimestamp())->encode(),
+            $start->parameters(),
+        );
+
+        unset($lasting['DURATION']);
+
+        return $lasting;
     }
 
     /**
