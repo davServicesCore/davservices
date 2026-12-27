@@ -86,7 +86,7 @@ final class ServerOnADirectoryTest extends TestCase
         $read = $this->ask($server, 'GET', '/calendars/work.ics');
 
         self::assertSame(200, $read->status());
-        self::assertSame('text/calendar', $read->headers()->first('Content-Type'));
+        self::assertSame('text/calendar; charset=utf-8', $read->headers()->first('Content-Type'));
         self::assertSame('BEGIN:VCALENDAR', stream_get_contents($this->streamOf($read)));
     }
 
@@ -107,7 +107,7 @@ final class ServerOnADirectoryTest extends TestCase
         self::assertStringContainsString('<d:href>/calendars/work.ics</d:href>', $listing);
         self::assertStringContainsString('<d:collection/>', $listing);
         self::assertStringContainsString('<d:getcontentlength>15</d:getcontentlength>', $listing);
-        self::assertStringContainsString('<d:getcontenttype>text/calendar</d:getcontenttype>', $listing);
+        self::assertStringContainsString('<d:getcontenttype>text/calendar; charset=utf-8</d:getcontenttype>', $listing);
     }
 
     /**

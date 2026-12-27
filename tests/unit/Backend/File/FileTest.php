@@ -203,6 +203,13 @@ final class FileTest extends TestCase
      * The type comes from the name, because a file on a disc carries no type
      * of its own. There is no `finfo` here on purpose: it is an extension, and
      * a library that needs one has decided something for its users.
+     *
+     * **A calendar body carries its charset with it** since 27.12.2026, which
+     * RFC 5545 §3.1.4 asks of whoever sends one; why that one type and no
+     * other is
+     * {@see ACharsetThatNeverTravelledTest}'s question. This case asserted the
+     * bare type until that day, having been written from the table rather
+     * than from the memo.
      */
     #[DataProvider('types')]
     public function testSaysWhatTypeItIsByItsName(string $name, string $type): void
@@ -215,7 +222,8 @@ final class FileTest extends TestCase
      */
     public static function types(): iterable
     {
-        yield 'a calendar object' => ['work.ics', 'text/calendar'];
+        yield 'a calendar object' => ['work.ics', 'text/calendar; charset=utf-8'];
+        yield 'busy time' => ['busy.ifb', 'text/calendar; charset=utf-8'];
         yield 'a contact' => ['alice.vcf', 'text/vcard'];
         yield 'plain text' => ['notes.txt', 'text/plain'];
         yield 'a document' => ['handbook.pdf', 'application/pdf'];
