@@ -600,7 +600,29 @@ final class RuleTest extends TestCase
 
         yield 'a part specified twice' => ['FREQ=DAILY;COUNT=2;COUNT=3', '"COUNT" is specified twice'];
 
-        yield 'a value outside its range' => ['FREQ=DAILY;BYHOUR=24', '"24" is outside BYHOUR'];
+        // **And the figures of the range are part of what is asked for**, for
+        // the same reason the closing quote is. §3.3.10 writes `hour = 1*2DIGIT
+        // ;0 to 23`, `minutes = 1*2DIGIT ;0 to 59` and `seconds = 1*2DIGIT ;0
+        // to 60`, and the message hands those two numbers on — so a message
+        // naming another pair would be telling a client about a different
+        // memo. **It is also the only place the lower of the two can be seen**:
+        // all three lists are unsigned by their own grammar, so no value they
+        // admit can fall below nought, and a range read as starting lower
+        // refuses and admits exactly what this one does.
+        yield 'the range an hour is given' => [
+            'FREQ=DAILY;BYHOUR=24',
+            '"24" is outside BYHOUR, which RFC 5545 §3.3.10 gives as 0 to 23.',
+        ];
+
+        yield 'the range a minute is given' => [
+            'FREQ=DAILY;BYMINUTE=60',
+            '"60" is outside BYMINUTE, which RFC 5545 §3.3.10 gives as 0 to 59.',
+        ];
+
+        yield 'the range a second is given' => [
+            'FREQ=DAILY;BYSECOND=61',
+            '"61" is outside BYSECOND, which RFC 5545 §3.3.10 gives as 0 to 60.',
+        ];
     }
 
     /**

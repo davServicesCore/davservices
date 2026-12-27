@@ -279,6 +279,20 @@
         "Continue_": {
             "ignore": [
                 "DavServices\\Sync\\Report\\SyncCollection::membersUnder",
+                // **And a candidate refused within one day is refused for the
+                // whole day.** The inner loop walks the times of one day, and
+                // the two things that refuse a candidate there are its date
+                // not existing and its being past the calendar's end — both
+                // true of every time of that day alike, and the times come in
+                // order. The one refusal that is about the time is a sixtieth
+                // second, which {@see \DavServices\VObject\Recur\ByRules::counted()}
+                // sorts last. Measured on 27.12.2026 over 865 expansions, every
+                // one of them answered the same with `break` in its place. The
+                // `continue` stays because the refusal is about the candidate
+                // and not about the rest of the day: the day a part can refuse
+                // one time and admit a later one, this is the line that was
+                // already right.
+                "DavServices\\VObject\\Recur\\Iterator::moments",
             ]
         },
         // **A time zone falls through the range either way, and the skip
@@ -408,6 +422,23 @@
                 "DavServices\\CalDav\\TimeRange::theRepeatWorthAsking",
             ]
         },
+        // **The outer bound and the budget say the same thing one step
+        // apart.** Falling out of the loop means every period cost exactly
+        // its own iteration and held no candidate at all — any candidate
+        // would have spent one more and
+        // {@see \DavServices\VObject\Recur\Iterator::spend()} would have thrown
+        // first — so the throw behind the loop and the throw the extra step
+        // spends into are the same `TooManyIterations` over the same figure,
+        // with nothing handed over in between. Measured on 27.12.2026 over
+        // 865 expansions, 425 of them against ceilings of one, two, three,
+        // twenty and four hundred, every one answered alike. The bound stays
+        // because R-RRULE-04 asks for a loop with a real end rather than for
+        // `for (;;)`.
+        "LessThan": {
+            "ignore": [
+                "DavServices\\VObject\\Recur\\Iterator::moments",
+            ]
+        },
         "IncrementInteger": {
             // **Only the order of the four precedences is a promise**, and the
             // highest of them has nothing above it to collide with: a range
@@ -416,7 +447,23 @@
             // measured, which is why this is one line rather than the method —
             // `*/*` ranked as a `type/*`, or a `type/*` ranked as `*/*`, both
             // change which range answers and both are killed by cases.
-            "ignoreSourceCodeByRegex": ["return \\$parameters === \\[\\] \\? 2 : 3;"],
+            // **And which day of the month an anchor is built on is not read.**
+            // A monthly or a yearly period is the only kind that reaches
+            // {@see \DavServices\VObject\Recur\Iterator::monthsOn()}, and those
+            // are exactly the frequencies where
+            // {@see \DavServices\VObject\Recur\ByRules}' `dayComesFromTheStart`
+            // is true: the day of a candidate comes from the start or from a
+            // `BY` part naming days, and every other path sets the day itself.
+            // Measured on 27.12.2026 over 440 expansions — every part a monthly
+            // or yearly rule admits, against ten starts including the
+            // thirty-first of a month and the last year the grammar can write
+            // — the second of the month answered exactly as the first does.
+            // The line and not the method, because the twelve months it counts
+            // by and the one it adds back are read, and cases kill both.
+            "ignoreSourceCodeByRegex": [
+                "return \\$parameters === \\[\\] \\? 2 : 3;",
+                "return \\$this->moment\\(\\)->setDate\\(\\$year, \\$month, 1\\);",
+            ],
             "ignore": [
                 // The token offset — see `Plus`.
                 "Scanner::useStatements",
