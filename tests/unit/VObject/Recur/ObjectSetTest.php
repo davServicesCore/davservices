@@ -611,30 +611,32 @@ final class ObjectSetTest extends TestCase
      * **An identifier that names the series' moment in another form goes to
      * the series.** §3.8.4.4's two MUST sentences let it through — a UTC start
      * and an identifier in a zone are both something other than a date with
-     * local time — but its Description says what the value is for: "The
-     * property value is the **original** value of the 'DTSTART' property of
-     * the recurrence instance", and `TZID=Europe/Berlin:20041213T120000` is
+     * local time — but its Purpose says what the value is: "The property
+     * value is the **original** value of the 'DTSTART' property of the
+     * recurrence instance", and `TZID=Europe/Berlin:20041213T120000` is
      * not the original value of `20041213T120000Z`, it is another value that
      * happens to name the same wall clock.
      *
-     * Where two identifiers read alike the series' own wins, which is what
-     * {@see earliestIn()} is strict about, and `overrideFor()` then finds no
-     * override for it: the values are compared as read, and a value with a
-     * `TZID` reads as the wall clock it carries. **So the override does not
-     * apply and the series answers for the instance.**
-     *
-     * ⚠ **And being dropped is not the same as not applying.** By this
-     * library's own reading an identifier the master does not generate is an
-     * instance in its own right, so this component should stand beside the
-     * three rather than vanish — its own start, `20041213T140000` in Berlin,
-     * is nowhere in the answer. It is lost to the tie, and telling the two
-     * values apart needs the zone that `momentOf()` does not resolve.
-     * §3.8.4.4's row carries it; this case pins what the library does.
+     * Where two identifiers read alike the series' own is answered first —
+     * `takenAt()` takes the streams in turn and the series' is the first of
+     * them — and `overrideFor()` then finds no override for it: the values
+     * are compared as read, and a value with a `TZID` reads as the wall clock
+     * it carries. **So the
+     * override does not apply and the series answers for the instance** —
+     * which leaves the component itself an instance of its own, standing
+     * after the one it reads like with the start it wrote. Being passed over
+     * is not the same as being dropped, and
+     * {@see AnInstanceNoTieShouldSwallowTest} is where that is read out.
      */
     public function testAnIdentifierNamingTheSeriesMomentInAnotherFormGoesToTheSeries(): void
     {
         self::assertSame(
-            ['20041206T120000Z', '20041213T120000Z', '20041220T120000Z'],
+            [
+                '20041206T120000Z',
+                '20041213T120000Z',
+                '20041213T120000 -> 20041213T140000',
+                '20041220T120000Z',
+            ],
             self::expand([
                 self::weekly(),
                 [
@@ -642,7 +644,7 @@ final class ObjectSetTest extends TestCase
                     ['RECURRENCE-ID', '20041213T120000', null, null, 'Europe/Berlin'],
                     ['DTSTART', '20041213T140000', null, null, 'Europe/Berlin'],
                 ],
-            ], 3),
+            ], 4),
         );
     }
 
