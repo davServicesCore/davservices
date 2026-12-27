@@ -50,10 +50,29 @@ final class File implements IFile
      * needs one has decided something for everybody who uses it. What is not
      * in here is `application/octet-stream`, which is the honest answer to
      * "this server does not know".
+     *
+     * **A calendar body names its charset**, which RFC 5545 §3.1.4 makes a
+     * duty of whoever sends one: "The 'charset' Content-Type parameter MUST be
+     * used in MIME transports to specify the charset being used." §8.1
+     * registers the type "for use as a MIME content type" and lists `charset`
+     * among its parameters, so a body of it travelling over HTTP is where that
+     * sentence applies. UTF-8 is the only charset this server could name:
+     * §3.1.4's sentence before makes it the default of an iCalendar stream and
+     * §8.1 deprecates every other one.
+     *
+     * 📌 **The examples of RFC 4791 do not settle it.** §5.3.2's `PUT` and
+     * §7.10.1's answer both show a bare `Content-Type: text/calendar`, and an
+     * example is no definition — while
+     * {@see \DavServices\CalDav\Report\FreeBusyQuery} has written the
+     * parameter on the one body it composes since it was written.
+     *
+     * 📌 **And `text/vcard` is left alone.** RFC 6350 §10.1 permits no other
+     * encoding — "encodings other than UTF-8 [RFC3629] MUST NOT be used" — but
+     * asks for no parameter and lists only `version` as an optional one.
      */
     private const TYPES = [
-        'ics' => 'text/calendar',
-        'ifb' => 'text/calendar',
+        'ics' => 'text/calendar; charset=utf-8',
+        'ifb' => 'text/calendar; charset=utf-8',
         'vcf' => 'text/vcard',
         'txt' => 'text/plain',
         'html' => 'text/html',
