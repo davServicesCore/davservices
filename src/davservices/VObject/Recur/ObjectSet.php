@@ -92,6 +92,14 @@ use Generator;
  * is in the set, in its identifier's place. **That is a reading**, and it is
  * marked as one.
  *
+ * **A value that only reads like one the master generated is such a value
+ * too.** §3.8.4.4's identifier is "the original value of the 'DTSTART'
+ * property of the recurrence instance", so `TZID=Europe/Berlin:20041213T120000`
+ * is not `20041213T120000Z` — it is a second value that happens to name the
+ * same wall clock, and both of them are instances. The master's own is
+ * answered first, the memo calling it the original, and {@see takenAt()} is
+ * where the two are kept apart.
+ *
  * ## What waits for another chunk
  *
  * §3.8.4.4 says one more thing about a range: "Similarly, if the duration of
@@ -226,30 +234,30 @@ final class ObjectSet
         $identifiers = $this->identifierStreams($set);
         $shift = 0;
 
-        while (($identifier = self::earliestIn($identifiers)) !== null) {
-            self::movePast($identifiers, self::momentOf($identifier));
+        while (($moment = self::earliestMomentIn($identifiers)) !== null) {
+            foreach (self::takenAt($identifiers, $moment) as $identifier) {
+                $override = $this->overrideFor($identifier);
 
-            $override = $this->overrideFor($identifier);
+                if ($override === null) {
+                    yield new Instance(
+                        $identifier,
+                        self::shiftedBy($identifier, $shift),
+                        self::lasting($master, $set->periodStartingAt($identifier)),
+                    );
 
-            if ($override === null) {
-                yield new Instance(
-                    $identifier,
-                    self::shiftedBy($identifier, $shift),
-                    self::lasting($master, $set->periodStartingAt($identifier)),
-                );
+                    continue;
+                }
 
-                continue;
-            }
+                yield $override;
 
-            yield $override;
-
-            // "the default range is the single instance specified by the
-            // recurrence identifier value of the property" — so a shift is
-            // only in effect where this one asked for it, and a later range
-            // takes over from an earlier.
-            if (self::isThisAndFuture($override->component())) {
-                $shift = self::momentOf($override->start())->getTimestamp()
-                    - self::momentOf($override->recurrenceId())->getTimestamp();
+                // "the default range is the single instance specified by the
+                // recurrence identifier value of the property" — so a shift
+                // is only in effect where this one asked for it, and a later
+                // range takes over from an earlier.
+                if (self::isThisAndFuture($override->component())) {
+                    $shift = self::momentOf($override->start())->getTimestamp()
+                        - self::momentOf($override->recurrenceId())->getTimestamp();
+                }
             }
         }
     }
@@ -462,44 +470,73 @@ final class ObjectSet
     }
 
     /**
-     * The earliest identifier any stream is standing on, or null where they
-     * have all run out.
+     * The earliest moment any stream is standing on, or null where they have
+     * all run out.
      *
-     * Strictly earlier, so that the series' own identifier wins a tie over an
-     * override's — they are the same moment, and the series' is the one the
-     * memo calls original.
+     * **A moment and not a value**, because more than one value can read at
+     * one moment and every one of them is an instance: which of them the set
+     * answers first is {@see self::takenAt()}'s question, not this one's.
      *
      * @param list<\Iterator<int, Date|DateTime>> $streams
      */
-    private static function earliestIn(array $streams): Date|DateTime|null
+    private static function earliestMomentIn(array $streams): ?DateTimeImmutable
     {
-        $earliest = null;
+        $moments = [];
 
         foreach ($streams as $stream) {
-            $head = $stream->valid() ? $stream->current() : null;
-
-            if ($head !== null && ($earliest === null || self::momentOf($head) < self::momentOf($earliest))) {
-                $earliest = $head;
+            if ($stream->valid()) {
+                $moments[] = self::momentOf($stream->current());
             }
         }
 
-        return $earliest;
+        return $moments === [] ? null : min($moments);
     }
 
     /**
-     * Moves every stream standing on a moment or before it past that moment,
-     * so that an identifier both the series and an override name is walked
-     * once.
+     * Takes every value the streams are standing on at a moment, each value
+     * once and the series' own first, and leaves them standing on the next.
+     *
+     * **One moment can be the reading of more than one value**, and each of
+     * them is an instance. §3.8.4.4 has an identifier be "the original value
+     * of the "DTSTART" property of the recurrence instance", so
+     * `TZID=Europe/Berlin:20041213T120000` is not the value `20041213T120000Z`
+     * but a second one that happens to read at the same wall clock, and by
+     * this class' own reading a value the series never generated is an
+     * instance of its own ({@see self::identifierStreams()}). Answering only
+     * the first of them dropped the overriding component whole:
+     * {@see \DavServices\Tests\Unit\VObject\Recur\AnInstanceNoTieShouldSwallowTest}
+     * holds the shapes.
+     *
+     * **Once, by the reading the rest of the class compares by.** Two streams
+     * standing on one value — the series generated it and an override names it
+     * — come to one instance, and so do two values whose written forms differ
+     * only in a leap second, {@see DateTime::asRead()} being what
+     * {@see self::overrideFor()} pairs them with its component by. Which of
+     * the two writings is kept under the reading they share decides nothing:
+     * one of them is always an override's own identifier, so the component
+     * answers for the instance and carries the value its client wrote.
+     *
+     * No stream stands on anything earlier, {@see self::earliestMomentIn()}
+     * having answered the earliest moment of them all, so a stream is moved
+     * past nothing but the values standing at that one.
      *
      * @param list<\Iterator<int, Date|DateTime>> $streams
+     *
+     * @return array<string, Date|DateTime> By the reading that makes them one
+     *                                      each
      */
-    private static function movePast(array $streams, DateTimeImmutable $moment): void
+    private static function takenAt(array $streams, DateTimeImmutable $moment): array
     {
+        $taken = [];
+
         foreach ($streams as $stream) {
             while ($stream->valid() && self::momentOf($stream->current()) <= $moment) {
+                $taken[$stream->current()->asRead()] = $stream->current();
                 $stream->next();
             }
         }
+
+        return $taken;
     }
 
     /**
