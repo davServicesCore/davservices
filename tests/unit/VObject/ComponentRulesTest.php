@@ -459,8 +459,8 @@ final class ComponentRulesTest extends TestCase
     {
         $calendar = self::calendarAround(self::sound('VEVENT', ['DTSTAMP', 'UID', 'DTSTART']));
 
-        $calendar->add(new Property($property, 'x'));
-        $calendar->add(new Property($property, 'y'));
+        $calendar->add(new Property($property, self::aValueFor($property)));
+        $calendar->add(new Property($property, self::aValueFor($property, 1)));
 
         self::assertContains(
             [Severity::Error, 'VCALENDAR/' . $property],
@@ -676,7 +676,9 @@ final class ComponentRulesTest extends TestCase
      * **Since 26.12.2026 this matters**: eight sections of §3.8 say their
      * value MUST be a date with UTC time, and the validator asks them (see
      * {@see AStampThatFloatedTest}). Before that day every value here was an
-     * `x`, and these cases were green because nothing looked at one.
+     * `x`, and these cases were green because nothing looked at one. The
+     * same day's second half added the ranges and the one calendar scale a
+     * section names (see {@see ANumberOutsideItsRangeTest}).
      *
      * @param non-empty-string $name
      *
@@ -690,6 +692,13 @@ final class ComponentRulesTest extends TestCase
 
         if (in_array($name, ['COMPLETED', 'CREATED', 'DTSTAMP', 'LAST-MODIFIED'], true)) {
             return $nth === 0 ? '19970714T170000Z' : '19970715T170000Z';
+        }
+
+        // The one value §3.7.1's `calvalue` admits, which is why this is the
+        // one name here whose second value is its first: what a case about
+        // counting needs is a second property, not a second value.
+        if ($name === 'CALSCALE') {
+            return 'GREGORIAN';
         }
 
         return $nth === 0 ? 'x' : 'y';
