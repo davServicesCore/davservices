@@ -358,7 +358,11 @@ final class ExpandedSet
      */
     private static function momentOf(Date|DateTime $value): DateTimeImmutable
     {
-        return new DateTimeImmutable($value->encode(), new DateTimeZone('UTC'));
+        // Read rather than written, so that two values are compared by the
+        // one reading the rest of the library gives them: a leap second is the
+        // second 59 here as well, and not midnight of the next day
+        // ({@see DateTime::asRead()}).
+        return new DateTimeImmutable($value->asRead(), new DateTimeZone('UTC'));
     }
 
     /**

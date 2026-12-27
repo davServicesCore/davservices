@@ -126,6 +126,11 @@ final class DateTime
      * A local value keeps its wall clock and takes the zone's offset, which
      * is what FORM #1 and FORM #3 both mean. A UTC value keeps its instant
      * and is merely said differently, because the `Z` has already fixed it.
+     *
+     * **This is where a written value becomes a moment**, which is why the
+     * leap second is read here: {@see self::secondAsRead()}. A reader that
+     * needs the written form rather than the moment asks
+     * {@see self::asRead()}, which carries the same reading.
      */
     public function in(DateTimeZone $zone): DateTimeImmutable
     {
@@ -136,7 +141,7 @@ final class DateTime
             $this->date->day(),
             $this->time->hour(),
             $this->time->minute(),
-            $this->time->second(),
+            $this->secondAsRead(),
         );
 
         if (!$this->isUtc()) {
@@ -152,5 +157,50 @@ final class DateTime
     public function encode(): string
     {
         return $this->date->encode() . self::SEPARATOR . $this->time->encode();
+    }
+
+    /**
+     * The value as this library reads it, which is the written form with the
+     * leap second taken to the second before it
+     * ({@see self::secondAsRead()}).
+     *
+     * **For the readers that need the form and not the moment**: a zone shifts
+     * a wall clock by an offset in seconds and needs it as a clock first, and
+     * a recurrence set compares two values with one another. Both would read
+     * `19970630T235960Z` a day on if they took {@see self::encode()}, which
+     * answers what a client wrote.
+     */
+    public function asRead(): string
+    {
+        return $this->date->encode() . self::SEPARATOR . sprintf(
+            '%02d%02d%02d',
+            $this->time->hour(),
+            $this->time->minute(),
+            $this->secondAsRead(),
+        ) . ($this->isUtc() ? 'Z' : '');
+    }
+
+    /**
+     * The second as an implementation without leap seconds reads it.
+     *
+     * §3.3.5 allows the second 60 — "A time value MUST only specify the
+     * second 60 when specifying a positive leap second." — and then says what
+     * a reader that cannot keep it is to do: "Implementations that do not
+     * support leap seconds SHOULD interpret the second 60 as equivalent to
+     * the second 59."
+     *
+     * **This library is one of those implementations.** PHP's clock has no
+     * leap second, so a wall clock built with `60` in it rolls over: handed
+     * `19970630T235960Z` it answers midnight of the next day, the second
+     * **after** the one the memo asks for.
+     *
+     * **The written value is not touched.** {@see self::encode()} answers the
+     * second it was given, because the SHOULD is about reading and the second
+     * 60 is the one thing a client may mean by it — a store that rewrote it
+     * would be answering a question nobody asked.
+     */
+    private function secondAsRead(): int
+    {
+        return min(59, $this->time->second());
     }
 }
