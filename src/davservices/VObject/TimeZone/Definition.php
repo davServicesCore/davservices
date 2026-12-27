@@ -170,7 +170,7 @@ final class Definition implements Zone
      */
     public function momentOf(DateTime $local): ?DateTimeImmutable
     {
-        $wall = new DateTimeImmutable($local->encode(), new DateTimeZone('UTC'));
+        $wall = $local->in(new DateTimeZone('UTC'));
 
         if ($local->isUtc()) {
             return $wall;

@@ -116,4 +116,20 @@ final class Date
     {
         return sprintf('%04d%02d%02d', $this->year, $this->month, $this->day);
     }
+
+    /**
+     * The value as this library reads it, which for a date is the value: there
+     * is no second in it for RFC 5545 §3.3.5's leap second to be read in.
+     *
+     * **It is here so that a `DATE` and a `DATE-TIME` can be read without
+     * asking which of the two is in hand.** The readers that take a written
+     * form — a zone shifting a wall clock, a recurrence set comparing two
+     * values — hold either, and a branch that asked would be one no input can
+     * take in {@see \DavServices\VObject\TimeZone\Observance}, where §3.6.5
+     * makes every value a date with local time.
+     */
+    public function asRead(): string
+    {
+        return $this->encode();
+    }
 }

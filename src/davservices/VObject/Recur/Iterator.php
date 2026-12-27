@@ -415,9 +415,11 @@ final class Iterator
     private function moment(): DateTimeImmutable
     {
         // `19970902` and `19970902T090000` are both shapes PHP reads, so the
-        // value's own written form is the start — no field needs taking apart
-        // and a date needs no time invented for it.
-        return new DateTimeImmutable($this->start->encode(), new DateTimeZone('UTC'));
+        // start needs no field taking apart and a date no time invented for
+        // it — but read rather than written ({@see DateTime::asRead()}),
+        // because PHP's own clock rolls `19970630T235960Z` over to the next
+        // day, where §3.3.5 asks for the second 59.
+        return new DateTimeImmutable($this->start->asRead(), new DateTimeZone('UTC'));
     }
 
     /**

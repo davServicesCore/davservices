@@ -318,7 +318,10 @@ final class Observance
      */
     private static function momentOf(Date|DateTime $value, int $offsetBefore): DateTimeImmutable
     {
-        $wall = new DateTimeImmutable($value->encode(), new DateTimeZone('UTC'));
+        // Read rather than written, so that an onset at a leap second begins
+        // where §3.3.5 puts it ({@see DateTime::asRead()}) and not a second
+        // later.
+        $wall = new DateTimeImmutable($value->asRead(), new DateTimeZone('UTC'));
 
         // Moved by the seconds themselves rather than by a written modifier,
         // which is a string PHP has to parse and may refuse.
