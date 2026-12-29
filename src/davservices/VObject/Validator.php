@@ -566,9 +566,11 @@ final class Validator
      *
      * **`kindGovernsMember` is RFC 6350 §6.6.5's one sentence**, and 4.0's
      * alone again: RFC 2426 defines neither `MEMBER` nor `KIND`, so it has
-     * nothing to hold the one against the other.
+     * nothing to hold the one against the other. **`mapsPidSources` is
+     * §6.7.7's**, and 4.0's for the same reason — RFC 2426 has neither
+     * `CLIENTPIDMAP` nor `PID`.
      *
-     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool}>
+     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool, mapsPidSources: bool}>
      */
     private const CARDS = [
         '3.0' => [
@@ -576,12 +578,14 @@ final class Validator
             'versionIsPinned' => false,
             'countedBy' => [],
             'kindGovernsMember' => false,
+            'mapsPidSources' => false,
         ],
         '4.0' => [
             'required' => [],
             'versionIsPinned' => true,
             'countedBy' => self::ONCE_AT_MOST,
             'kindGovernsMember' => true,
+            'mapsPidSources' => true,
         ],
     ];
 
@@ -667,6 +671,7 @@ final class Validator
         'versionIsPinned' => false,
         'countedBy' => [],
         'kindGovernsMember' => false,
+        'mapsPidSources' => false,
     ];
 
     /**
@@ -2397,6 +2402,10 @@ final class Validator
             $findings = [...$findings, ...self::memberOnlyInAGroup($card)];
         }
 
+        if ($rules['mapsPidSources']) {
+            $findings = [...$findings, ...self::pidSourcesAreMapped($card)];
+        }
+
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
                 Severity::Error,
@@ -2504,6 +2513,169 @@ final class Validator
                 $found,
             ),
         )];
+    }
+
+    /**
+     * The maps a card carries, and the identifiers that need one.
+     *
+     * **RFC 6350 §6.7.7 gives `CLIENTPIDMAP` a shape and three rules.** The
+     * shape is its ABNF — `CLIENTPIDMAP-value = 1*DIGIT ";" URI` — and the
+     * section writes it out again in words: "A semicolon-separated pair of
+     * values. The first field is a small integer corresponding to the second
+     * field of a PID parameter instance. The second field is a URI."
+     *
+     * The rules are "Each distinct source identifier present in a vCard MUST
+     * have an associated CLIENTPIDMAP", "PID source identifiers MUST be
+     * strictly positive. Zero is not allowed", and "As a special exception,
+     * the PID parameter MUST NOT be applied to this property".
+     *
+     * 📌 **Only the first semicolon divides the pair.** A URI may hold one
+     * of its own — `tel:+1-555-555-5555;ext=3` is a single URI — and the
+     * grammar names one separator rather than a list of fields.
+     *
+     * 📌 **Whether that second field is a well-formed URI is not asked**,
+     * here or anywhere else in this library: {@see Value\Uri} carries a
+     * reference through as written, and RFC 5545 §3.3.13's MUST about the
+     * generic syntax is a standing silence rather than this section's
+     * business. What is asked is that the field is there — an empty string
+     * is no URI under any reading, and that much needs no parser.
+     *
+     * 📌 **§5.5's own rules are not asked here**, and neither is the shape
+     * of a `PID` value as a whole. Where a `PID` may appear at all is that
+     * section's, and a chunk of its own; what is asked here is only what
+     * §6.7.7 says about the identifier it maps.
+     *
+     * @return list<Finding>
+     */
+    private static function pidSourcesAreMapped(Component $card): array
+    {
+        $findings = [];
+        $mapped = [];
+
+        foreach ($card->properties('CLIENTPIDMAP') as $map) {
+            if ($map->parameter('PID') !== null) {
+                $findings[] = new Finding(
+                    Severity::Error,
+                    $card->name() . '/CLIENTPIDMAP;PID',
+                    'A PID is not applied to CLIENTPIDMAP (RFC 6350 §6.7.7), '
+                        . 'which calls that out as a special exception.',
+                );
+            }
+
+            $pair = explode(';', $map->value(), 2);
+            $first = self::anIdentifier($pair[0]);
+
+            if ($first === null || ($pair[1] ?? '') === '') {
+                $findings[] = new Finding(
+                    Severity::Error,
+                    $card->name() . '/CLIENTPIDMAP',
+                    sprintf(
+                        'CLIENTPIDMAP is a strictly positive integer, a semicolon and a URI '
+                            . '(RFC 6350 §6.7.7), and this one is "%s".',
+                        $map->value(),
+                    ),
+                );
+
+                continue;
+            }
+
+            $mapped[] = $first;
+        }
+
+        return [...$findings, ...self::sourcesWithNoMap($card, $mapped)];
+    }
+
+    /**
+     * The source identifiers a card uses, against the maps it carries.
+     *
+     * **A source identifier is the second field of a `PID`**, which §6.7.7
+     * says in a parenthesis of its own: "the source identifier is the second
+     * field in a PID parameter instance". §5.5's
+     * `pid-value = 1*DIGIT ["." 1*DIGIT]` makes that field optional, so a
+     * `PID=3` names no source and asks for no map.
+     *
+     * 📌 **An identifier is the number it is, not the text it was written
+     * as.** §6.7.7 calls the first field of the map "a small integer", and
+     * `1*DIGIT` admits `01` as readily as `1`, so the two are one
+     * identifier.
+     *
+     * **One finding per distinct identifier**, which is the word the MUST
+     * uses: three properties sharing one unmapped source are one missing
+     * map.
+     *
+     * @param list<int> $mapped Every identifier the card maps
+     *
+     * @return list<Finding>
+     */
+    private static function sourcesWithNoMap(Component $card, array $mapped): array
+    {
+        $findings = [];
+        $missing = [];
+
+        foreach ($card->properties() as $property) {
+            foreach ($property->parameter('PID')?->values() ?? [] as $value) {
+                $dot = strpos($value, '.');
+
+                if ($dot === false) {
+                    continue;
+                }
+
+                $written = substr($value, $dot + 1);
+                $source = self::anIdentifier($written);
+
+                if ($source === null) {
+                    $findings[] = new Finding(
+                        Severity::Error,
+                        $card->name() . '/' . $property->name() . ';PID',
+                        sprintf(
+                            'A PID source identifier is a strictly positive integer '
+                                . '(RFC 6350 §6.7.7), and this one is "%s".',
+                            $written,
+                        ),
+                    );
+
+                    continue;
+                }
+
+                if (!in_array($source, $mapped, true) && !in_array($source, $missing, true)) {
+                    $missing[] = $source;
+                }
+            }
+        }
+
+        foreach ($missing as $source) {
+            $findings[] = new Finding(
+                Severity::Error,
+                $card->name() . '/CLIENTPIDMAP',
+                sprintf(
+                    'A PID source identifier has a CLIENTPIDMAP of its own (RFC 6350 §6.7.7), '
+                        . 'and "%d" has none.',
+                    $source,
+                ),
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * One `1*DIGIT` identifier, as the number it names, or null where the
+     * text is none.
+     *
+     * **RFC 6350 §6.7.7 forbids the one number the grammar would allow**:
+     * "PID source identifiers MUST be strictly positive. Zero is not
+     * allowed." Everything else that is not `1*DIGIT` fails the same way,
+     * and for the same reason — what is not a number is not a positive one.
+     */
+    private static function anIdentifier(string $written): ?int
+    {
+        if (!ctype_digit($written)) {
+            return null;
+        }
+
+        $read = (int) $written;
+
+        return $read === 0 ? null : $read;
     }
 
     /**

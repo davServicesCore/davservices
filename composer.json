@@ -26,7 +26,8 @@
         "ext-mbstring": "*",
         "ext-json": "*",
         "ext-filter": "*",
-        "ext-hash": "*"
+        "ext-hash": "*",
+        "ext-ctype": "*"
     },
     "suggest": {
         "ext-openssl": "Required only if you use the bundled TLS-capable transports.",
