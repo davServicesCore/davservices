@@ -109,9 +109,10 @@
         // two more went away because the code they were in did not need to be
         // written that way.
         //
-        // These entries are inert until `bin/lib` joins `source.directories`
-        // — see the note on that block — and they are written now so that the
-        // day it does, nobody has to work out again what was decided.
+        // These entries were written while `bin/lib` was still outside
+        // `source.directories`, so that the day it joined nobody would have to
+        // work out again what had been decided. **It joined on 01.12.2026**
+        // (#177, see the note on that block), and they have counted since.
         "Assignment": {
             "ignore": [
                 // **PHP 8 reads a qualified name as one token.** `App\\Thing`
@@ -173,6 +174,15 @@
                 // `'1' < 1` and `%d` all answer exactly as before. The cast is
                 // for the reader and the analyser.
                 "TestShards::filesFor",
+                // **The same verdict, and this one is argued over a closed
+                // set.** `ctype_digit` has already said yes, so what reaches
+                // the comparison is a string of nothing but digits — and every
+                // such string answers `> 0` as the number it spells, leading
+                // zeros ('007'), a zero of its own ('0', '00') and a hundred
+                // nines alike. Measured on 29.12.2026: the mutant that drops
+                // the cast escaped a round in which the other three were
+                // killed with cases.
+                "Lanes::isACount",
             ]
         },
         // Protocol constants come from the RFCs. Mutating them produces

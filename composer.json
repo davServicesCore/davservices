@@ -135,6 +135,12 @@
             "@test:costs",
             "@check:coverage"
         ],
+        "test:coverage:lanes": [
+            "@putenv XDEBUG_MODE=coverage",
+            "@php bin/coverage-shard.php all --lanes=auto",
+            "@php bin/merge-coverage.php build/coverage build/logs/clover.xml build/coverage-html",
+            "@check:coverage"
+        ],
         "mutation": [
             "@putenv XDEBUG_MODE=coverage",
             "@php bin/coverage-shard.php all",
@@ -164,8 +170,9 @@
         "gates:push": "Every gate that answers inside a minute: the quick ones, the suite, the fuzz sweep and the Composer-free autoloader. What the pre-push hook runs. The coverage floor is left to `check`, because git holds the connection to the remote open while a hook runs and five minutes of coverage shards outlast it.",
         "check:fuzz": "Fuzzes the iCalendar and vCard parsers with mutated forms of the objects the RFCs publish. Runs with Xdebug off, because it also measures time.",
         "test": "Runs the PHPUnit test suite.",
-        "test:coverage": "Runs PHPUnit with line and branch coverage in shards, merges the reports, folds what each test file cost to measure and enforces the floor.",
-        "mutation": "Runs Infection mutation testing and enforces the configured mutation score thresholds."
+        "test:coverage": "Runs PHPUnit with line and branch coverage in shards, merges the reports, folds what each test file cost to measure and enforces the floor. The shards run one after another, because this is the run the cost table comes from.",
+        "test:coverage:lanes": "The same floor with the shards beside one another, as many at once as the machine can give. Writes no cost table: a clock under load is not a clock, so the figures the next split is packed by stay with `test:coverage`.",
+        "mutation": "Runs Infection mutation testing and enforces the configured mutation score thresholds. Its shards run in a row, because this is what the nightly job runs and a gain measured on one machine is not a gain on another; a local run can hand `--lanes=auto` to the coverage step by itself."
     },
     "minimum-stability": "stable",
     "prefer-stable": true
