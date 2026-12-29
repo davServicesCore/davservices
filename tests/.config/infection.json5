@@ -268,6 +268,21 @@
                 // the null is for a pattern that failed, which this pattern
                 // cannot, so nothing a test can write tells the two apart.
                 "DavServices\\VObject\\VCard\\Converter::escapedForThreeZero",
+                // **The same `file_get_contents()` reading a third time**,
+                // over files `Scanner::phpFiles()` has just listed. A source
+                // nobody can read announces nothing, which is what an empty
+                // one announces too, so the cast narrows the type and decides
+                // nothing. Measured on 29.12.2026.
+                "Announced::namedIn",
+                // **PHP turns a key that reads as a number into an integer**,
+                // so three of the keys of `Announced::BY_MEMO` are `1`, `2`
+                // and `3` rather than their spellings. The cast puts the
+                // spelling back; without it the integers travel on, and
+                // `array_intersect()` compares as strings and `implode()`
+                // prints as strings, so the message comes out word for word
+                // the same. The cast is what says the list is of classes
+                // rather than of numbers. Measured on 29.12.2026.
+                "Announced::promiseBroken",
             ]
         },
         "Concat": {

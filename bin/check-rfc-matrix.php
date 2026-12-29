@@ -22,12 +22,15 @@
  *
  * COVERED is the record of which memos the matrix speaks for, and adding one to it is what makes this gate red until its rows are written. That is deliberate: the list is a promise, and a promise that goes green on its own would be none.
  *
+ * **And the `DAV` response header is held to this same table.** A compliance class in it is a claim that every MUST of one memo is kept — which is the claim a column of this matrix makes section by section — so {@see Announced} keeps which memo each class promises, and this gate refuses a ⚠ row in a memo whose class goes out. The classes are read out of `src/` rather than listed, and a class the table does not know, or a table entry nothing announces, is refused as well: those two are what keep the third from passing by being asked about nothing.
+ *
  * @license Apache-2.0
  */
 
 declare(strict_types=1);
 
 require __DIR__ . '/lib/Scanner.php';
+require __DIR__ . '/lib/Announced.php';
 
 /**
  * The memos the matrix speaks for, keyed by RFC number.
@@ -166,6 +169,26 @@ if (!is_string($matrix)) {
 
 $violations = [];
 
+// **What the header says, the matrix says section by section**, and
+// {@see Announced} holds why the two are one claim. The classes are read out
+// of the source, so the two checks here are what make the third worth having:
+// a class nothing registers would otherwise go out unpromised, and a table
+// entry nothing announces would hold a memo to a promise this server never
+// made.
+$announced = Announced::namedIn(__DIR__ . '/../src');
+
+foreach ($announced as $class) {
+    if (!array_key_exists($class, Announced::BY_MEMO)) {
+        $violations[] = sprintf('src announces "%s", and the table of compliance classes does not know it', $class);
+    }
+}
+
+foreach (array_keys(Announced::BY_MEMO) as $class) {
+    if (!in_array((string) $class, $announced, true)) {
+        $violations[] = sprintf('the table of compliance classes names "%s", and nothing in src announces it', $class);
+    }
+}
+
 foreach (COVERED as $number => $title) {
     // PHP turns a key that reads as a number into an integer, however
     // it was written. The RFC number is text here — it is printed and
@@ -208,7 +231,9 @@ foreach (COVERED as $number => $title) {
         }
     }
 
-    foreach (claimsIn($block) as [$section, $state, $cases]) {
+    $claims = claimsIn($block);
+
+    foreach ($claims as [$section, $state, $cases]) {
         // A row that says something is kept owes the case that tries it,
         // which is the half of R-CODE-12 that says "den zugehörigen Test
         // benennen". Nothing is owed where there is nothing to keep.
@@ -219,6 +244,11 @@ foreach (COVERED as $number => $title) {
         foreach (array_diff($cases, theCases()) as $gone) {
             $violations[] = sprintf('RFC %s §%s names "%s", and there is no such case', $rfc, $section, $gone);
         }
+    }
+
+    // And the promise the DAV header makes about this memo, if it makes one.
+    foreach (Announced::promiseBroken($rfc, $claims, $announced) as $broken) {
+        $violations[] = $broken;
     }
 }
 
