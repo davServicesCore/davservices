@@ -71,6 +71,12 @@ final class WhatToReturnTest extends TestCase
         . "DTEND;TZID=America/New_York:20260308T023000\r\n"
         . "SUMMARY:Across The Gap\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
+    /** A rule that names a day which never comes, so the walk never ends. */
+    private const A_RULE_THAT_SPINS = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
+        . "BEGIN:VEVENT\r\nUID:13@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
+        . "DTSTART:20260308T013000Z\r\nDTEND:20260308T023000Z\r\nSUMMARY:Never Comes\r\n"
+        . "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
     /** The same hour on the near side of the gap, where both ends are moments. */
     private const BEFORE_THE_GAP = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example Corp.//CalDAV Client//EN\r\n"
         . "BEGIN:VEVENT\r\nUID:12@example.com\r\nDTSTAMP:20260101T000000Z\r\n"
@@ -310,6 +316,27 @@ final class WhatToReturnTest extends TestCase
         self::assertStringContainsString('<d:responsedescription>', $written);
         self::assertStringNotContainsString('SUMMARY', $written);
         self::assertStringNotContainsString('TZID', $written);
+    }
+
+    /**
+     * **And the other half of that sentence is answered the same way.** §9.6.5
+     * forbids the recurrence properties and the references to a zone in one
+     * breath, and a series this server cannot write out as instances leaves
+     * the same single shape of the object: one §9.6.5 does not admit. A rule
+     * that names a day which never comes reaches R-CAL-08's hard limit, so the
+     * ceiling needs no configuring to be met.
+     */
+    public function testAnExpansionThatKeptItsRuleGetsTheSameStatus(): void
+    {
+        $written = $this->describing(self::ONLY_THE_DAY, self::A_RULE_THAT_SPINS);
+
+        self::assertStringContainsString('HTTP/1.1 409 Conflict', $written);
+        self::assertStringContainsString('calendar-data/>', $written);
+        self::assertStringContainsString('<d:responsedescription>', $written);
+        // The four names are in the description, this section writing them
+        // out itself, so it is the rule's own value that may not be there.
+        self::assertStringNotContainsString('FREQ=YEARLY', $written);
+        self::assertStringNotContainsString('SUMMARY', $written);
     }
 
     /**

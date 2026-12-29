@@ -150,7 +150,7 @@ final class ExpanderTest extends TestCase
         yield 'RDATE' => ['RDATE', "RDATE:20260107T120000Z\r\n"];
         yield 'EXDATE' => ['EXDATE', "EXDATE:20260112T120000Z\r\n"];
 
-        // RFC 5545 §3.8.5.2 withdrew `EXRULE`, and §9.6.5 names it all the
+        // RFC 5545 §A.3 withdrew `EXRULE`, and §9.6.5 names it all the
         // same: an object a client wrote years ago may carry one.
         yield 'EXRULE' => ['EXRULE', "EXRULE:FREQ=WEEKLY;INTERVAL=4\r\n"];
     }
@@ -571,10 +571,13 @@ final class ExpanderTest extends TestCase
      * **A series this library cannot expand is asked as it stands too**, and
      * that is the one case where what comes back keeps a recurrence property
      * §9.6.5 would have gone. R-RRULE-04's hard limit is what stops it, and
-     * the choice is then between a component with an `RRULE` and no answer at
-     * all about the object. The memo's own cap on what a store may keep
-     * (§5.2.8, `CALDAV:max-instances`) means a resource that got in through
-     * this library cannot be one of these.
+     * what the expansion hands back is then the component itself — which is
+     * what `CALDAV:free-busy-query` (§7.10) needs of it, that report asking
+     * for busy time and not for a shape §9.6.5 prescribes. **What a client
+     * that asked for an expansion is told is another question**, and since
+     * P3-41 it is answered where the answer is written:
+     * {@see \DavServices\CalDav\CalendarData::elementFor()} reports the
+     * property under a status of its own rather than in this shape.
      *
      * **The limit is passed in rather than reached**, the way
      * {@see \DavServices\Tests\Unit\VObject\Recur\IteratorTest} asks the same
@@ -721,10 +724,10 @@ final class ExpanderTest extends TestCase
      * (R-CAL-12), where §9.6.5 says nothing and a refusal would be a refusal
      * of the wrong report.
      *
-     * The recurrence half of the sentence is deliberately not asked here: a
-     * series that reaches the iteration ceiling comes back "as it stands" with
-     * its `RRULE`, which R-CAL-14 records as a deviation and argues for, and a
-     * predicate that took it in would quietly reverse that.
+     * The recurrence half of the sentence is
+     * {@see Expander::usesRecurrenceProperties()}, asked beside this one since
+     * P3-41: two questions, because whoever reads either answer wants to know
+     * which half of the sentence the component failed.
      */
     public function testAValueWithNoUtcEquivalentKeepsItsReference(): void
     {

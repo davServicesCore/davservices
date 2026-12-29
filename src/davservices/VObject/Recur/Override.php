@@ -59,7 +59,7 @@ use DavServices\VObject\Value\DateTime;
  * component modify "the behavior of a regular instance" rather than define a
  * set of its own, and the set it belongs to is the master's. `RRULE`, `RDATE`
  * and `EXDATE` therefore stay behind — and `EXRULE` with them, withdrawn in
- * §3.8.5.2 though an object written years ago may carry one.
+ * §A.3 though an object written years ago may carry one.
  *
  * ## Nothing is shared with the master
  *

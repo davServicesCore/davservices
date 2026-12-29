@@ -164,8 +164,8 @@ final class WhatToReturn
             // the property comes back named and empty, §9.1 having it that a
             // failure lists the name without the value.
             if ($element === null) {
-                $byStatus[CalendarData::NO_UTC_EQUIVALENT][CalendarData::NAME] = null;
-                $description = CalendarData::WHY_NO_UTC_EQUIVALENT;
+                $byStatus[CalendarData::NO_SHAPE_IT_ADMITS][CalendarData::NAME] = null;
+                $description = CalendarData::WHY_NO_SHAPE_IT_ADMITS;
             } else {
                 $byStatus[200][CalendarData::NAME] = $element;
             }

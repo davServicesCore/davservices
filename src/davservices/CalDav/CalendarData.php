@@ -112,16 +112,18 @@ final readonly class CalendarData
      * **And no `DAV:error` beside it**, because §9.6.5 names no precondition
      * and RFC 4918 §16 lists none that fits. What RFC 7231 §6.5.8 asks for
      * instead — "enough information for a user to recognize the source of the
-     * conflict" — is {@see self::WHY_NO_UTC_EQUIVALENT}, carried as the
+     * conflict" — is {@see self::WHY_NO_SHAPE_IT_ADMITS}, carried as the
      * `DAV:responsedescription` of RFC 4918 §14.25.
      */
-    public const NO_UTC_EQUIVALENT = 409;
+    public const NO_SHAPE_IT_ADMITS = 409;
 
-    /** The words that status says, as {@see self::NO_UTC_EQUIVALENT} explains. */
-    public const WHY_NO_UTC_EQUIVALENT = 'An expanded CALDAV:calendar-data "MUST NOT have reference to or '
-        . 'include VTIMEZONE components" and its local times "MUST be converted into date with UTC time" '
-        . '(RFC 4791 §9.6.5). A value of this resource names no moment that can be written that way, so the '
-        . 'property is reported rather than answered in a shape that section forbids.';
+    /** The words that status says, as {@see self::NO_SHAPE_IT_ADMITS} explains. */
+    public const WHY_NO_SHAPE_IT_ADMITS = 'An expanded CALDAV:calendar-data "MUST NOT use recurrence '
+        . 'properties (i.e., EXDATE, EXRULE, RDATE, and RRULE)", "MUST NOT have reference to or include '
+        . 'VTIMEZONE components", and has its local times "converted into date with UTC time" '
+        . '(RFC 4791 §9.6.5). This resource holds a recurrence set this server cannot write out as '
+        . 'instances, or a value that names no moment to write that way, so the property is reported '
+        . 'rather than answered in a shape that section forbids.';
 
     /** §9.6.5: recurrences written out as instances. */
     private const EXPAND = Expander::NAME;
@@ -231,7 +233,7 @@ final readonly class CalendarData
      * the CALDAV:calendar-data XML element."
      *
      * **Or no element at all**, where an expansion was asked for and §9.6.5
-     * cannot be answered about this object. {@see self::NO_UTC_EQUIVALENT}
+     * cannot be answered about this object. {@see self::NO_SHAPE_IT_ADMITS}
      * argues what the caller then does with it.
      *
      * @param Moments $moments What moment each of the object's properties
@@ -245,16 +247,20 @@ final readonly class CalendarData
     {
         $asked = $this->asked($object, $moments);
 
-        // §9.6.5 asks for the conversion and for the references in one
-        // sentence, and {@see Expander} does the two as one act: a `TZID` that
-        // is still here is a value it found no moment for, and answering it
-        // would answer a reference to a `VTIMEZONE` the same sentence has
-        // already had removed. Asked of what came back rather than tracked
-        // through the expansion, because a `CALDAV:comp` that named neither
-        // property leaves nothing to object to — and because the same
-        // expansion serves `CALDAV:free-busy-query` (§7.10), which §9.6.5 is
-        // not about.
-        if ($this->expands !== null && Expander::referencesAZone($asked)) {
+        // §9.6.5 forbids the recurrence properties and the references to a
+        // zone in one sentence, and neither half of it admits the only shape
+        // this object could be answered in. A `TZID` that is still here is a
+        // value the expansion found no moment for, and answering it would
+        // answer a reference to a `VTIMEZONE` the same sentence has already
+        // had removed; a recurrence property that is still here is a series it
+        // could not write out as instances. Asked of what came back rather
+        // than tracked through the expansion, because a `CALDAV:comp` that
+        // named neither property leaves nothing to object to — and because the
+        // same expansion serves `CALDAV:free-busy-query` (§7.10), which §9.6.5
+        // is not about.
+        if ($this->expands !== null
+            && (Expander::referencesAZone($asked) || Expander::usesRecurrenceProperties($asked))
+        ) {
             return null;
         }
 
