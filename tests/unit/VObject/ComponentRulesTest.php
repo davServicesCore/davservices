@@ -663,7 +663,7 @@ final class ComponentRulesTest extends TestCase
         $component = new Component($name);
 
         foreach ($properties as $property) {
-            $component->add(new Property($property, self::aValueFor($property)));
+            $component->add(new Property($property, self::aValueFor($property, 0, $name)));
         }
 
         return $component;
@@ -680,12 +680,42 @@ final class ComponentRulesTest extends TestCase
      * same day's second half added the ranges and the one calendar scale a
      * section names (see {@see ANumberOutsideItsRangeTest}).
      *
+     * **And since 29.12.2026 six more names need one**: the properties whose
+     * value type is a choice are held to the type they declare, which is the
+     * line every one of those sections writes under its grammar (see
+     * {@see AValueThatMatchedNoTypeTest}). An `x` is no date and time, so six
+     * of these cases were green for the same reason as before.
+     *
+     * **The one that depends on where it stands is the start.** §3.6.5 asks a
+     * time zone observance for a date with local time and §3.8.2.4 asks a
+     * free/busy component for UTC, so the value here follows the component it
+     * is built into.
+     *
      * @param non-empty-string $name
+     * @param string $within The component this value is built into
      *
      * @return non-empty-string
      */
-    private static function aValueFor(string $name, int $nth = 0): string
+    private static function aValueFor(string $name, int $nth = 0, string $within = ''): string
     {
+        if ($name === 'DTSTART') {
+            return in_array($within, ['STANDARD', 'DAYLIGHT'], true)
+                ? '19970714T170000'
+                : '19970714T170000Z';
+        }
+
+        if (in_array($name, ['DTEND', 'DUE'], true)) {
+            return $nth === 0 ? '19970715T170000Z' : '19970716T170000Z';
+        }
+
+        if ($name === 'RECURRENCE-ID') {
+            return $nth === 0 ? '19970714T170000Z' : '19970715T170000Z';
+        }
+
+        if (in_array($name, ['EXDATE', 'RDATE'], true)) {
+            return $nth === 0 ? '19970716T170000Z' : '19970717T170000Z';
+        }
+
         if ($name === 'FREEBUSY') {
             return $nth === 0 ? '19970714T170000Z/PT1H' : '19970715T170000Z/PT1H';
         }
