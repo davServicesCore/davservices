@@ -39,6 +39,14 @@ namespace DavServices\VObject;
  * NOT silently drop any components as that can lead to user data loss." The
  * events in a truncated file are real events.
  *
+ * **A parameter on `BEGIN` or `END` falls the same way, since 29.12.2026.**
+ * RFC 6350 §6.1.1 writes `BEGIN-param = 0" "` into the delimiter's own
+ * grammar, so nothing may stand between the name and the colon and there is
+ * exactly one line such a one could have meant. Refusing the file over it
+ * would drop every component in it, which is the loss §3.6 warns of; the
+ * parameter goes instead, and goes on the record. {@see
+ * Reader::plainDelimiter()} carries the argument.
+ *
  * **And nothing is repaired silently.** Every repair is a {@see Finding} on
  * {@see Reader::repairs()}, because of what comes next.
  *
