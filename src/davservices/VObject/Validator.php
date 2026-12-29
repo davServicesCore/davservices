@@ -560,12 +560,61 @@ final class Validator
      * say — and so is the one rule neither of them leaves room to doubt, that
      * a card's body is content lines.
      *
-     * @var array<string, array{required: list<string>, versionIsPinned: bool}>
+     * **`countedBy` is RFC 6350 §3.3's cardinality table**, and it is 4.0's
+     * alone for the same reason: RFC 2426 writes no such notation anywhere,
+     * and its one statement about how many is the `include` above.
+     *
+     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>}>
      */
     private const CARDS = [
-        '3.0' => ['required' => ['N'], 'versionIsPinned' => false],
-        '4.0' => ['required' => [], 'versionIsPinned' => true],
+        '3.0' => ['required' => ['N'], 'versionIsPinned' => false, 'countedBy' => []],
+        '4.0' => ['required' => [], 'versionIsPinned' => true, 'countedBy' => self::ONCE_AT_MOST],
     ];
+
+    /**
+     * Every property RFC 6350 gives cardinality `*1`, and the section that
+     * gives it.
+     *
+     * **§3.3 writes the notation out in a table of four rows**, and this is
+     * the row that says `MAY` and `exactly one` in one sentence:
+     *
+     *     | Cardinality | Meaning                                          |
+     *     |      1      | Exactly one instance per vCard MUST be present.  |
+     *     |      *1     | Exactly one instance per vCard MAY be present.   |
+     *     |      1*     | One or more instances per vCard MUST be present. |
+     *     |      *      | One or more instances per vCard MAY be present.  |
+     *
+     * The `MAY` governs whether the property is there at all; `exactly one`
+     * governs how many there may be once it is. §5.4 leaves no doubt which
+     * way to read that, calling a second instance **illegal** in so many
+     * words: "(The last line should probably have ALTID=2. But that would be
+     * illegal because N has cardinality *1.)"
+     *
+     * 📌 **`BEGIN`, `END` and `VERSION` are not here**, though §§6.1.1,
+     * 6.1.2 and 6.7.9 give each of them cardinality `1`. The first two are
+     * structure by the time anything here could count them, and
+     * {@see Reader::plainDelimiter()} holds what can still be held of them;
+     * the third is {@see self::versionOf()}'s, where §6.7.9 says the count
+     * and the placement in one breath. `FN` is `1*`, which is a floor rather
+     * than a ceiling, and is asked of every card in {@see self::MANDATORY}.
+     *
+     * @var array<string, string>
+     */
+    private const ONCE_AT_MOST = [
+        'KIND' => '6.1.4',
+        'N' => '6.2.2',
+        'BDAY' => '6.2.5',
+        'ANNIVERSARY' => '6.2.6',
+        'GENDER' => '6.2.7',
+        'PRODID' => '6.7.3',
+        'REV' => '6.7.4',
+        'UID' => '6.7.6',
+    ];
+
+    /**
+     * The parameter that makes two content lines one logical property.
+     */
+    private const ALTID = 'ALTID';
 
     /**
      * What is asked of a card whose version {@see self::CARDS} does not name.
@@ -577,7 +626,7 @@ final class Validator
      * equivalent rather than an untested branch — the branch itself is
      * reached by every card of a version this library has not read.
      */
-    private const ANY_CARD = ['required' => [], 'versionIsPinned' => false];
+    private const ANY_CARD = ['required' => [], 'versionIsPinned' => false, 'countedBy' => []];
 
     /**
      * Why each mandatory property is mandatory, in the words of the memo that
@@ -2299,6 +2348,10 @@ final class Validator
 
         $findings = [...$findings, ...self::versionOf($card, $rules['versionIsPinned'])];
 
+        foreach ($rules['countedBy'] as $name => $section) {
+            $findings = [...$findings, ...self::onceAtMostInACard($card, $name, $section)];
+        }
+
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
                 Severity::Error,
@@ -2374,6 +2427,99 @@ final class Validator
             $card->name() . '/VERSION',
             'VERSION must appear immediately after BEGIN:VCARD (RFC 6350 §6.7.9).',
         )];
+    }
+
+    /**
+     * A vCard property RFC 6350 §3.3 gives cardinality `*1`.
+     *
+     * Separate from {@see self::atMostOnce()}, which counts content lines,
+     * because a vCard counts something else: §5.4 makes several lines one
+     * property. {@see self::logicalInstances()} carries that.
+     *
+     * @param string $section Where the memo gives this property its
+     *                        cardinality, so the message can say so
+     *
+     * @return list<Finding>
+     */
+    private static function onceAtMostInACard(Component $card, string $name, string $section): array
+    {
+        $found = self::logicalInstances($card, $name);
+
+        if ($found < 2) {
+            return [];
+        }
+
+        return [new Finding(
+            Severity::Error,
+            $card->name() . '/' . $name,
+            sprintf(
+                '%s is allowed at most once per vCard (RFC 6350 §%s), and this card has %d of it.',
+                $name,
+                $section,
+                $found,
+            ),
+        )];
+    }
+
+    /**
+     * How many logical properties of a name a card carries.
+     *
+     * **RFC 6350 §5.4 says what an instance is**, and it is not a content
+     * line: "Property instances having the same ALTID parameter value count
+     * as 1 toward cardinality." Two `N` lines tagged `ALTID=1` are two
+     * renderings of one name — that section's own first example — and the
+     * same paragraph forbids the other reading: "Property instances without
+     * the ALTID parameter MUST NOT be considered an alternative
+     * representation of any other property instance." So an untagged line
+     * counts on its own, every time.
+     *
+     * 📌 **A tag written with no value is no tag.** §5.4 gives the parameter
+     * one job — "Its sole purpose is to be compared for equality against
+     * other ALTID parameter values" — and a parameter with no value has
+     * nothing to compare. {@see Parameter::value()} answers null for both
+     * cases alike, so the two meet here without a branch between them.
+     */
+    private static function logicalInstances(Component $card, string $name): int
+    {
+        $alone = 0;
+        $tagged = [];
+
+        foreach ($card->properties($name) as $property) {
+            $tag = $property->parameter(self::ALTID)?->value();
+
+            if ($tag === null) {
+                ++$alone;
+
+                continue;
+            }
+
+            if (!self::alreadyCounted($tagged, $tag)) {
+                $tagged[] = $tag;
+            }
+        }
+
+        return $alone + count($tagged);
+    }
+
+    /**
+     * Whether an `ALTID` value is one already counted.
+     *
+     * **Compared without regard to case**, §3.3 deciding where §5.4 is
+     * silent: "Parameter values that are not explicitly defined as being
+     * case-sensitive are case-insensitive." §5.4 calls the value "an opaque
+     * string", which says nothing about case, so the default stands.
+     *
+     * @param list<string> $counted
+     */
+    private static function alreadyCounted(array $counted, string $tag): bool
+    {
+        foreach ($counted as $seen) {
+            if (strcasecmp($seen, $tag) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
