@@ -231,10 +231,10 @@ final class AnEndThatNamedAnotherZoneTest extends TestCase
      * is asked — which is why reading the value in `theMomentOf()` needs no
      * guard of its own.
      *
-     * ⚠ **And no other sentence asks either**, measured on 29.12.2026: this
-     * calendar draws no finding at all, where §3.8.2.2's own grammar says
-     * "Value MUST match value type". Whose that sentence is remains open;
-     * this case holds only that it is not this one's.
+     * **And another sentence does ask**, since the same day: §3.8.2.2's own
+     * grammar says ";Value MUST match value type", which is
+     * {@see AValueThatMatchedNoTypeTest}'s. This case holds only that it is
+     * not this one's.
      */
     public function testABoundInNoFormAtAllIsNotCompared(): void
     {

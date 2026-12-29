@@ -542,16 +542,37 @@ final class ATypeThatDidNotMatchTest extends TestCase
     }
 
     /**
-     * **A value nobody can read is another sentence's business.** What a
-     * `DATE-TIME` looks like is §3.3.5's, and a comparison needs two values to
-     * compare.
+     * **A value nobody can read is another sentence's business.** A comparison
+     * needs two values to compare, and what a `DATE-TIME` looks like is this
+     * section's own grammar: ";Value MUST match value type".
+     *
+     * Green with an empty list until 29.12.2026, because **no** sentence asked
+     * the form of these two. Now one does — {@see AValueThatMatchedNoTypeTest}
+     * — and this case holds that the order is still not among them.
      */
     public function testAnEndNobodyCanReadIsNotComparedHere(): void
     {
-        self::assertSame([], $this->findingsIn(self::event([
+        $said = $this->findingsIn(self::event([
             new Property('DTSTART', self::IN_UTC),
             new Property('DTEND', 'tomorrow'),
-        ])));
+        ]));
+
+        self::assertNotContains(
+            [
+                Severity::Error,
+                'VCALENDAR/VEVENT/DTEND',
+                'A DTEND is later in time than its DTSTART (RFC 5545 §3.8.2.2).',
+            ],
+            $said,
+        );
+        self::assertContains(
+            [
+                Severity::Error,
+                'VCALENDAR/VEVENT/DTEND',
+                'Every DTEND value matches the type it declares (RFC 5545 §3.8.2.2).',
+            ],
+            $said,
+        );
     }
 
     /**

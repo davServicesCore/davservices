@@ -336,6 +336,31 @@ final class Validator
     /** §3.8.2.2: "The value type can be set to a DATE value type." */
     private const DATE = 'DATE';
 
+    /** §3.8.5.2: `rdtval = date-time / date / period`, the third of them. */
+    private const PERIOD = 'PERIOD';
+
+    /**
+     * The properties that may be written in more than one value type, the
+     * section that says so, and the types it gives.
+     *
+     * **Each of these six sections writes the same line under its grammar**,
+     * because each of them lets the property choose: ";Value MUST match value
+     * type". Five of them give `date-time / date` and §3.8.5.2 gives a period
+     * as well. Where a section gives one type only — §3.8.7.2's `dtstamp` is
+     * `date-time` and nothing else — there is nothing to match, and the form of
+     * that one value is {@see self::IN_UTC}'s question.
+     *
+     * @var array<string, array{string, list<string>}>
+     */
+    private const MATCHES_ITS_TYPE = [
+        'DTEND' => ['3.8.2.2', [self::DATE_TIME, self::DATE]],
+        'DTSTART' => ['3.8.2.4', [self::DATE_TIME, self::DATE]],
+        'DUE' => ['3.8.2.3', [self::DATE_TIME, self::DATE]],
+        'EXDATE' => ['3.8.5.1', [self::DATE_TIME, self::DATE]],
+        'RDATE' => ['3.8.5.2', [self::DATE_TIME, self::DATE, self::PERIOD]],
+        'RECURRENCE-ID' => ['3.8.4.4', [self::DATE_TIME, self::DATE]],
+    ];
+
     /**
      * §3.3.6: `dur-day = 1*DIGIT "D"` and `dur-week = 1*DIGIT "W"`, the two
      * productions §3.8.2.5 names by name, behind the sign `dur-value` allows
@@ -863,6 +888,7 @@ final class Validator
                 'RELATED is specified only on a trigger whose value is a DURATION (RFC 5545 §3.8.6.3).',
             ],
             ...self::whatIsNoUtcTime($component),
+            ...self::whatMatchesNoType($component),
             ...self::whatIsOutsideItsRange($component),
             ...self::whatTheEndOwesItsStart($component, $within),
             ...self::whatTheIdentifierOwesTheSeries($component, $within),
@@ -1126,6 +1152,101 @@ final class Validator
                 'A TRIGGER of value type DATE-TIME is specified in the UTC time format (RFC 5545 §3.8.6.3).',
             ],
         ];
+    }
+
+    /**
+     * What is in no value type at all, or in one its property did not declare.
+     *
+     * **Two things break the one sentence.** A value may be in no type this
+     * memo gives — `DTSTART:garbage` — or in one the property did not choose:
+     * a date where the type says `DATE-TIME`, a date and time beside a
+     * `VALUE=DATE`, a period where no `VALUE=PERIOD` stands. The memo asks for
+     * a match, so neither matches.
+     *
+     * 📌 **A type this sentence does not know is left alone.** Each section's
+     * own `*param` grammar says which types its property may declare, and a
+     * `VALUE` naming another one breaks that grammar rather than this
+     * sentence.
+     *
+     * 📌 **One finding, not two.** Within a free/busy component the two bounds
+     * are asked for §3.3.5's second form by their own sections, and a value in
+     * no form at all draws that finding — so the very list that makes it,
+     * {@see self::IN_UTC_IN_FREE_BUSY}, is the list this rule steps back from
+     * there.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatMatchesNoType(Component $component): array
+    {
+        $asked = self::nameOf($component) === self::FREE_BUSY
+            ? array_diff_key(self::MATCHES_ITS_TYPE, self::IN_UTC_IN_FREE_BUSY)
+            : self::MATCHES_ITS_TYPE;
+
+        $couldBeWrong = [];
+
+        foreach ($asked as $name => [$section, $types]) {
+            $couldBeWrong[] = [
+                self::aValueThatMatchesNoType($component, $name, $types),
+                '/' . $name,
+                sprintf(
+                    'Every %s value matches the type it declares (RFC 5545 §%s).',
+                    $name,
+                    $section,
+                ),
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether any value a component carries under that name is in no form its
+     * own declared type gives.
+     *
+     * **A value may be a list**, which §3.8.5.1 and §3.8.5.2 write into their
+     * grammar — `exdtval *("," exdtval)` — and the sentence is about a value,
+     * so each of them is asked for itself.
+     *
+     * @param list<string> $types The value types that property's own section
+     *                            gives it
+     */
+    private static function aValueThatMatchesNoType(
+        Component $component,
+        string $name,
+        array $types,
+    ): bool {
+        foreach ($component->properties($name) as $property) {
+            $type = self::typeOf($property);
+
+            if (!in_array($type, $types, true)) {
+                continue;
+            }
+
+            foreach (explode(',', $property->value()) as $raw) {
+                if (self::inTheFormOf($type, $raw) === null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A written value in the one spelling the named type has, or nothing where
+     * it is in no spelling of that type at all.
+     */
+    private static function inTheFormOf(string $type, string $raw): ?string
+    {
+        try {
+            return match ($type) {
+                self::DATE => Date::decode($raw)->encode(),
+                self::PERIOD => Period::decode($raw)->encode(),
+                default => DateTime::decode($raw)->encode(),
+            };
+        } catch (ParseError) {
+            return null;
+        }
     }
 
     /**
