@@ -564,12 +564,48 @@ final class Validator
      * alone for the same reason: RFC 2426 writes no such notation anywhere,
      * and its one statement about how many is the `include` above.
      *
-     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>}>
+     * **`kindGovernsMember` is RFC 6350 §6.6.5's one sentence**, and 4.0's
+     * alone again: RFC 2426 defines neither `MEMBER` nor `KIND`, so it has
+     * nothing to hold the one against the other.
+     *
+     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool}>
      */
     private const CARDS = [
-        '3.0' => ['required' => ['N'], 'versionIsPinned' => false, 'countedBy' => []],
-        '4.0' => ['required' => [], 'versionIsPinned' => true, 'countedBy' => self::ONCE_AT_MOST],
+        '3.0' => [
+            'required' => ['N'],
+            'versionIsPinned' => false,
+            'countedBy' => [],
+            'kindGovernsMember' => false,
+        ],
+        '4.0' => [
+            'required' => [],
+            'versionIsPinned' => true,
+            'countedBy' => self::ONCE_AT_MOST,
+            'kindGovernsMember' => true,
+        ],
     ];
+
+    /**
+     * The four kinds of card RFC 6350 §6.1.4 defines.
+     *
+     * **Matched whatever their spelling.** §6.1.4 writes them as ABNF
+     * literals — `KIND-value = "individual" / "group" / "org" / "location"
+     * / iana-token / x-name` — and §3.3 says what notation that is: "The
+     * following ABNF uses the notation of [RFC5234]". RFC 5234 §2.3 then
+     * says what a literal means: "ABNF strings are case insensitive and the
+     * character set for these strings is US-ASCII."
+     *
+     * 📌 **A value that is not one of these is not an error.** The same
+     * production allows an `iana-token` or an `x-name`, §10.3.4 exists to
+     * register new ones, and §6.1.4 says what to do with one it has not
+     * read: "the implementation SHOULD act in a neutral way". No value of
+     * `KIND` decides anything else here — a card is stored as the octets it
+     * arrived in — so the one thing that hangs on these four is
+     * {@see self::memberOnlyInAGroup()}.
+     *
+     * @var list<string>
+     */
+    private const KINDS = ['individual', 'group', 'org', 'location'];
 
     /**
      * Every property RFC 6350 gives cardinality `*1`, and the section that
@@ -626,7 +662,12 @@ final class Validator
      * equivalent rather than an untested branch — the branch itself is
      * reached by every card of a version this library has not read.
      */
-    private const ANY_CARD = ['required' => [], 'versionIsPinned' => false, 'countedBy' => []];
+    private const ANY_CARD = [
+        'required' => [],
+        'versionIsPinned' => false,
+        'countedBy' => [],
+        'kindGovernsMember' => false,
+    ];
 
     /**
      * Why each mandatory property is mandatory, in the words of the memo that
@@ -2352,6 +2393,10 @@ final class Validator
             $findings = [...$findings, ...self::onceAtMostInACard($card, $name, $section)];
         }
 
+        if ($rules['kindGovernsMember']) {
+            $findings = [...$findings, ...self::memberOnlyInAGroup($card)];
+        }
+
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
                 Severity::Error,
@@ -2462,6 +2507,64 @@ final class Validator
     }
 
     /**
+     * A `MEMBER` on a card that is no group.
+     *
+     * **RFC 6350 §6.6.5 says it in one sentence**: "This property MUST NOT
+     * be present unless the value of the KIND property is 'group'." §6.1.4
+     * says it from the other side, and twice over — "An organization vCard
+     * will not (in fact, MUST NOT) contain MEMBER properties".
+     *
+     * **An absent `KIND` is not an open question.** §6.1.4: "If this
+     * property is absent, 'individual' MUST be assumed as the default." So a
+     * card with members and no kind is an individual with members, which is
+     * the thing forbidden.
+     *
+     * 📌 **A kind this memo does not define carries its members**, which is
+     * where §6.1.4 pulls against §6.6.5 and settles it itself. Read alone,
+     * its "SHOULD act in a neutral way, which usually means treating the
+     * vCard as though its kind were 'individual'" would make `KIND:X-TEAM`
+     * plus a `MEMBER` a refusal. The next sentence is the one that decides:
+     * "The presence of MEMBER properties MAY, however, be taken as an
+     * indication that the unknown kind is an extension of 'group'." An
+     * explicit permission for the case in hand outweighs a `SHOULD` about
+     * what "usually" happens.
+     *
+     * 📌 **The reading this rejects** is to refuse such a card: §10.3.4
+     * exists so that new kinds can be registered, and a store that refused
+     * every group-like kind until it had read the registration would make
+     * the registry useless.
+     *
+     * **One finding, however many members.** The card breaks the rule once,
+     * by being the kind it is.
+     *
+     * @return list<Finding>
+     */
+    private static function memberOnlyInAGroup(Component $card): array
+    {
+        if ($card->property('MEMBER') === null) {
+            return [];
+        }
+
+        $said = $card->property('KIND')?->value();
+        $kind = $said ?? 'individual';
+
+        if (strcasecmp($kind, 'group') === 0 || !self::amongThem(self::KINDS, $kind)) {
+            return [];
+        }
+
+        return [new Finding(
+            Severity::Error,
+            $card->name() . '/MEMBER',
+            sprintf(
+                'MEMBER is present only on a card whose KIND is "group" (RFC 6350 §6.6.5), '
+                    . 'and this one is "%s"%s.',
+                $kind,
+                $said === null ? ', which is what a card saying no KIND is' : '',
+            ),
+        )];
+    }
+
+    /**
      * How many logical properties of a name a card carries.
      *
      * **RFC 6350 §5.4 says what an instance is**, and it is not a content
@@ -2493,7 +2596,7 @@ final class Validator
                 continue;
             }
 
-            if (!self::alreadyCounted($tagged, $tag)) {
+            if (!self::amongThem($tagged, $tag)) {
                 $tagged[] = $tag;
             }
         }
@@ -2502,19 +2605,23 @@ final class Validator
     }
 
     /**
-     * Whether an `ALTID` value is one already counted.
+     * Whether a value is one of a list of them, whatever its spelling.
      *
-     * **Compared without regard to case**, §3.3 deciding where §5.4 is
+     * **Each caller has its own reason for ignoring case**, and both reasons
+     * end in the same comparison. For an `ALTID`
+     * ({@see self::logicalInstances()}) it is §3.3 deciding where §5.4 is
      * silent: "Parameter values that are not explicitly defined as being
-     * case-sensitive are case-insensitive." §5.4 calls the value "an opaque
-     * string", which says nothing about case, so the default stands.
+     * case-sensitive are case-insensitive", and §5.4's "an opaque string"
+     * is no such definition. For a `KIND` ({@see self::KINDS}) it is RFC 5234
+     * §2.3 on the ABNF literals §6.1.4 writes the four values as: "ABNF
+     * strings are case insensitive".
      *
-     * @param list<string> $counted
+     * @param list<string> $these
      */
-    private static function alreadyCounted(array $counted, string $tag): bool
+    private static function amongThem(array $these, string $one): bool
     {
-        foreach ($counted as $seen) {
-            if (strcasecmp($seen, $tag) === 0) {
+        foreach ($these as $each) {
+            if (strcasecmp($each, $one) === 0) {
                 return true;
             }
         }
