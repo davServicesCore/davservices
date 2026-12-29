@@ -51,6 +51,7 @@ const COVERED = [
     '5545' => 'Internet Calendaring and Scheduling Core Object Specification (iCalendar)',
     '6350' => 'vCard Format Specification',
     '6764' => 'Locating Services for Calendaring Extensions to WebDAV (CalDAV) and vCard Extensions to WebDAV (CardDAV)',
+    '2426' => 'vCard MIME Directory Profile',
 ];
 
 const MATRIX = __DIR__ . '/../docs/rfc-compliance.md';
