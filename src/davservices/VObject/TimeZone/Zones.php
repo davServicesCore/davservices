@@ -15,13 +15,15 @@ namespace DavServices\VObject\TimeZone;
 
 use DavServices\VObject\Component;
 use DavServices\VObject\ParseError;
+use DavServices\VObject\Property;
 use DavServices\VObject\Recur\Iterator;
 use DavServices\VObject\Recur\Zone;
 
 /**
- * The zone a component's `TZID` means (RFC 5545 §3.2.19, R-TZ-01, R-TZ-02).
+ * The zone a `TZID` means (RFC 5545 §3.2.19, R-TZ-01, R-TZ-02).
  *
- *     $zone = Zones::of($calendar, $event);    // ?Zone
+ *     $zone = Zones::of($calendar, $event);             // ?Zone, the start's
+ *     $zone = Zones::ofProperty($calendar, $end);       // ?Zone, that one's
  *
  * **There are usually two answers available**, and this is where they are put
  * in order. A `TZID` parameter names a zone the system may know, and §3.2.19
@@ -73,7 +75,35 @@ final class Zones
         Component $component,
         int $iterations = Iterator::ITERATIONS,
     ): ?Zone {
-        $tzid = $component->property('DTSTART')?->parameter('TZID')?->value();
+        $start = $component->property('DTSTART');
+
+        return $start === null ? null : self::ofProperty($object, $start, $iterations);
+    }
+
+    /**
+     * The zone one property is written in, or null where it is floating, in
+     * UTC, or in a zone nothing here can read.
+     *
+     * **A zone belongs to a property and not to a component**, which is what
+     * §3.2.19 says the parameter is for: it "specifies a text value that
+     * uniquely identifies the "VTIMEZONE" calendar component to be used when
+     * evaluating the time portion of **the property**". A `DTEND` or a `DUE`
+     * may therefore name another zone than the `DTSTART` beside it — §3.8.2.2
+     * and §3.8.2.3 ask only that it be "later in time", which is a moment and
+     * not a wall clock — and {@see self::of()} is this question asked about a
+     * component's own start.
+     *
+     * @param int $iterations The hard limit a supplied definition's expansion
+     *                        is given (R-CAL-08)
+     *
+     * @throws ParseError If a matching definition cannot be read
+     */
+    public static function ofProperty(
+        Component $object,
+        Property $property,
+        int $iterations = Iterator::ITERATIONS,
+    ): ?Zone {
+        $tzid = $property->parameter('TZID')?->value();
 
         if ($tzid === null) {
             return null;

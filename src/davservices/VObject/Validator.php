@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace DavServices\VObject;
 
+use DateTimeImmutable;
+use DateTimeZone;
+use DavServices\VObject\Recur\Zone;
+use DavServices\VObject\TimeZone\Zones;
 use DavServices\VObject\Value\Date;
 use DavServices\VObject\Value\DateTime;
 use DavServices\VObject\Value\Integer;
@@ -860,7 +864,7 @@ final class Validator
             ],
             ...self::whatIsNoUtcTime($component),
             ...self::whatIsOutsideItsRange($component),
-            ...self::whatTheEndOwesItsStart($component),
+            ...self::whatTheEndOwesItsStart($component, $within),
             ...self::whatTheIdentifierOwesTheSeries($component, $within),
             [
                 self::aDurationFinerThanTheDateItMeasures($component),
@@ -1305,7 +1309,7 @@ final class Validator
      *
      * @return list<array{bool, string, string}>
      */
-    private static function whatTheEndOwesItsStart(Component $component): array
+    private static function whatTheEndOwesItsStart(Component $component, Component $within): array
     {
         $kind = self::nameOf($component);
         $couldBeWrong = [];
@@ -1313,7 +1317,7 @@ final class Validator
         if (isset(self::ENDS_AFTER_ITS_START[$kind])) {
             [$name, $section] = self::ENDS_AFTER_ITS_START[$kind];
             $couldBeWrong[] = [
-                self::anEndNoLaterThanItsStart($component, $name),
+                self::anEndNoLaterThanItsStart($component, $name, $within),
                 '/' . $name,
                 sprintf('A %s is later in time than its DTSTART (RFC 5545 §%s).', $name, $section),
             ];
@@ -1383,21 +1387,87 @@ final class Validator
      * §3.6.1 reads the same way from the component's side, the anniversary type
      * spanning more than one date where it spans several.
      *
-     * 📌 **Two values in different zones are not compared.** Which of them is
-     * later needs a table of zones, and §3.2.19's duty to find one is a question
-     * of its own; the comparison is made where the written values settle it —
-     * two dates, two UTC values, two floating values, or two naming one zone.
-     * In a free/busy component that is every case, both bounds being UTC there.
+     * 📌 **Two values in different zones are compared as the moments they
+     * name.** "Later in time" is a moment and not a wall clock, and §3.2.19
+     * puts the parameter that turns one into the other on each property for
+     * itself: it "specifies a text value that uniquely identifies the
+     * "VTIMEZONE" calendar component to be used when evaluating the time
+     * portion of the property". So a `DTEND` in `America/New_York` beside a
+     * `DTSTART` in `Europe/Berlin` is read in both zones and then held against
+     * it — which is what {@see self::theMomentOf()} answers. Where the two
+     * stand in one frame the written values settle it without any zone at all,
+     * and that is the comparison still made: two dates, two UTC values, two
+     * floating values, or two naming one zone. In a free/busy component that
+     * is every case, both bounds being UTC there.
      */
-    private static function anEndNoLaterThanItsStart(Component $component, string $name): bool
-    {
+    private static function anEndNoLaterThanItsStart(
+        Component $component,
+        string $name,
+        Component $within,
+    ): bool {
         $bounds = self::theTwoBoundsOf($component, $name);
 
-        if ($bounds === null || !self::standInOneFrame($bounds[0], $bounds[1])) {
+        if ($bounds === null) {
             return false;
         }
 
-        return self::canonically($bounds[1]) <= self::canonically($bounds[0]);
+        if (self::standInOneFrame($bounds[0], $bounds[1])) {
+            return self::canonically($bounds[1]) <= self::canonically($bounds[0]);
+        }
+
+        $start = self::theMomentOf($within, $bounds[0]);
+        $end = self::theMomentOf($within, $bounds[1]);
+
+        return $start !== null && $end !== null && $end <= $start;
+    }
+
+    /**
+     * The moment a bound names, or null where this object does not say which.
+     *
+     * **Four answers are no moment**, and each of them is a sentence of its
+     * own rather than this one's:
+     *
+     * - a value that is no `DATE-TIME` — a `DATE` names a day and R-TZ-04
+     *   forbids making an instant of one, and two days are compared as
+     *   written anyway;
+     * - a floating value, which §3.3.5 binds to no zone at all: "DATE-TIME
+     *   values of this type are said to be "floating" and are not bound to any
+     *   time zone in particular", and §3.8.2.2 asks the two bounds to float
+     *   together or not at all, which is
+     *   {@see self::anEndThatFloatsUnlikeItsStart()}'s finding to make;
+     * - a zone this object does not define and this library cannot name,
+     *   §3.2.19 asking the file for one — "An individual "VTIMEZONE" calendar
+     *   component MUST be specified for each unique "TZID" parameter value
+     *   specified in the iCalendar object.";
+     * - a definition that cannot be read, which is §3.6.5's finding and comes
+     *   from {@see Zones::ofProperty()} as a {@see ParseError}.
+     *
+     * And a local time its own zone does not have is a fifth: {@see Zone}
+     * answers null for the hour a zone skips, and so does this.
+     *
+     * **A value in no form at all never arrives**, because
+     * {@see self::theTwoBoundsOf()} answers nothing where either bound is in
+     * none — so reading the value here needs no guard of its own.
+     */
+    private static function theMomentOf(Component $within, Property $property): ?DateTimeImmutable
+    {
+        if (self::typeOf($property) !== self::DATE_TIME) {
+            return null;
+        }
+
+        $value = DateTime::decode($property->value());
+
+        if ($value->isUtc()) {
+            return new DateTimeImmutable($value->asRead(), new DateTimeZone('UTC'));
+        }
+
+        try {
+            $zone = Zones::ofProperty($within, $property);
+        } catch (ParseError) {
+            return null;
+        }
+
+        return $zone?->momentOf($value);
     }
 
     /**
