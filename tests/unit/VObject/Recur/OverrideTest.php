@@ -56,8 +56,8 @@ use PHPUnit\Framework\TestCase;
  * One instance is not a series of its own, and §3.8.4.4 has the overriding
  * component modify "the behavior of a regular instance" rather than define a
  * set. `RRULE`, `RDATE` and `EXDATE` belong to the master that generated the
- * instance — and `EXRULE` with them, withdrawn in §3.8.5.2 of RFC 5545 though
- * an object written years ago may carry one.
+ * instance — and `EXRULE` with them, withdrawn in §A.3 of RFC 5545 though an
+ * object written years ago may carry one.
  *
  * ## Nothing is shared with the master
  *

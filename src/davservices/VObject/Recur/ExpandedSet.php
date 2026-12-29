@@ -76,8 +76,8 @@ use Generator;
  * ## `EXRULE` is read and never written
  *
  * §A.3, "Deprecated Features": "The 'EXRULE' property **can no longer be
- * specified in a component**", and §A.1 points at RFC 2445 §4.8.5.2 for what
- * it meant. R-RRULE-02 asks for it all the same, because data in the field
+ * specified in a component**", and §8.3.2's registry points at RFC 2445
+ * §4.8.5.2 for what it meant. R-RRULE-02 asks for it all the same, because data in the field
  * has it — so it is applied where it is found and never produced.
  *
  * **What it means here is read across from `EXDATE`**: the same "excluding

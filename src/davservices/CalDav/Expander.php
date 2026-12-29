@@ -58,10 +58,11 @@ use Generator;
  * > include VTIMEZONE components. Date and local time with reference to time
  * > zone information MUST be converted into date with UTC time.
  *
- * All four recurrence properties go, `EXRULE` among them though RFC 5545
- * §3.8.5.2 withdrew it, because an object a client wrote years ago may carry
- * one. **The reference to a time zone is the `TZID` parameter** (§3.2.19), so
- * a value carrying one comes back as an instant with the parameter gone — and
+ * All four recurrence properties go, `EXRULE` among them though RFC 5545 §A.3
+ * withdrew it — "The 'EXRULE' property can no longer be specified in a
+ * component" — because an object a client wrote years ago may carry one.
+ * **The reference to a time zone is the `TZID` parameter** (§3.2.19), so a
+ * value carrying one comes back as an instant with the parameter gone — and
  * then the definitions themselves can go, which is the other half of the same
  * sentence.
  *
@@ -130,7 +131,11 @@ final readonly class Expander
     public const NAME = '{urn:ietf:params:xml:ns:caldav}expand';
 
     /**
-     * The four §9.6.5 names, which no component that comes back may carry.
+     * The four §9.6.5 names, which no component that comes back may carry —
+     * written out by that section itself: "(i.e., EXDATE, EXRULE, RDATE, and
+     * RRULE)". {@see self::isRecurrence()} knows one on an instance being
+     * written, {@see self::usesRecurrenceProperties()} asks whether one is
+     * still there afterwards.
      *
      * @var list<string>
      */
@@ -249,12 +254,10 @@ final readonly class Expander
      * nothing at all — a refusal raised inside the walk would refuse a report
      * this sentence was never about.
      *
-     * **Only the zone half of the sentence.** The same paragraph forbids the
-     * recurrence properties, and {@see self::keepAsItStands()} returns a
-     * series that reached the ceiling with its `RRULE` — a deviation R-CAL-14
-     * records and argues for, because the alternative is to say nothing about
-     * an object a client can see. A predicate that took that in would reverse
-     * that argument without making it.
+     * **Only the zone half of the sentence**, the recurrence half being
+     * {@see self::usesRecurrenceProperties()}: two questions because a reader
+     * of either answer wants to know which half of the sentence it failed, and
+     * one predicate answering both would have to be asked twice over to say.
      */
     public static function referencesAZone(Component $written): bool
     {
@@ -266,6 +269,43 @@ final readonly class Expander
 
         foreach ($written->components() as $inner) {
             if (self::referencesAZone($inner)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether what came back uses a recurrence property, which is the other
+     * half of §9.6.5's sentence: "The returned calendar components MUST NOT
+     * use recurrence properties (i.e., EXDATE, EXRULE, RDATE, and RRULE)".
+     *
+     * **The four names that paragraph writes, and nothing else.** The list is
+     * its own and closed, and {@see Component::properties()} reads a name
+     * whatever its case, which is RFC 5545 §3.1: "All names of properties,
+     * property parameters, enumerated property values and property parameter
+     * values are case-insensitive."
+     *
+     * **Asked of the answer for the same two reasons as its twin**
+     * ({@see self::referencesAZone()}): the section states the sentence as a
+     * property of what comes back, and the same expansion serves
+     * `CALDAV:free-busy-query` (§7.10), where it says nothing at all. So
+     * {@see self::keepAsItStands()} still answers a series this library cannot
+     * write out with the component as it stands — what §9.6.5 does not admit
+     * is that component **coming back to a client that asked for an
+     * expansion**, which is {@see \DavServices\CalDav\CalendarData} to say.
+     */
+    public static function usesRecurrenceProperties(Component $written): bool
+    {
+        foreach (self::RECURRENCE as $name) {
+            if ($written->properties($name) !== []) {
+                return true;
+            }
+        }
+
+        foreach ($written->components() as $inner) {
+            if (self::usesRecurrenceProperties($inner)) {
                 return true;
             }
         }
