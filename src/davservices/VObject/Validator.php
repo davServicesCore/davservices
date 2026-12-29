@@ -54,8 +54,9 @@ use DavServices\VObject\Value\Real;
  * `BEGIN-param = 0" "` (RFC 6350 §6.1.1) cannot be checked from an object at
  * all: the reader turns `BEGIN` and `END` into structure, so whatever
  * parameters they carried are no longer there to look at. That rule belongs
- * to the reader, and is written down in the progress file rather than quietly
- * dropped.
+ * to the reader, and {@see Reader::plainDelimiter()} has held it since
+ * 29.12.2026 — in strict mode by refusing the object, in lenient by dropping
+ * the parameter and saying so.
  *
  * **A component's name is read whatever its spelling.** An object written
  * `BEGIN:vevent` — which the reader accepts, matching its `END` with

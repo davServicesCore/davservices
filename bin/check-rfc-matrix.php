@@ -49,6 +49,7 @@ const COVERED = [
     '6352' => 'CardDAV: vCard Extensions to WebDAV',
     '6578' => 'Collection Synchronization for WebDAV',
     '5545' => 'Internet Calendaring and Scheduling Core Object Specification (iCalendar)',
+    '6350' => 'vCard Format Specification',
     '6764' => 'Locating Services for Calendaring Extensions to WebDAV (CalDAV) and vCard Extensions to WebDAV (CardDAV)',
 ];
 

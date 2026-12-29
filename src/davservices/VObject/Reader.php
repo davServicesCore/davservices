@@ -50,21 +50,25 @@ use Generator;
  *
  * **Strict is the default** (R-VOBJ-03), and refuses what it cannot read as
  * written: an `END` that closes something else, an `END` with nothing open, a
- * file that stops early, a property outside any component.
+ * file that stops early, a property outside any component, a parameter on a
+ * `BEGIN` or an `END`.
  *
- * **Lenient repairs the one of those that has a single right answer** — a
- * missing `END` — and refuses the others still. {@see Mode} sets out why the
- * line falls there, and what a repaired object means for the protocol layer
- * above. Every repair is on {@see self::repairs()}; none happens quietly.
+ * **Lenient repairs the two of those that have a single right answer** — a
+ * missing `END`, and a parameter on a delimiter that allows none — and
+ * refuses the others still. {@see Mode} sets out why the line falls there,
+ * and what a repaired object means for the protocol layer above. Every
+ * repair is on {@see self::repairs()}; none happens quietly.
  *
- * Two things are read rather than judged, in both modes, because they do not
+ * **The `BEGIN-param = 0" "` of RFC 6350 §6.1.1 is asked here, since
+ * 29.12.2026**, and §6.1.2's same rule for `END` with it, because this is the
+ * last place it can be: the reader turns `BEGIN` and `END` into structure,
+ * and by the time a validator sees a component the two lines are gone and
+ * their parameters with them. {@see self::plainDelimiter()} carries the
+ * argument, RFC 5545 §3.4's own delimiters included.
+ *
+ * One thing is read rather than judged, in both modes, because it does not
  * stop the object being read: §3.6's `1*contentline`, which makes an empty
- * component ill-formed, and the `BEGIN-param = 0" "` of RFC 6350 §6.1.1,
- * which allows `BEGIN` no parameters. **The first is
- * {@see Validator}'s** — and the second cannot be anybody's from here on,
- * because this reader turns `BEGIN` and `END` into structure and the
- * parameters are gone with them. It is the one rule of the two
- * specifications this library reads past.
+ * component ill-formed. **That one is {@see Validator}'s.**
  */
 final class Reader
 {
@@ -124,6 +128,7 @@ final class Reader
                 }
 
                 $open = new Component(self::nameIn($line));
+                $this->plainDelimiter([...$enclosing, $open], $line, self::BEGIN);
 
                 continue;
             }
@@ -167,6 +172,8 @@ final class Reader
 
                 continue;
             }
+
+            $this->plainDelimiter([...$enclosing, $open], $line, self::END);
 
             // Everything still open inside the one this `END` names was never
             // closed, so it is closed here — the same missing `END` as at the
@@ -250,6 +257,73 @@ final class Reader
                 'No END closes this component; ' . $instead,
             );
         }
+    }
+
+    /**
+     * Refuses a parameter on `BEGIN` or `END`, which neither grammar allows.
+     *
+     * RFC 6350 §6.1.1 writes the rule into the grammar of the delimiter
+     * itself, and says it twice over:
+     *
+     *     BEGIN-param = 0" "  ; no parameter allowed
+     *     BEGIN-value = "VCARD"
+     *
+     * §6.1.2 writes the same line for the other delimiter —
+     * `END-param = 0" "  ; no parameter allowed`. RFC 5545 §3.4 says the same
+     * by leaving the parameters out of the delimiters it writes whole:
+     *
+     *     icalobject = "BEGIN" ":" "VCALENDAR" CRLF
+     *                  icalbody
+     *                  "END" ":" "VCALENDAR" CRLF
+     *
+     * where `contentline`, the shape of every other line of that grammar, is
+     * `name *(";" param ) ":" value CRLF` (§3.1). Both delimiters go from the
+     * name straight to the colon.
+     *
+     * **This is the one place the rule can be asked.** `BEGIN` and `END` are
+     * turned into structure here; by the time a validator sees a component,
+     * the two lines are gone and their parameters with them.
+     *
+     * 📌 **A group is not a parameter.** RFC 6350 §3.3 puts `[group "."]` in
+     * front of every content line, the delimiters included, and only the
+     * parameters are forbidden — so `work.BEGIN:VCARD` passes here.
+     *
+     * 📌 **Lenient drops the parameter, not the object.** A repair is for
+     * what has a single right answer, and this has one: the grammar allows
+     * nothing between the name and the colon, so there is exactly one line
+     * this could have meant. The drop is recorded like every other.
+     *
+     * @param list<Component> $open Everything open, outermost first, the
+     *                              component this delimiter belongs to last
+     * @param string $delimiter `BEGIN` or `END`, spelled as this
+     *                          class spells it
+     *
+     * @throws ParseError In {@see Mode::Strict}, where an ill-formed line is
+     *                    no object at all
+     */
+    private function plainDelimiter(array $open, ContentLine $line, string $delimiter): void
+    {
+        $carried = $line->parameters();
+
+        if ($carried === []) {
+            return;
+        }
+
+        $names = implode('", "', array_keys($carried));
+
+        if ($this->mode === Mode::Strict) {
+            throw new ParseError(sprintf(
+                '%s takes no parameters, and this one carries "%s".',
+                $delimiter,
+                $names,
+            ));
+        }
+
+        $this->repairs[] = new Finding(
+            Severity::Repair,
+            self::pathOf($open) . '/' . $delimiter,
+            sprintf('%s takes no parameters, and what it carried — "%s" — is left out.', $delimiter, $names),
+        );
     }
 
     /**
