@@ -309,13 +309,13 @@ final class Answer
     /**
      * The property that names the instance an excluded value stands for.
      *
-     * RFC 5545 §3.8.5.1 has the values of an `EXDATE` be the start times of
-     * the instances left out, and §3.8.4.4 asks the same of a
-     * `RECURRENCE-ID`: "The value MUST be the same as the value type of the
-     * 'DTSTART' property". Both mean one moment only together with their
-     * `TZID`, and which type a value is can be written out as a `VALUE`
-     * parameter in either — so the parameters travel with the value rather
-     * than the value alone.
+     * RFC 5545 §3.8.5.1 has an `EXDATE` name the "start DATE-TIME values" the
+     * instances it leaves out would have had, and §3.8.4.4 asks the same of a
+     * `RECURRENCE-ID`: "This property MUST have the same value type as the
+     * 'DTSTART' property contained within the recurring component." Both mean
+     * one moment only together with their `TZID`, and which type a value is can
+     * be written out as a `VALUE` parameter in either — so the parameters
+     * travel with the value rather than the value alone.
      */
     private static function naming(string $value, Property $exclusion): Property
     {
