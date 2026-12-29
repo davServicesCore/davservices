@@ -136,6 +136,48 @@ final class MomentsTest extends TestCase
     }
 
     /**
+     * **A value already in UTC is read in UTC, whatever zone stands beside
+     * it.** §3.2.19 forbids the parameter there — "The 'TZID' property
+     * parameter MUST NOT be applied to DATE properties and DATE-TIME or TIME
+     * properties whose time values are specified in UTC." — and §3.3.5 writes
+     * the DATE-TIME half again. `US-Eastern` would move this value five hours
+     * if the parameter were applied to it.
+     *
+     * 📌 **It is kept twice, so this case pins the answer and not the order.** A
+     * probe on 29.12.2026 read the parameter first in `Moments::instantOf()`
+     * and the suite stayed green: `TimeZone\Named::momentOf()` and
+     * `TimeZone\Definition::momentOf()` each answer a UTC value as itself
+     * before they look at an offset. Since the same day `VObject\Validator`
+     * says besides that a file carrying the parameter here broke a MUST NOT.
+     */
+    public function testAValueInUtcIgnoresTheZoneBesideIt(): void
+    {
+        self::assertSame(
+            '2026-01-05T12:00:00+00:00',
+            $this->momentOf("DTSTART;TZID=US-Eastern:20260105T120000Z\r\n", 'UTC', self::EASTERN)?->format('c'),
+        );
+    }
+
+    /**
+     * **A date is midnight in the chosen zone, whatever zone stands beside
+     * it.** The same prohibition names "DATE properties" first, and a date
+     * carries no time for a zone to move: it becomes an instant the way §7.3's
+     * floating date does — 23:00Z in the chosen zone, where `US-Eastern` would
+     * have made it 05:00Z the next morning, six hours along.
+     */
+    public function testADateIgnoresTheZoneBesideIt(): void
+    {
+        self::assertSame(
+            '2026-01-04T23:00:00+00:00',
+            $this->momentOf(
+                "DTSTART;VALUE=DATE;TZID=US-Eastern:20260105\r\n",
+                'Europe/Berlin',
+                self::EASTERN,
+            )?->format('c'),
+        );
+    }
+
+    /**
      * **Eight digits are a date, parameter or none.** §3.3.4's own form is
      * `date-fullyear date-month date-mday`, so the length says what the value
      * is even where a writer left the `VALUE` parameter out — which clients
