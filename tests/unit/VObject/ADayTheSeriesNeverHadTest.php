@@ -360,13 +360,23 @@ final class ADayTheSeriesNeverHadTest extends TestCase
      * `FREQ=NEVER` is no `freq` of §3.3.10's, so the set cannot be gathered
      * at all, and an identifier is not told it misses a day of a series
      * nobody can work out.
+     *
+     * **What is said instead is said about the rule**, since P3-42: the one
+     * finding names the `RRULE`, and the identifier beside it is asked
+     * nothing. That is the whole claim of this case — the sentence about which
+     * day an identifier may name says nothing where there is no series to
+     * name a day of.
      */
     public function testASeriesWhoseRuleCannotBeReadIsAskedNothing(): void
     {
-        self::assertSame([], $this->findingsIn(
-            self::series('FREQ=NEVER'),
-            self::override(self::THE_THURSDAY_BETWEEN),
-        ));
+        self::assertSame(
+            [[
+                Severity::Error,
+                'VCALENDAR/VEVENT/RRULE',
+                'Every RRULE value matches the RECUR grammar (RFC 5545 §3.3.10).',
+            ]],
+            $this->findingsIn(self::series('FREQ=NEVER'), self::override(self::THE_THURSDAY_BETWEEN)),
+        );
     }
 
     /**
