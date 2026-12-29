@@ -329,6 +329,52 @@ final class Validator
         ],
     ];
 
+    /**
+     * §3.2.19, written again in §3.3.5: "The 'TZID' property parameter MUST NOT
+     * be applied to DATE properties and DATE-TIME or TIME properties whose time
+     * values are specified in UTC."
+     */
+    private const NO_ZONE_BELONGS_HERE = 'A TZID is applied to no DATE value and to no value in UTC (RFC 5545 §3.2.19).';
+
+    /**
+     * The properties whose own section gives their value as a date or as a date
+     * and time, which is as far as that prohibition reaches.
+     *
+     * **It reaches further than the five the parameter is asked *of*.** §3.2.19
+     * requires a `TZID` on "the 'DTSTART', 'DTEND', 'DUE', 'EXDATE', and
+     * 'RDATE' properties" where the value is neither UTC nor floating, and then
+     * forbids it on any "DATE properties and DATE-TIME or TIME properties whose
+     * time values are specified in UTC" — so §3.8.7.2's stamp, §3.8.7.1's
+     * creation, §3.8.7.3's last change and §3.8.2.1's completion are asked as
+     * well, each of them a value this memo puts in UTC itself, and so is an
+     * absolute `TRIGGER` (§3.8.6.3).
+     *
+     * 📌 **A `FREEBUSY` is outside this sentence.** §3.8.2.6 does put its
+     * periods in UTC, but its value type is `PERIOD` and the sentence names a
+     * date, a date and time or a time. A zone beside one breaks `fbparam`,
+     * which admits `fbtypeparam` and `other-param` and nothing else, and that
+     * is §3.8.2.6's grammar rather than this prohibition.
+     *
+     * 📌 **The "TIME properties" half reaches nothing here**, because no
+     * property of this memo gives its value as a `TIME`: the value type is
+     * defined (§3.3.12) and used by none of the sections of §3.8.
+     *
+     * @var list<string>
+     */
+    private const CARRIES_A_MOMENT = [
+        'COMPLETED',
+        'CREATED',
+        'DTEND',
+        'DTSTAMP',
+        'DTSTART',
+        'DUE',
+        'EXDATE',
+        'LAST-MODIFIED',
+        'RDATE',
+        'RECURRENCE-ID',
+        'TRIGGER',
+    ];
+
     /** §3.7.1: `calvalue = "GREGORIAN"`, and that is the whole of it. */
     private const GREGORIAN = 'GREGORIAN';
 
@@ -941,6 +987,7 @@ final class Validator
             ...self::whatMatchesNoType($component),
             ...self::whatIsOutsideItsRange($component),
             ...self::whatIsOutOfItsOwnList($component),
+            ...self::whatCarriesAZoneItMayNot($component),
             [
                 self::aPositionThatIsNoPairOfFloats($component),
                 '/GEO',
@@ -1458,6 +1505,66 @@ final class Validator
         foreach ($component->properties($name) as $property) {
             if (!in_array(strtoupper($property->value()), $list, true)) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What §3.2.19's prohibition says of every property a component carries
+     * that holds a moment, asked once per name as
+     * {@see self::whatIsOutOfItsOwnList()} is.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatCarriesAZoneItMayNot(Component $component): array
+    {
+        $couldBeWrong = [];
+
+        foreach (self::CARRIES_A_MOMENT as $name) {
+            $couldBeWrong[] = [
+                self::aZoneOnAValueThatNeedsNone($component, $name),
+                '/' . $name,
+                self::NO_ZONE_BELONGS_HERE,
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether any value a component carries under that name names a zone it
+     * may not: one whose declared type is a `DATE`, or one already in UTC.
+     *
+     * **A value in no form at all is specified in no UTC either**, so a value
+     * this library cannot read is left to the sentence about its own type
+     * ({@see self::whatMatchesNoType()}) or to the one about its UTC form
+     * ({@see self::whatIsNoUtcTime()}). One sentence, one finding.
+     *
+     * **Every value of a list is asked**, because §3.8.5.1 and §3.8.5.2 write
+     * the list into their grammar while the parameter stands on the property:
+     * one value in UTC is enough to break the sentence.
+     */
+    private static function aZoneOnAValueThatNeedsNone(Component $component, string $name): bool
+    {
+        foreach ($component->properties($name) as $property) {
+            if ($property->parameter('TZID') === null) {
+                continue;
+            }
+
+            if (self::typeOf($property) === self::DATE) {
+                return true;
+            }
+
+            foreach (explode(',', $property->value()) as $raw) {
+                try {
+                    if (DateTime::decode($raw)->isUtc()) {
+                        return true;
+                    }
+                } catch (ParseError) {
+                    continue;
+                }
             }
         }
 
