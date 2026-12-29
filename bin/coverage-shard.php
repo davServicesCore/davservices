@@ -92,9 +92,42 @@
  * A file whose **tests** fail exits 1 or 2, is no crash, and is not run again:
  * a real failure repeats.
  *
+ * ## And on several lanes, where it is asked for them
+ *
+ * `all` on its own stays one shard after another: that is what every
+ * measurement of this run was taken on, and CI gives each shard a job of its
+ * own in any case. `--lanes=auto` gives each shard a child of this script
+ * instead, as many of them at once as bin/lib/Lanes.php allows, heaviest shard
+ * first. A child writes to a log of its own and the parent prints that log in
+ * one piece when the child finishes, because the output of 23 runs woven
+ * together is no output at all.
+ *
+ * **Measured on 29.12.2026** on a machine that answers 24 cores: 1090 s in a
+ * row against **233 s and 179 s** on 23 lanes, over the same 32 shards and 319
+ * test files. **The two ways answer the same thing**: of the 317 files the
+ * report covers, 316 came out with the same statements and the same branches
+ * either way, and the odd one out is bin/lib/Lanes.php itself, which was
+ * rewritten between the two runs. Two figures rather than one
+ * because this machine's own load moves them: what a run of this suite costs
+ * has come out anywhere between 607 s and 996 s over eleven runs in a row, so
+ * the gain is a factor of five or six and not a number to a decimal place.
+ *
+ * **A lane does not run for free.** In a row the 32 shards measured 20.6 s to
+ * 98.0 s, 33.7 s on average; on 23 lanes the same shards measured 46.0 s to
+ * 109.9 s, 85.7 s on average. So 23 lanes buy about a fifth of the time and not
+ * a twenty-third: the cores are shared, and so is everything behind them.
+ *
+ * **The children are told to write no cost table.** A clock under load is not
+ * a clock: with every lane measuring at once, what a test file costs says what
+ * the machine was doing beside it. So `composer test:coverage` stays in a row —
+ * it is the run whose figures the next split is packed by — and
+ * `composer test:coverage:lanes` is the quick one for the floor.
+ *
  * Usage:
- *   php bin/coverage-shard.php 3      runs shard 3 (CI runs the shards side by side)
- *   php bin/coverage-shard.php all    runs every shard, one after the other
+ *   php bin/coverage-shard.php 3            runs shard 3 (CI runs the shards side by side)
+ *   php bin/coverage-shard.php all          runs every shard, one after the other
+ *   php bin/coverage-shard.php all --lanes=auto  runs them beside one another
+ *   php bin/coverage-shard.php 3 --no-costs runs shard 3 and writes no costs
  *
  * @license Apache-2.0
  */
@@ -105,6 +138,7 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Report\PHP;
 
 require __DIR__ . '/../vendor/autoload.php';
+require __DIR__ . '/lib/Lanes.php';
 require __DIR__ . '/lib/ShardedCoverage.php';
 require __DIR__ . '/lib/TestShards.php';
 
@@ -113,6 +147,10 @@ $count = TestShards::countFor($weights);
 
 $wanted = $argv[1] ?? '';
 $number = (int) $wanted;
+
+// A run on several lanes measures every shard at once, and what a test file
+// costs under that is a figure about the machine. See the note above.
+$keepsCosts = !in_array('--no-costs', $argv, true);
 
 if ($wanted !== 'all' && ($number < 1 || $number > $count)) {
     fwrite(STDERR, "Usage: php bin/coverage-shard.php <1..{$count}> | all\n");
@@ -129,12 +167,107 @@ if (!is_dir('build/coverage')) {
 $stale = array_merge(
     (array) glob('build/coverage/*.cov'),
     (array) glob('build/coverage/costs-*.json'),
+    (array) glob('build/coverage/lane-*.log'),
 );
 
 // `glob` answers `false` where it cannot read the directory, and `(array)
 // false` is a list holding `false` rather than an empty one.
 if ($wanted === 'all') {
     array_map('unlink', array_filter($stale, 'is_string'));
+}
+
+// `shell_exec` is asked whether it is there, because `disable_functions`
+// takes a function out of the table altogether and calling it would write a
+// warning into the log of every shard job in CI, which asks for no lanes at
+// all.
+$nproc = PHP_OS_FAMILY !== 'Windows' && function_exists('shell_exec')
+    ? (string) shell_exec('nproc')
+    : null;
+
+$lanes = Lanes::howMany(Lanes::asked($argv), $count, Lanes::coresFrom(
+    getenv('NUMBER_OF_PROCESSORS') === false ? null : (string) getenv('NUMBER_OF_PROCESSORS'),
+    $nproc,
+));
+
+// Each lane is a child of this script asked for one shard, so a lane does
+// exactly what a CI job does and everything below is left alone.
+if ($wanted === 'all' && $lanes > 1) {
+    fwrite(STDOUT, "== {$count} shards on {$lanes} lanes, the heaviest first\n");
+
+    // **What a lane holds stays here and a handle is the shard number.** The
+    // schedule has no use for a process, and a number is what both sides of it
+    // can say out loud.
+    /** @var array<int, array{process: resource, log: string, began: float}> $started */
+    $started = [];
+
+    exit(Lanes::run(
+        Lanes::heaviestFirst(TestShards::split($weights, $count), $weights),
+        $lanes,
+        static function (int $number) use ($count, &$started): int {
+            $log = "build/coverage/lane-{$number}.log";
+
+            // The environment is handed on as it stands, XDEBUG_MODE and all:
+            // a child given an environment of its own has no TEMP to write to.
+            $process = proc_open(
+                [PHP_BINARY, __FILE__, (string) $number, '--no-costs'],
+                [1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']],
+                $pipes,
+            );
+
+            if (!is_resource($process)) {
+                fwrite(STDERR, "::error::Could not start shard {$number} of {$count}.\n");
+
+                exit(1);
+            }
+
+            fwrite(STDOUT, "-- Shard {$number} of {$count} started\n");
+
+            $started[$number] = [
+                'process' => $process,
+                'log' => $log,
+                'began' => (float) hrtime(true),
+            ];
+
+            return $number;
+        },
+        static function (array $running) use (&$started): array {
+            while (true) {
+                foreach ($started as $number => $job) {
+                    // A shard this wait was not given has been harvested
+                    // already, and its process has been closed.
+                    if (!in_array($number, $running, true)) {
+                        continue;
+                    }
+
+                    // Asked once and kept: the call that sees a process end is
+                    // the only one that answers its exit code, and every call
+                    // after it answers -1.
+                    $status = proc_get_status($job['process']);
+
+                    if ($status['running']) {
+                        continue;
+                    }
+
+                    proc_close($job['process']);
+
+                    fwrite(STDOUT, sprintf(
+                        "\n==== Shard %d left its lane after %.1f s with exit code %d ====\n%s",
+                        $number,
+                        ((float) hrtime(true) - $job['began']) / 1_000_000_000,
+                        $status['exitcode'],
+                        (string) file_get_contents($job['log']),
+                    ));
+
+                    return [$number, $status['exitcode']];
+                }
+
+                // A fifth of a second against shards that take minutes: often
+                // enough that a lane never stands empty for long, seldom
+                // enough that the watching costs a core.
+                usleep(200_000);
+            }
+        },
+    ));
 }
 
 foreach (TestShards::split($weights, $count) as $index => $shard) {
@@ -225,7 +358,10 @@ foreach (TestShards::split($weights, $count) as $index => $shard) {
         // **Written after every file rather than once at the end**, so a shard
         // the collector finally falls over in keeps what it had measured.
         $costs[$file] = $spent;
-        TestShards::writeCosts('build/coverage', $number, $costs);
+
+        if ($keepsCosts) {
+            TestShards::writeCosts('build/coverage', $number, $costs);
+        }
 
         fwrite(STDOUT, sprintf("   %s cost %d ms to measure\n", $file, $spent));
     }
