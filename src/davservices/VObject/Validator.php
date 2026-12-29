@@ -19,8 +19,10 @@ use DavServices\VObject\Recur\Zone;
 use DavServices\VObject\TimeZone\Zones;
 use DavServices\VObject\Value\Date;
 use DavServices\VObject\Value\DateTime;
+use DavServices\VObject\Value\Duration;
 use DavServices\VObject\Value\Integer;
 use DavServices\VObject\Value\Period;
+use DavServices\VObject\Value\Real;
 
 /**
  * Says what is wrong with an object, and where (R-VOBJ-04).
@@ -339,6 +341,46 @@ final class Validator
     /** §3.8.5.2: `rdtval = date-time / date / period`, the third of them. */
     private const PERIOD = 'PERIOD';
 
+    /** §3.8.6.3: "The default value type is DURATION." */
+    private const DURATION = 'DURATION';
+
+    /**
+     * The properties whose value is one out of a closed list, the section that
+     * gives the list, what the finding says, and the list itself — by the kind
+     * of component, because §3.8.1.11 gives three lists and says whose each
+     * is: ";Status values for a 'VEVENT'", ";Status values for 'VTODO'." and
+     * ";Status values for 'VJOURNAL'.".
+     *
+     * **A kind with no list of its own is not asked**, and that is not a gap:
+     * where a section names the components its property may stand in, a
+     * property outside them is §3.6's question, and {@see self::COMPONENTS}
+     * answers it. One finding, not two.
+     *
+     * 📌 **Case is no defect here.** §2 and §3.1 write the same sentence
+     * twice: "All names of properties, property parameters, enumerated
+     * property values, and property parameter values are case-insensitive."
+     * These two are enumerated property values, so the comparison is made in
+     * one case.
+     *
+     * @var array<string, array{string, string, array<string, list<string>>}>
+     */
+    private const OUT_OF_ITS_OWN_LIST = [
+        'STATUS' => [
+            '3.8.1.11',
+            'A STATUS value is one this kind of component names',
+            [
+                'VEVENT' => ['TENTATIVE', 'CONFIRMED', 'CANCELLED'],
+                'VTODO' => ['NEEDS-ACTION', 'COMPLETED', 'IN-PROCESS', 'CANCELLED'],
+                'VJOURNAL' => ['DRAFT', 'FINAL', 'CANCELLED'],
+            ],
+        ],
+        'TRANSP' => [
+            '3.8.2.7',
+            'A TRANSP value is OPAQUE or TRANSPARENT',
+            ['VEVENT' => ['OPAQUE', 'TRANSPARENT']],
+        ],
+    ];
+
     /**
      * The properties that may be written in more than one value type, the
      * section that says so, and the types it gives.
@@ -346,9 +388,17 @@ final class Validator
      * **Each of these six sections writes the same line under its grammar**,
      * because each of them lets the property choose: ";Value MUST match value
      * type". Five of them give `date-time / date` and §3.8.5.2 gives a period
-     * as well. Where a section gives one type only — §3.8.7.2's `dtstamp` is
-     * `date-time` and nothing else — there is nothing to match, and the form of
-     * that one value is {@see self::IN_UTC}'s question.
+     * as well.
+     *
+     * **Where a section gives one type only there is nothing to *match*, and
+     * that is not nothing to ask**: §3.8.7.2's `dtstamp` is `date-time` and
+     * nothing else, and its form is {@see self::IN_UTC}'s question. Four
+     * sections fix one type that is no moment at all, and since 29.12.2026
+     * each is held to the form or the closed list it names: a position
+     * (§3.8.1.6), a length (§3.8.2.5), a transparency (§3.8.2.7) and a status
+     * (§3.8.1.11). **A trigger is a fifth question and not this one**: §3.8.6.3
+     * gives two types and names which by the parameter rather than by this
+     * line — see {@see self::aTriggerThatIsNoDuration()}.
      *
      * @var array<string, array{string, list<string>}>
      */
@@ -890,6 +940,22 @@ final class Validator
             ...self::whatIsNoUtcTime($component),
             ...self::whatMatchesNoType($component),
             ...self::whatIsOutsideItsRange($component),
+            ...self::whatIsOutOfItsOwnList($component),
+            [
+                self::aPositionThatIsNoPairOfFloats($component),
+                '/GEO',
+                'A GEO value is two semicolon-separated FLOAT values (RFC 5545 §3.8.1.6).',
+            ],
+            [
+                self::aLengthThatIsNoPositiveDuration($component),
+                '/DURATION',
+                'A DURATION value is a positive duration of time (RFC 5545 §3.8.2.5).',
+            ],
+            [
+                self::aTriggerThatIsNoDuration($component),
+                '/TRIGGER',
+                'A TRIGGER value under the default type is a duration of time (RFC 5545 §3.8.6.3).',
+            ],
             ...self::whatTheEndOwesItsStart($component, $within),
             ...self::whatTheIdentifierOwesTheSeries($component, $within),
             [
@@ -1349,6 +1415,164 @@ final class Validator
     }
 
     /**
+     * What {@see self::OUT_OF_ITS_OWN_LIST} says of every value a component
+     * carries under those names, asked once per name as
+     * {@see self::whatIsOutsideItsRange()} is.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatIsOutOfItsOwnList(Component $component): array
+    {
+        $couldBeWrong = [];
+
+        foreach (self::OUT_OF_ITS_OWN_LIST as $name => [$section, $because, $lists]) {
+            $couldBeWrong[] = [
+                self::aValueOutOfItsOwnList($component, $name, $lists[self::nameOf($component)] ?? null),
+                '/' . $name,
+                sprintf('%s (RFC 5545 §%s).', $because, $section),
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether any value a component carries under that name stands outside the
+     * list its kind of component gives.
+     *
+     * A kind with no list of its own asks nothing: the sections that give
+     * these lists also name the components their property may stand in, so a
+     * property outside them is already answered by {@see self::COMPONENTS}.
+     *
+     * @param list<string>|null $list
+     */
+    private static function aValueOutOfItsOwnList(
+        Component $component,
+        string $name,
+        ?array $list,
+    ): bool {
+        if ($list === null) {
+            return false;
+        }
+
+        foreach ($component->properties($name) as $property) {
+            if (!in_array(strtoupper($property->value()), $list, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether any `GEO` a component carries is no pair of floats.
+     *
+     * §3.8.1.6: "The value MUST be two SEMICOLON-separated FLOAT values", and
+     * `geovalue = float ";" float` says the same in the notation. Two halves,
+     * each one `float` by §3.3.7 — `(["+"] / "-") 1*DIGIT ["." 1*DIGIT]`,
+     * which {@see Real::decode()} reads.
+     *
+     * 📌 **The degrees this section describes are not a gate.** It says whole
+     * degrees of latitude "shall be represented by a two-digit decimal number
+     * ranging from 0 through 90" in lower case, where §2 lists this memo's key
+     * words in capitals and this very section writes MUST twice that way. The
+     * one exception it names is about a sign and not a bound: "One exception to
+     * this last convention is permitted", the convention being that "A point on
+     * the 180th meridian shall be assigned to the Western Hemisphere", and the
+     * exception admitting "+180 (180) degrees" instead. So a position outside
+     * those degrees is a position this library carries unchanged, which is what
+     * the MUST about precision asks of it: "Receiving applications MUST accept
+     * values of this precision and MAY truncate values of greater precision."
+     */
+    private static function aPositionThatIsNoPairOfFloats(Component $component): bool
+    {
+        foreach ($component->properties('GEO') as $property) {
+            $halves = explode(';', $property->value());
+
+            if (count($halves) !== 2) {
+                return true;
+            }
+
+            foreach ($halves as $half) {
+                try {
+                    Real::decode($half);
+                } catch (ParseError) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether any `DURATION` a component carries is no positive length of
+     * time.
+     *
+     * §3.8.2.5 writes it twice, once in prose — "This property specifies a
+     * positive duration of time" — and once in the notation, as a comment
+     * under the production: ";consisting of a positive duration of time". **An
+     * ABNF comment counts**, because §2 says so of this memo's own notation:
+     * "Comments with normative statements should be treated as such."
+     *
+     * 📌 **A trigger is not asked this**, although its default type is the
+     * same: §3.8.6.3 writes "Either a positive or negative duration may be
+     * specified for the 'TRIGGER' property", so the sign is the one thing the
+     * two properties do not share. See {@see self::aTriggerThatIsNoDuration()}.
+     */
+    private static function aLengthThatIsNoPositiveDuration(Component $component): bool
+    {
+        foreach ($component->properties('DURATION') as $property) {
+            try {
+                if (Duration::decode($property->value())->isNegative()) {
+                    return true;
+                }
+            } catch (ParseError) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether any `TRIGGER` under its default value type is no length of time.
+     *
+     * §3.8.6.3: "The default value type is DURATION. The value type can be set
+     * to a DATE-TIME value type, in which case the value MUST specify a
+     * UTC-formatted DATE-TIME value."
+     *
+     * **The grammar writes that as a fork**: `trigger = "TRIGGER" (trigrel /
+     * trigabs)`, where `trigrel` ends in `":" dur-value` and carries an
+     * OPTIONAL `VALUE=DURATION`, and `trigabs` ends in `":" date-time` and
+     * carries a REQUIRED `VALUE=DATE-TIME`. So a trigger that declares nothing
+     * stands on the first branch and its value is a length of time; one that
+     * declares `DATE-TIME` stands on the second, where
+     * {@see self::anAbsoluteTriggerThatIsNoUtcTime()} asks for the UTC form;
+     * and one that declares some third type stands on neither, which is that
+     * parameter's own grammar to answer (§3.2.20) and not this sentence —
+     * nothing here answers for it twice.
+     *
+     * Either sign is a trigger: see {@see self::aLengthThatIsNoPositiveDuration()}.
+     */
+    private static function aTriggerThatIsNoDuration(Component $component): bool
+    {
+        foreach ($component->properties('TRIGGER') as $property) {
+            if (self::typeOf($property, self::DURATION) !== self::DURATION) {
+                continue;
+            }
+
+            try {
+                Duration::decode($property->value());
+            } catch (ParseError) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * What {@see self::IN_RANGE} says of every number a component carries,
      * asked once per name however many values stand under it, as
      * {@see self::whatIsNoUtcTime()} is.
@@ -1761,10 +1985,16 @@ final class Validator
      * The value type a property declares: what its `VALUE` parameter says
      * (§3.2.20), read whatever its spelling because §3.1 has it that "property
      * parameter values are case-insensitive", and otherwise the default.
+     *
+     * **Which default is the caller's to name**, because the memo gives each
+     * property its own: §3.8.2.2's "The default value type is DATE-TIME." for
+     * the properties that carry a moment, which is the one asked for here
+     * where nobody says otherwise, and §3.8.6.3's "The default value type is
+     * DURATION." for a trigger.
      */
-    private static function typeOf(Property $property): string
+    private static function typeOf(Property $property, string $byDefault = self::DATE_TIME): string
     {
-        return strtoupper($property->parameter('VALUE')?->value() ?? self::DATE_TIME);
+        return strtoupper($property->parameter('VALUE')?->value() ?? $byDefault);
     }
 
     /**
