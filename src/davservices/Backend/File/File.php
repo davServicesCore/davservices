@@ -15,6 +15,8 @@ namespace DavServices\Backend\File;
 
 use DateTimeImmutable;
 use DavServices\Dav\IFile;
+use DavServices\VObject\Lexer;
+use DavServices\VObject\ParseError;
 use RuntimeException;
 
 /**
@@ -33,13 +35,22 @@ use RuntimeException;
  * read a recording into memory to hand it over would be deciding, on behalf of
  * every server built on it, how large a file may be.
  *
- * **The entity tag is read out of the file**, and that is the one place where
- * this store spends what it could have saved. Size and time of change are
+ * **The entity tag is read out of the file**, and that was the one place where
+ * this store spent what it could have saved. Size and time of change are
  * free, and a listing made of them opens nothing — but RFC 4918 §8.8 lets a
  * tag stand for one state of a URL and for no other, and that pair cannot
  * keep the promise for two writes inside one second. {@see self::etag()} has
  * the argument; what it costs is measured in
  * {@see \DavServices\Tests\Unit\Backend\File\ATagTwoStatesWouldShareTest}.
+ *
+ * **And since 29.12.2026 the media type is read out of it too**, where the
+ * name says `text/calendar`: RFC 5545 §8.1's registration asks for a
+ * `component` parameter naming what is in the body part, and a name on a disc
+ * cannot tell. {@see self::contentType()} has that argument. The two readings
+ * are the same bargain made twice — a file a person may edit is a file that
+ * has to be looked at — and both are spent in a listing as well as in a
+ * `GET`, because RFC 4918 §15.5 has `DAV:getcontenttype` carry "the
+ * Content-Type header value […] as it would be returned by a GET".
  */
 final class File implements IFile
 {
@@ -71,8 +82,8 @@ final class File implements IFile
      * asks for no parameter and lists only `version` as an optional one.
      */
     private const TYPES = [
-        'ics' => 'text/calendar; charset=utf-8',
-        'ifb' => 'text/calendar; charset=utf-8',
+        'ics' => self::CALENDAR,
+        'ifb' => self::CALENDAR,
         'vcf' => 'text/vcard',
         'txt' => 'text/plain',
         'html' => 'text/html',
@@ -88,6 +99,23 @@ final class File implements IFile
         'svg' => 'image/svg+xml',
         'zip' => 'application/zip',
     ];
+
+    /**
+     * The media type of RFC 5545 §8.1, with the charset §3.1.4 asks for.
+     *
+     * It is a constant rather than two strings in the table above because
+     * {@see self::contentType()} has to find it again: the `component`
+     * parameter below is this registration's and no other's.
+     */
+    private const CALENDAR = 'text/calendar; charset=utf-8';
+
+    /**
+     * The two lines that build the structure: §3.4 writes them around the
+ * object and §3.6 around each component in it.
+     */
+    private const BEGIN = 'BEGIN';
+
+    private const END = 'END';
 
     /**
      * @param string $location Where the file is on the disc
@@ -206,12 +234,116 @@ final class File implements IFile
      * own, so there is nothing else to go on — and there is always an answer,
      * because `application/octet-stream` is what "this server does not know"
      * is called.
+     *
+     * **A calendar body says which components are in it** since 29.12.2026,
+     * which RFC 5545 §8.1's registration asks of whoever sends one: "The
+     * 'component' parameter conveys the type of iCalendar calendar component
+     * within the body part. If the iCalendar object contains more than one
+     * calendar component type, then multiple component parameters MUST be
+     * specified." That is the one thing about this answer the name cannot
+     * tell, so the body is read — which is the second place this store
+     * spends what it could have saved, and spends it in the same coin as
+     * {@see self::etag()}: a file a person may edit is a file that has to be
+     * looked at rather than remembered.
+     *
+     * 📌 **Written for one type as well as for several**, the sentence before
+     * the MUST being what the parameter is for. A parameter that went out
+     * only above one type would make its absence mean two things at once.
      */
     public function contentType(): string
     {
         $extension = strtolower(pathinfo($this->name, PATHINFO_EXTENSION));
+        $type = self::TYPES[$extension] ?? 'application/octet-stream';
 
-        return self::TYPES[$extension] ?? 'application/octet-stream';
+        if ($type !== self::CALENDAR) {
+            return $type;
+        }
+
+        foreach ($this->componentsHeld() as $component) {
+            $type .= '; component=' . $component;
+        }
+
+        return $type;
+    }
+
+    /**
+     * The types of calendar component the body holds, in the order it names
+     * them, each once.
+     *
+     * **Only what stands where §3.6 lets a component stand**: that section's
+     * `component` production and §8.1's parameter grammar are the same seven
+     * names, so a `VALARM` of an event and the `STANDARD` of an observance are
+     * components of §3.6.6 and §3.6.5 that this parameter does not reach —
+     * which is what the depth below counts. One is the object §3.4 delimits,
+     * two are the components of its body.
+     *
+     * **Read through {@see Lexer} and not over the octets**, because §3.1
+     * lets a content line be folded anywhere and a `BEGIN` cut in half is
+     * still a `BEGIN`. The lexer reads a chunk at a time, so this keeps the
+     * promise the class is built on: nothing is read into a string.
+     *
+     * A body that is no iCalendar stream names nothing, and neither does one
+     * whose components stand outside an object: the parameter is a claim
+     * about what is in the body part, and this store makes none it cannot
+     * read. **One way out and one `fclose()`** — a `finally` would read as
+     * though a path could leave without it, and there is none.
+     *
+     * @return list<string>
+     */
+    private function componentsHeld(): array
+    {
+        $handle = @fopen($this->location, 'rb');
+
+        // A file that has gone away under the request: {@see self::get()}
+        // answers that with the `500` it is, and a type is owed to a `PROPFIND`
+        // that asked about a hundred other members as well.
+        if ($handle === false) {
+            return [];
+        }
+
+        $held = [];
+        $depth = 0;
+
+        try {
+            foreach ((new Lexer($handle))->lines() as $line) {
+                if (self::says($line->name(), self::END)) {
+                    --$depth;
+
+                    continue;
+                }
+
+                if (!self::says($line->name(), self::BEGIN)) {
+                    continue;
+                }
+
+                ++$depth;
+
+                $named = strtoupper($line->value());
+
+                // §3.1 makes the names case-insensitive and §8.1's grammar
+                // spells every one of them in capitals. A `BEGIN` naming
+                // nothing is no component either way.
+                if ($depth === 2 && $named !== '' && !in_array($named, $held, true)) {
+                    $held[] = $named;
+                }
+            }
+        } catch (ParseError) {
+            // However far the reading got: the parameter is a claim about the
+            // body part, and half a body part is not one.
+            $held = [];
+        }
+
+        fclose($handle);
+
+        return $held;
+    }
+
+    /**
+     * Whether a content line is one of the two that build the structure.
+     */
+    private static function says(string $name, string $structural): bool
+    {
+        return strcasecmp($name, $structural) === 0;
     }
 
     /**

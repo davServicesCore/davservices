@@ -109,6 +109,18 @@ final class FreeBusyQueryTest extends TestCase
      *
      * RFC 5545 §3.6 makes `PRODID` and `VERSION` mandatory in a `VCALENDAR`,
      * and §5.2.4 of RFC 4791 has this server keep version 2.0.
+     *
+     * **The type says which component is in it since 29.12.2026**, which RFC
+     * 5545 §8.1's registration asks of whoever sends a body of it: the
+     * `component` parameter "conveys the type of iCalendar calendar component
+     * within the body part". Here that is known without reading anything —
+     * this report writes the object itself, and §7.10's answer holds one
+     * `VFREEBUSY` and nothing else. 📌 **§7.10.1's example shows a bare
+     * `text/calendar` and does not settle it**, the same reading this file
+     * already makes of the `UID` that example leaves out; the duty is in the
+     * memo that registers the type. {@see
+     * \DavServices\Tests\Unit\Backend\File\ATypeTheHeaderNeverNamedTest} is
+     * where the stored half of it is argued.
      */
     public function testItAnswersWithOneFreeBusyComponentInAnICalendarObject(): void
     {
@@ -116,7 +128,10 @@ final class FreeBusyQueryTest extends TestCase
         $body = (string) $response->body();
 
         self::assertSame(200, $response->status());
-        self::assertSame('text/calendar; charset=utf-8', $response->headers()->first('Content-Type'));
+        self::assertSame(
+            'text/calendar; charset=utf-8; component=VFREEBUSY',
+            $response->headers()->first('Content-Type'),
+        );
         self::assertStringStartsWith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:", $body);
         self::assertStringEndsWith("END:VFREEBUSY\r\nEND:VCALENDAR\r\n", $body);
         self::assertSame(1, substr_count($body, 'BEGIN:VFREEBUSY'));

@@ -340,7 +340,9 @@ final class CalDavTest extends TestCase
      * what makes this report unlike every other one in the library — and the
      * events in this tree are moments rather than stretches, so what comes
      * back is the component with no `FREEBUSY` property that §7.10 makes a
-     * MUST where nothing was found.
+     * MUST where nothing was found — and, since 29.12.2026, a type naming
+     * that component, which RFC 5545 §8.1's registration asks of a body of
+     * this media type.
      */
     public function testRegisterAnswersTheFreeBusyReportTheMemoRequires(): void
     {
@@ -362,7 +364,10 @@ final class CalDavTest extends TestCase
         $body = (string) $response->body();
 
         self::assertSame(200, $response->status());
-        self::assertSame('text/calendar; charset=utf-8', $response->headers()->first('Content-Type'));
+        self::assertSame(
+            'text/calendar; charset=utf-8; component=VFREEBUSY',
+            $response->headers()->first('Content-Type'),
+        );
         self::assertStringContainsString("BEGIN:VFREEBUSY\r\n", $body);
         self::assertStringNotContainsString('FREEBUSY:', $body);
     }

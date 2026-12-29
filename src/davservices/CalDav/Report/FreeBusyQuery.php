@@ -77,6 +77,17 @@ use Generator;
  * the busy time of those resources comes to is {@see FreeBusy}; this class is
  * what finds them and writes the object around the component.
  *
+ * **The media type says more than that example does**, and both parameters
+ * come from the memo that registers it rather than from this one: RFC 5545
+ * §3.1.4 asks for the `charset` of a body in a MIME transport, and §8.1's
+ * registration for a `component` parameter naming "the type of iCalendar
+ * calendar component within the body part" — which here is
+ * {@see FreeBusy::KIND} and can be nothing else, this report writing the
+ * object itself. 📌 **§7.10.1's bare `Content-Type: text/calendar` does not
+ * settle it**, an example being no definition; it is the same reading
+ * {@see FreeBusy} already makes of the `UID` that example leaves out, where
+ * §3.6.4 of RFC 5545 makes the property REQUIRED.
+ *
  * **If nothing is found, the answer is still an answer**: "If no calendar
  * object resources are found to satisfy these conditions, a VFREEBUSY
  * component with no FREEBUSY property MUST be returned." A `404` would say the
@@ -354,7 +365,7 @@ final class FreeBusyQuery
         return (new Response(200, body: (new Serializer())->write(
             $this->objectAround($busy, $this->organizerOf($path, $node)),
         )))
-            ->withHeader('Content-Type', Limits::MEDIA_TYPE . '; charset=utf-8');
+            ->withHeader('Content-Type', Limits::MEDIA_TYPE . '; charset=utf-8; component=' . FreeBusy::KIND);
     }
 
     /**
