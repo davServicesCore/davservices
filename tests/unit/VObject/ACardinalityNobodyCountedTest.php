@@ -125,6 +125,13 @@ final class ACardinalityNobodyCountedTest extends TestCase
     /**
      * **A property the table gives `*` is not counted at all**, whatever a
      * card carries of it: "One or more instances per vCard MAY be present."
+     *
+     * 📌 **`MEMBER` stood here until 29.12.2026**, and had to go the
+     * day §6.6.5's own sentence was held: that property may be present only
+     * on a card whose `KIND` is `group`, so three of it on the plain card
+     * this case builds is a finding about the kind rather than the count.
+     * Its `*` is exercised in {@see AMemberNoKindAllowedTest} instead, on a
+     * card that is a group.
      */
     #[DataProvider('propertiesAllowedAnyNumberOfTimes')]
     public function testAPropertyOfTheOtherCardinalityIsNotCounted(string $name): void
@@ -146,7 +153,7 @@ final class ACardinalityNobodyCountedTest extends TestCase
         yield 'TITLE, §6.6.1' => ['TITLE'];
         yield 'NICKNAME, §6.2.3' => ['NICKNAME'];
         yield 'EMAIL, §6.4.2' => ['EMAIL'];
-        yield 'MEMBER, §6.6.5' => ['MEMBER'];
+        yield 'URL, §6.7.8' => ['URL'];
     }
 
     /**
