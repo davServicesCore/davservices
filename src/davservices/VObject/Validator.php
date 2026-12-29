@@ -567,10 +567,10 @@ final class Validator
      * **`kindGovernsMember` is RFC 6350 §6.6.5's one sentence**, and 4.0's
      * alone again: RFC 2426 defines neither `MEMBER` nor `KIND`, so it has
      * nothing to hold the one against the other. **`mapsPidSources` is
-     * §6.7.7's**, and 4.0's for the same reason — RFC 2426 has neither
-     * `CLIENTPIDMAP` nor `PID`.
+     * §6.7.7's and `placesPid` is §5.5's**, and 4.0's both for the same
+     * reason — RFC 2426 has neither `CLIENTPIDMAP` nor `PID`.
      *
-     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool, mapsPidSources: bool}>
+     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool, mapsPidSources: bool, placesPid: bool}>
      */
     private const CARDS = [
         '3.0' => [
@@ -579,6 +579,7 @@ final class Validator
             'countedBy' => [],
             'kindGovernsMember' => false,
             'mapsPidSources' => false,
+            'placesPid' => false,
         ],
         '4.0' => [
             'required' => [],
@@ -586,6 +587,7 @@ final class Validator
             'countedBy' => self::ONCE_AT_MOST,
             'kindGovernsMember' => true,
             'mapsPidSources' => true,
+            'placesPid' => true,
         ],
     ];
 
@@ -638,6 +640,11 @@ final class Validator
      * and the placement in one breath. `FN` is `1*`, which is a floor rather
      * than a ceiling, and is asked of every card in {@see self::MANDATORY}.
      *
+     * 📌 **§5.5 asks about `1` and `*1` in one breath**, and for that one
+     * question {@see self::ONE_INSTANCE_ONLY} is this list with `VERSION`
+     * put back: a property that must be there once and one that may be
+     * there once are alike in whether a `PID` can tell its instances apart.
+     *
      * @var array<string, string>
      */
     private const ONCE_AT_MOST = [
@@ -650,6 +657,29 @@ final class Validator
         'REV' => '6.7.4',
         'UID' => '6.7.6',
     ];
+
+    /**
+     * Every property a vCard may have only one instance of, and the section
+     * that says so.
+     *
+     * **This is {@see self::ONCE_AT_MOST} with `VERSION` put back.** §3.3's
+     * table gives two cardinalities that mean one instance — `1` for
+     * "Exactly one instance per vCard MUST be present" and `*1` for "Exactly
+     * one instance per vCard MAY be present" — and §5.5 asks about both at
+     * once: "It MUST NOT appear on properties that may have only one
+     * instance per vCard." A property that must be there once and one that
+     * may be there once are alike in the only thing that question turns on.
+     *
+     * 📌 **`BEGIN` and `END` have cardinality `1` as well and are still not
+     * here.** They are delimiters by the time a validator looks, and what
+     * can be held of them is held where they are read: a parameter on either
+     * of them is refused outright by {@see Reader::plainDelimiter()}, `PID`
+     * among the rest, so naming them here would be a second answer to a
+     * question already answered.
+     *
+     * @var array<string, string>
+     */
+    private const ONE_INSTANCE_ONLY = self::ONCE_AT_MOST + ['VERSION' => '6.7.9'];
 
     /**
      * The parameter that makes two content lines one logical property.
@@ -672,6 +702,7 @@ final class Validator
         'countedBy' => [],
         'kindGovernsMember' => false,
         'mapsPidSources' => false,
+        'placesPid' => false,
     ];
 
     /**
@@ -2402,6 +2433,10 @@ final class Validator
             $findings = [...$findings, ...self::memberOnlyInAGroup($card)];
         }
 
+        if ($rules['placesPid']) {
+            $findings = [...$findings, ...self::identifiersArePlaced($card)];
+        }
+
         if ($rules['mapsPidSources']) {
             $findings = [...$findings, ...self::pidSourcesAreMapped($card)];
         }
@@ -2516,6 +2551,145 @@ final class Validator
     }
 
     /**
+     * Where a `PID` stands, and what it says.
+     *
+     * **RFC 6350 §5.5 gives the parameter two rules and one permission.**
+     * The permission — "It MAY appear more than once in a given property" —
+     * asks nothing of anybody. The rules are "It MUST NOT appear on
+     * properties that may have only one instance per vCard" and "Its value
+     * is either a single small positive integer or a pair of small positive
+     * integers separated by a dot", which the section writes again as
+     * grammar: `pid-param = "PID=" pid-value *("," pid-value)` with
+     * `pid-value = 1*DIGIT ["." 1*DIGIT]`.
+     *
+     * 📌 **Which properties "may have only one instance" is a cardinality,
+     * not a list.** §5.5 names none of them; §3.3's table names the two
+     * cardinalities that mean one, and {@see self::ONE_INSTANCE_ONLY} holds
+     * what the sections then give.
+     *
+     * 📌 **`CLIENTPIDMAP` is not among them**, its cardinality being `*`.
+     * What keeps a `PID` off that property is §6.7.7's own special
+     * exception, asked in {@see self::pidSourcesAreMapped()}, so this rule
+     * says nothing about it and the fault is reported once.
+     *
+     * @return list<Finding>
+     */
+    private static function identifiersArePlaced(Component $card): array
+    {
+        $findings = [];
+
+        foreach ($card->properties() as $property) {
+            $pid = $property->parameter('PID');
+
+            if ($pid === null) {
+                continue;
+            }
+
+            $where = $card->name() . '/' . $property->name() . ';PID';
+            $section = self::oneInstanceOnly($property->name());
+
+            if ($section !== null) {
+                $findings[] = new Finding(
+                    Severity::Error,
+                    $where,
+                    sprintf(
+                        'A PID tells one instance of a property from another (RFC 6350 §5.5), '
+                            . 'and a vCard may have only one %s (§%s).',
+                        $property->name(),
+                        $section,
+                    ),
+                );
+            }
+
+            $findings = [...$findings, ...self::identifiersIn($pid, $where)];
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Every value of one `PID`, against the shape §5.5 gives a `pid-value`.
+     *
+     * 📌 **Only the first field is asked here.** A `pid-value` has two and
+     * §6.7.7 answers for the second, which it defines — "the source
+     * identifier is the second field in a PID parameter instance" — and
+     * holds to the same strictly positive integer in
+     * {@see self::sourcesWithNoMap()}. Asking both halves in both places
+     * would report one fault twice, and a list of findings that says a thing
+     * twice is worth less than one that says it once.
+     *
+     * 📌 **A `PID` with no value at all is one fault, not none.** §5.5's
+     * grammar asks for one value before it allows any more —
+     * `"PID=" pid-value *("," pid-value)` — and a parameter written bare, as
+     * {@see Parameter} keeps it for vCard 2.1's sake, says nothing about
+     * which instance it means.
+     *
+     * 📌 **"Small" is not held, and cannot be.** §5.5 asks for "a single
+     * small positive integer", and §6.7.7 calls its own first field "a small
+     * integer", but neither names a bound and the grammar both sections
+     * write is `1*DIGIT` with no length in it. A refusal needs a number to
+     * refuse at, and inventing one would refuse a card this memo admits.
+     * The word reads as advice to whoever writes a `PID` rather than a rule
+     * for whoever reads one.
+     *
+     * @return list<Finding>
+     */
+    private static function identifiersIn(Parameter $pid, string $where): array
+    {
+        if ($pid->values() === []) {
+            return [new Finding(
+                Severity::Error,
+                $where,
+                'A PID carries at least one value (RFC 6350 §5.5), and this one carries none.',
+            )];
+        }
+
+        $findings = [];
+
+        foreach ($pid->values() as $value) {
+            $dot = strpos($value, '.');
+            $instance = $dot === false ? $value : substr($value, 0, $dot);
+
+            if (self::anIdentifier($instance) !== null) {
+                continue;
+            }
+
+            $findings[] = new Finding(
+                Severity::Error,
+                $where,
+                sprintf(
+                    'A PID value is a strictly positive integer, with a source identifier after '
+                        . 'a dot where there is one (RFC 6350 §5.5), and this one is "%s".',
+                    $value,
+                ),
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * The section giving a property its one instance, or null where a vCard
+     * may have more than one of it.
+     *
+     * **The name is matched whatever its spelling**, RFC 6350 §3.3: "Property
+     * names and parameter names are case-insensitive (e.g., the property name
+     * 'fn' is the same as 'FN' and 'Fn')."
+     *
+     * @return string|null The section of RFC 6350, without the `§`
+     */
+    private static function oneInstanceOnly(string $name): ?string
+    {
+        foreach (self::ONE_INSTANCE_ONLY as $once => $section) {
+            if (strcasecmp($once, $name) === 0) {
+                return $section;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The maps a card carries, and the identifiers that need one.
      *
      * **RFC 6350 §6.7.7 gives `CLIENTPIDMAP` a shape and three rules.** The
@@ -2540,10 +2714,10 @@ final class Validator
      * business. What is asked is that the field is there — an empty string
      * is no URI under any reading, and that much needs no parser.
      *
-     * 📌 **§5.5's own rules are not asked here**, and neither is the shape
-     * of a `PID` value as a whole. Where a `PID` may appear at all is that
-     * section's, and a chunk of its own; what is asked here is only what
-     * §6.7.7 says about the identifier it maps.
+     * 📌 **§5.5's own rules are not asked here.** Where a `PID` may appear
+     * at all, and what the first field of its value may say, are that
+     * section's and {@see self::identifiersArePlaced()}'s; what is asked
+     * here is only what §6.7.7 says about the identifier it maps.
      *
      * @return list<Finding>
      */
@@ -2666,6 +2840,14 @@ final class Validator
      * "PID source identifiers MUST be strictly positive. Zero is not
      * allowed." Everything else that is not `1*DIGIT` fails the same way,
      * and for the same reason — what is not a number is not a positive one.
+     *
+     * **Both fields of a `pid-value` are read through here**, the second by
+     * {@see self::sourcesWithNoMap()} on the sentence above and the first by
+     * {@see self::identifiersIn()} on §5.5's own: "Its value is either a
+     * single small positive integer or a pair of small positive integers
+     * separated by a dot." Two sections, one answer — and §6.7.7's first
+     * field, "a small integer corresponding to the second field of a PID
+     * parameter instance", reads the same way again.
      */
     private static function anIdentifier(string $written): ?int
     {
