@@ -16,6 +16,7 @@ namespace DavServices\VObject;
 use DateTimeImmutable;
 use DateTimeZone;
 use DavServices\VObject\Recur\ExpandedSet;
+use DavServices\VObject\Recur\Rule;
 use DavServices\VObject\Recur\TooManyIterations;
 use DavServices\VObject\Recur\Zone;
 use DavServices\VObject\TimeZone\Zones;
@@ -458,6 +459,17 @@ final class Validator
         'RDATE' => ['3.8.5.2', [self::DATE_TIME, self::DATE, self::PERIOD]],
         'RECURRENCE-ID' => ['3.8.4.4', [self::DATE_TIME, self::DATE]],
     ];
+
+    /**
+     * The two properties whose value is a `RECUR` (§3.3.10).
+     *
+     * §3.8.5.3 gives `RRULE` that type, and `EXRULE` had it until §A.3
+     * withdrew the property — R-RRULE-02 reads one where it is found, so its
+     * value is a value this library acts on and §3.3.10 governs.
+     *
+     * @var list<string>
+     */
+    private const IN_THE_RECUR_GRAMMAR = ['RRULE', 'EXRULE'];
 
     /**
      * §3.3.6: `dur-day = 1*DIGIT "D"` and `dur-week = 1*DIGIT "W"`, the two
@@ -987,6 +999,7 @@ final class Validator
             ],
             ...self::whatIsNoUtcTime($component),
             ...self::whatMatchesNoType($component),
+            ...self::whatIsNoRecurrenceRule($component),
             ...self::whatIsOutsideItsRange($component),
             ...self::whatIsOutOfItsOwnList($component),
             ...self::whatCarriesAZoneItMayNot($component),
@@ -1312,6 +1325,75 @@ final class Validator
         }
 
         return $couldBeWrong;
+    }
+
+    /**
+     * What stands under a name whose value type is `RECUR` and is in no form
+     * §3.3.10's grammar admits.
+     *
+     * **`recur` is closed on both sides.** `freq` is seven words and
+     * `recur-rule-part` fourteen productions, and the comments inside that
+     * grammar carry the rest — "The FREQ rule part is REQUIRED, but MUST NOT
+     * occur more than once", the two that may not stand together, which
+     * `BYxxx` part suits which frequency — which §2 makes normative in as many
+     * words: "Comments with normative statements should be treated as such."
+     *
+     * 📌 **Asked through {@see Rule::decode()} rather than through a grammar
+     * of its own.** That reader answers every sentence of the section already,
+     * and a grammar written twice is a grammar that drifts. What this rule
+     * adds is the asking: until 29.12.2026 nothing read a `RECUR` value where
+     * the object is written, so `RRULE:FREQ=NEVER` was valid calendar data to
+     * a server whose own reader refuses it — which RFC 4791 §5.3.2.1 does not
+     * admit, a PUT owing "valid data for the media type being specified (i.e.,
+     * MUST contain valid iCalendar data)".
+     *
+     * 📌 **One finding for a property, not one for each sentence it breaks.**
+     * The reader stops at the first thing it cannot read, and a finding says
+     * where to look rather than carrying that reader's own words.
+     *
+     * 📌 **A parameter is not part of the value.** §A.3 takes the `x-name`
+     * rule part away and names where it may go instead — "x-param can be used
+     * on RECUR value type properties instead" — so a property carrying one is
+     * asked about its value alone.
+     *
+     * @return list<array{bool, string, string}>
+     */
+    private static function whatIsNoRecurrenceRule(Component $component): array
+    {
+        $couldBeWrong = [];
+
+        foreach (self::IN_THE_RECUR_GRAMMAR as $name) {
+            $couldBeWrong[] = [
+                self::aRuleTheGrammarDoesNotAdmit($component, $name),
+                '/' . $name,
+                sprintf('Every %s value matches the RECUR grammar (RFC 5545 §3.3.10).', $name),
+            ];
+        }
+
+        return $couldBeWrong;
+    }
+
+    /**
+     * Whether any value a component carries under that name is in no form
+     * §3.3.10's grammar gives.
+     *
+     * **Every one of them is asked.** §3.8.5.3 has the property "SHOULD NOT
+     * occur more than once" and §3.6.5's `tzprop` says the same of an
+     * observance's, which is advice to whoever writes one and no licence to
+     * pass over a second — the reading {@see ExpandedSet} already makes of the
+     * plural in §3.8.5.1's paragraph.
+     */
+    private static function aRuleTheGrammarDoesNotAdmit(Component $component, string $name): bool
+    {
+        foreach ($component->properties($name) as $property) {
+            try {
+                Rule::decode($property->value());
+            } catch (ParseError) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
