@@ -107,8 +107,9 @@ use InvalidArgumentException;
  * would act on first is §5.3.2's `POST`. A server announcing the token over
  * two readable properties would have a client offer sharing and then be told
  * the method is not allowed — worse than silence, because §5.1 is how a client
- * decides whether to offer it at all. {@see CalDav} withholds
- * `calendar-access` on the same ground and for a smaller gap.
+ * decides whether to offer it at all. {@see CalDav} held `calendar-access`
+ * back on the same ground until the audit RFC 4791 §5.1 asks for had been
+ * taken, which was 29.12.2026.
  *
  * **No `CS:organizer`** inside `CS:invite`. §5.2.2 asks for it "on calendar
  * collection resources **of the sharees**", and those copies arrive with

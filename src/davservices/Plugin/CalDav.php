@@ -29,6 +29,7 @@ use DavServices\Dav\Event\BeforeCreateCollection;
 use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeWriteContent;
+use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\ICollection;
@@ -136,13 +137,13 @@ use DavServices\Xml\Element;
  * from {@see Collations} rather than written out a second time, so what is
  * advertised and what is honoured cannot drift apart.
  *
- * ## And the compliance class, still not announced
+ * ## And the compliance class, announced since 29.12.2026
  *
  * §5.1 makes `calendar-access` a promise that "the server supports all MUST
  * level requirements specified in this document". **All three of this memo's
- * reports are now answered** — "Support for the CALDAV:calendar-query REPORT
- * is REQUIRED" (§7.8), and §7.9 and §7.10 say the same of
- * `calendar-multiget` and `free-busy-query`.
+ * reports are answered** — "Support for the CALDAV:calendar-query REPORT is
+ * REQUIRED" (§7.8), and §7.9 and §7.10 say the same of `calendar-multiget`
+ * and `free-busy-query`.
  *
  * **§6.1.1 is kept since 25.12.2026**: {@see self::FREE_BUSY} now controls
  * "which calendar collections, regular collections, and calendar object
@@ -152,11 +153,26 @@ use DavServices\Xml\Element;
  * | DAV:read or CALDAV:read-free-busy"), and once so that the walk over the
  * members is asked for it rather than for `DAV:read`.
  *
- * **The field is still not named**, because §5.1's second sentence makes it a
- * claim about every MUST of this memo and this server does not keep them all:
- * the conformance matrix carries what is left. 📌 **Announcing it for the
- * MUSTs that are kept was rejected** — a client that reads the field stops
- * asking, so a field that means "most of it" means nothing.
+ * **The field was withheld until the audit its second sentence asks for was
+ * taken.** On `ed06986` the memo's own text carries **173 sentences with a
+ * MUST-level key word over 54 sections**, every one of those sections has a
+ * row in `docs/rfc-compliance.md`, and all of them stand on ✔ but §5.1 itself
+ * and four whose duty somebody else carries: §1.1 (RFC 2119's key words),
+ * §3.1 and §8.6 (sentences to clients) and §5.3 (prose pointing at its own
+ * subsections). 📌 **Announcing it for the MUSTs that are kept stayed
+ * rejected to the end** — a client that reads the field stops asking, so a
+ * field that means "most of it" means nothing, and what went out is the field
+ * with the audit behind it. One of those rows was ✔ over a narrower
+ * question than its own text: §5.3.2.1 asked every part of a submitted
+ * object but the value of a `RRULE`, so the field waited for the commit that
+ * closed that hole rather than going out on the tree the audit was read from.
+ *
+ * 📌 **The transport is the deployment's.** §2's seven MUSTs include "MUST
+ * support transport over TLS", which no library is in a position to keep or
+ * break: this one is handed a request and hands back an answer. The same
+ * reading already carries RFC 6352 §3's secure transport and the `addressbook`
+ * field {@see CardDav} announces, so this one goes out on that ground rather
+ * than on a new one.
  */
 final class CalDav
 {
@@ -188,6 +204,20 @@ final class CalDav
      * that carries it to whoever decides which members may be named.
      */
     public const FREE_BUSY = '{' . self::NS . '}read-free-busy';
+
+    /**
+     * The compliance class of §5.1, and everything the word promises.
+     *
+     * > A value of "calendar-access" in the DAV response header MUST indicate
+     * > that the server supports all MUST level requirements specified in this
+     * > document.
+     *
+     * What stands behind it is the audit this class's own prose records, and
+     * `docs/rfc-compliance.md` is where it is kept up: a row of this memo that
+     * went back to ⚠ would make the field a false statement, so the field and
+     * that table are one claim in two places.
+     */
+    public const COMPLIANCE = 'calendar-access';
 
     /**
      * The method §5.3.1 defines, spelled as a client has to spell it: RFC 9110
@@ -306,6 +336,7 @@ final class CalDav
         $events = $this->server->events();
 
         $events->on(AfterMethod::class, $this->sayTheAnswerIsNotToBeCached(...));
+        $events->on(OptionsRequested::class, $this->announce(...));
         $events->on(PropertiesRequested::class, $this->describe(...));
         $events->on(PropertiesChanging::class, $this->guardChangingProperties(...));
         $events->on(BeforeCreateCollection::class, $this->refuseNesting(...));
@@ -315,6 +346,25 @@ final class CalDav
         $events->on(BeforeWriteContent::class, $this->validateTheObject(...));
 
         $this->answerTheReportsItOwes($report);
+    }
+
+    /**
+     * Names §5.1's field, on every resource of a server with this plugin.
+     *
+     * 📌 **The sentence is a floor and not a ceiling.** It asks for the field
+     * "on any resource that supports any calendar properties, reports, method,
+     * or privilege", and a server with CalDAV switched on answers the three
+     * reports of §7 and the `MKCALENDAR` method of §5.3.1 wherever a
+     * collection may be made. §5.1.1's own example asks `OPTIONS` of a
+     * calendar **home** rather than of a calendar, so even the memo's example
+     * names a resource that is no calendar collection — and
+     * {@see \DavServices\Dav\Event\OptionsRequested} carries the other half
+     * of the reading: a class named by a plugin that is registered is a
+     * promise the server can keep.
+     */
+    public function announce(OptionsRequested $event): void
+    {
+        $event->addCompliance(self::COMPLIANCE);
     }
 
     /**
