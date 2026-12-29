@@ -74,11 +74,16 @@ use PHPUnit\Framework\TestCase;
  * span more than one date (i.e., "DTEND" property value is set to a calendar
  * date after the "DTSTART" property value)".
  *
- * 📌 **Two values in different zones are not compared.** Where one names
- * `Europe/Berlin` and the other `America/New_York`, which is the later needs a
- * table of zones, and §3.2.19's row carries that question: nothing here
- * guesses one. The comparison is made where the written values settle it — two
- * dates, two UTC values, two floating values, or two naming the same zone.
+ * 📌 **Two values in different zones are compared as the moments they
+ * name.** "Later in time" is a moment and not a wall clock, and §3.2.19 puts
+ * the parameter that turns one into the other on each property for itself — it
+ * names the `VTIMEZONE` "to be used when evaluating the time portion of the
+ * property". So one bound in `Europe/Berlin` and the other in
+ * `America/New_York` are read in their own zones and then held against each
+ * other; where the written values settle it on their own — two dates, two UTC
+ * values, two floating values, or two naming the same zone — no zone is asked
+ * at all. {@see AnEndThatNamedAnotherZoneTest} is where that is read out,
+ * including the four answers that are no moment.
  */
 #[CoversClass(Validator::class)]
 final class ATypeThatDidNotMatchTest extends TestCase
@@ -512,17 +517,28 @@ final class ATypeThatDidNotMatchTest extends TestCase
     }
 
     /**
-     * 📌 **Two zones are not compared.** Both values are a date with local time
-     * and a zone reference, so the two sentences about the type and the form
-     * are satisfied; which of them is later depends on a table of zones, and
-     * §3.2.19's row carries that question. Nothing here guesses it.
+     * 📌 **Two zones are compared through the zones themselves.** Both
+     * values are a date with local time and a zone reference, so the two
+     * sentences about the type and the form are satisfied — and the third one
+     * is about moments: 18:00 in Berlin on that day is 17:00 UTC and 08:00 in
+     * New York is 13:00 UTC, so this event ends four hours before it begins.
+     *
+     * Green before 29.12.2026 because the two were not compared at all; the
+     * reading of a zone is what makes the sentence reach them.
      */
-    public function testTwoValuesInDifferentZonesAreNotCompared(): void
+    public function testTwoValuesInDifferentZonesAreComparedAsMoments(): void
     {
-        self::assertSame([], $this->findingsIn(self::event([
-            self::zoned('DTSTART', '20260301T180000'),
-            self::zoned('DTEND', '20260301T080000', 'America/New_York'),
-        ])));
+        self::assertContains(
+            [
+                Severity::Error,
+                'VCALENDAR/VEVENT/DTEND',
+                'A DTEND is later in time than its DTSTART (RFC 5545 §3.8.2.2).',
+            ],
+            $this->findingsIn(self::event([
+                self::zoned('DTSTART', '20260301T180000'),
+                self::zoned('DTEND', '20260301T080000', 'America/New_York'),
+            ])),
+        );
     }
 
     /**
