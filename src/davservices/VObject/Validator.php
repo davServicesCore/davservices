@@ -15,6 +15,8 @@ namespace DavServices\VObject;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use DavServices\VObject\Recur\ExpandedSet;
+use DavServices\VObject\Recur\TooManyIterations;
 use DavServices\VObject\Recur\Zone;
 use DavServices\VObject\TimeZone\Zones;
 use DavServices\VObject\Value\Date;
@@ -1954,12 +1956,11 @@ final class Validator
      * > "DTSTART" property contained within the recurring component is
      * > specified as a date with local time.
      *
-     * **The third sentence of that section is not asked here**: "If the value
-     * of the "DTSTART" property is a DATE type value, then the value MUST be
-     * the calendar date for the recurrence instance." That one asks which
-     * days the series generates, which is
-     * {@see \DavServices\VObject\Recur\ObjectSet}'s answer and needs the
-     * rule expanded rather than the file read.
+     * **And the third sentence is asked where that start is a `DATE`**: "If
+     * the value of the 'DTSTART' property is a DATE type value, then the value
+     * MUST be the calendar date for the recurrence instance."
+     * {@see self::namesNoDayOfTheSeries()} is where the series is expanded to
+     * find out, and the condition in front of it is the sentence's own.
      *
      * @return list<array{bool, string, string}>
      */
@@ -1973,9 +1974,10 @@ final class Validator
             return [];
         }
 
-        $start = self::theStartOfTheSeriesOf($component, $within);
+        $series = self::theSeriesOf($component, $within);
+        $start = $series?->property('DTSTART');
 
-        if ($start === null) {
+        if ($series === null || $start === null) {
             return [];
         }
 
@@ -1991,12 +1993,86 @@ final class Validator
                 'A RECURRENCE-ID is a date with local time if and only if the DTSTART it identifies is '
                 . '(RFC 5545 §3.8.4.4).',
             ],
+            [
+                self::typeOf($start) === self::DATE && self::namesNoDayOfTheSeries($series, $identifier),
+                '/RECURRENCE-ID',
+                'A RECURRENCE-ID on a series of dates is the calendar date of one of its instances '
+                . '(RFC 5545 §3.8.4.4).',
+            ],
         ];
     }
 
     /**
-     * The `DTSTART` of the component this one is an instance of: the one
-     * beside it carrying the same `UID` and no identifier of its own.
+     * Whether an identifier names a day its series never had, which is what
+     * §3.8.4.4's third sentence asks of the value where the series is counted
+     * in days.
+     *
+     * **The sentence says which day, not which form.** A reading that takes it
+     * for *a* calendar date makes it repeat what the `Value Type` paragraph
+     * has already said, and the memo's own next sentence stands in parallel —
+     * "The DATE-TIME value is set to the time when the original recurrence
+     * instance would occur" — each of the two naming which moment the value is
+     * for one of the two value types. The Purpose paragraph says it a third
+     * time: "The property value is the original value of the 'DTSTART'
+     * property of the recurrence instance."
+     *
+     * **So the recurrence set is walked**, which is §3.8.5.1's paragraph and
+     * {@see ExpandedSet}'s answer: the start, the rules and the `RDATE`s
+     * gathered, and the `EXDATE`s taken out again. The set arrives in order,
+     * so the first instance standing on the day asked about or past it
+     * settles the question — what the walk costs is the instances before that
+     * day, and a day before the first of them costs one.
+     *
+     * **And the day of an instance is the day it is written on**, whatever
+     * type it was written in: an `RDATE` may name a moment where the series'
+     * own start names a day, and the sentence asks for "the calendar date for
+     * the recurrence instance" rather than for its own writing of it.
+     *
+     * 📌 **The condition is on the series' start and not on the identifier.**
+     * The sentence names one value type and it is the `DTSTART`'s, so a
+     * `RECURRENCE-ID:20261217` that forgot its `VALUE=DATE` is asked which day
+     * it names as well — it is a calendar date in writing, whatever it
+     * declares, and the three sentences such a value breaks about its form are
+     * reported beside this one. Where its day is one the series has, this
+     * sentence says nothing of it.
+     *
+     * 📌 **And nothing is said where the set cannot be had.** A value in no
+     * form at all is the grammar's finding, a rule in none is §3.3.10's, and
+     * a rule that does not go with its start has a set §3.8.5.3 calls
+     * "undefined" — there is no day to be missing from any of the three.
+     * R-CAL-08's hard limit is the fourth: a walk stopped short of the day has
+     * seen nothing to report.
+     */
+    private static function namesNoDayOfTheSeries(Component $series, Property $identifier): bool
+    {
+        try {
+            $day = Date::decode($identifier->value())->encode();
+        } catch (ParseError) {
+            return false;
+        }
+
+        try {
+            foreach (ExpandedSet::of($series)->instances() as $instance) {
+                // A written value begins with the calendar date it is on,
+                // §3.3.5's grammar being `date-time  = date "T" time`.
+                $reached = substr($instance->encode(), 0, 8);
+
+                // The set arrives in order, so the first instance standing on
+                // the day or past it settles the question.
+                if ($reached >= $day) {
+                    return $reached !== $day;
+                }
+            }
+        } catch (ParseError | TooManyIterations) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * The component this one is an instance of: the one beside it carrying the
+     * same `UID` and no identifier of its own.
      *
      * RFC 4791 §4.1 gives the two words — a "master" recurring component
      * "does not contain any RECURRENCE-ID property" where an overridden
@@ -2009,7 +2085,7 @@ final class Validator
      * `UID` is §3.6.1's finding, and reading every component without one as
      * an instance of every other would make a second fault out of the first.
      */
-    private static function theStartOfTheSeriesOf(Component $component, Component $within): ?Property
+    private static function theSeriesOf(Component $component, Component $within): ?Component
     {
         $uid = $component->property('UID')?->value();
 
@@ -2019,7 +2095,7 @@ final class Validator
 
         foreach ($within->components() as $beside) {
             if ($beside->property('UID')?->value() === $uid && $beside->property('RECURRENCE-ID') === null) {
-                return $beside->property('DTSTART');
+                return $beside;
             }
         }
 
