@@ -240,22 +240,21 @@ final class CalDavTest extends TestCase
     }
 
     /**
-     * **The `DAV` header says nothing about CalDAV yet**, and that is the
-     * decision this test records: §5.1 makes `calendar-access` a promise that
-     * "the server supports all MUST level requirements specified in this
-     * document".
+     * **The `DAV` header says CalDAV since 29.12.2026**, where this case held
+     * the opposite from the first day of this library: §5.1 makes
+     * `calendar-access` a promise that "the server supports all MUST level
+     * requirements specified in this document", and the field went out when
+     * the audit that sentence asks for had been taken — 173 MUST-level
+     * sentences over 54 sections, every section answered. P3-43 and
+     * {@see ATokenNobodyAnnouncedTest} carry the whole of it.
      *
-     * All three REQUIRED reports are now answered. What is still missing is
-     * §6.1.1: "Servers MUST support this privilege on all calendar
-     * collections, regular collections, and calendar object resources", and
-     * `CALDAV:read-free-busy` does not yet control what that section says it
-     * controls — a principal holding it and not `DAV:read` is refused the very
-     * report it exists for, {@see \DavServices\Plugin\Acl} asking every
-     * `REPORT` for `DAV:read` before a body is read. That is over-restrictive
-     * rather than leaky, and announcing the class over it would tell a client
-     * something untrue.
+     * **The reason this case gave had lapsed four days before it changed.**
+     * It named §6.1.1 as what was missing, and `CALDAV:read-free-busy` has
+     * controlled "which calendar collections, regular collections, and
+     * calendar object resources are examined" since 25.12.2026 — a case may
+     * hold a decision, and the decision's reason has to be read again with it.
      */
-    public function testItDoesNotYetAnnounceCalendarAccess(): void
+    public function testItAnnouncesCalendarAccess(): void
     {
         $server = $this->server();
         $server->onMethod('OPTIONS', (new Options($server))(...));
@@ -264,7 +263,7 @@ final class CalDavTest extends TestCase
 
         $response = $server->handle(new Request('OPTIONS', '/calendars'));
 
-        self::assertStringNotContainsString('calendar-access', $response->headers()->first('DAV') ?? '');
+        self::assertStringContainsString('calendar-access', $response->headers()->first('DAV') ?? '');
     }
 
     /**
@@ -341,7 +340,9 @@ final class CalDavTest extends TestCase
      * what makes this report unlike every other one in the library — and the
      * events in this tree are moments rather than stretches, so what comes
      * back is the component with no `FREEBUSY` property that §7.10 makes a
-     * MUST where nothing was found.
+     * MUST where nothing was found — and, since 29.12.2026, a type naming
+     * that component, which RFC 5545 §8.1's registration asks of a body of
+     * this media type.
      */
     public function testRegisterAnswersTheFreeBusyReportTheMemoRequires(): void
     {
@@ -363,7 +364,10 @@ final class CalDavTest extends TestCase
         $body = (string) $response->body();
 
         self::assertSame(200, $response->status());
-        self::assertSame('text/calendar; charset=utf-8', $response->headers()->first('Content-Type'));
+        self::assertSame(
+            'text/calendar; charset=utf-8; component=VFREEBUSY',
+            $response->headers()->first('Content-Type'),
+        );
         self::assertStringContainsString("BEGIN:VFREEBUSY\r\n", $body);
         self::assertStringNotContainsString('FREEBUSY:', $body);
     }

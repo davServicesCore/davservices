@@ -75,21 +75,18 @@ use PHPUnit\Framework\TestCase;
  * one. A server that invented the duty would be charting a sentence nobody
  * wrote.
  *
- * ⚠ **The other half of §8.1 stays open, and this file says so rather than
- * claiming it.** Of `component` the registration writes: "If the iCalendar
- * object contains more than one calendar component type, then multiple
- * component parameters MUST be specified." A stored object that carries a
- * `VEVENT` and the `VTIMEZONE` its `TZID` needs holds two of the types that
- * parameter names, so the condition is met and the consequent is a
- * MUST — read in parallel with `method`, which the same registration also
- * lists as optional and then requires under a condition of its own.
- * 📌 **The reading that it binds only the plurality of a parameter somebody
- * gives is rejected at the text**: "multiple component parameters MUST be
- * specified" says they must be specified, and a registration that meant to
- * leave presence alone would have nothing to say about it. What keeping it
- * costs is a parse of the body on every `GET`, which is a question of its own
- * and not this chunk's; {@see testNoComponentParameterIsWrittenYet()} pins
- * what the library does today.
+ * 🚀 **The other half of §8.1 was closed two days later**, on 29.12.2026, and
+ * the reading this file wrote down is the one it was closed on: of `component`
+ * the registration writes "If the iCalendar object contains more than one
+ * calendar component type, then multiple component parameters MUST be
+ * specified", and the object below carries two of the types that parameter
+ * names. 📌 **The reading that it binds only the plurality of a parameter
+ * somebody gives stayed rejected at the text**: "multiple component parameters
+ * MUST be specified" says they must be specified, and a registration that
+ * meant to leave presence alone would have nothing to say about it. What it
+ * costs is the read of the body this backend already makes for an entity tag;
+ * {@see ATypeTheHeaderNeverNamedTest} carries the whole of it, and the cases
+ * here keep to the charset.
  */
 #[CoversClass(File::class)]
 final class ACharsetThatNeverTravelledTest extends TestCase
@@ -128,7 +125,7 @@ final class ACharsetThatNeverTravelledTest extends TestCase
     #[DataProvider('calendarNames')]
     public function testACalendarObjectSaysWhichCharsetItIsIn(string $name): void
     {
-        self::assertSame(self::CALENDAR, $this->fileCalled($name)->contentType());
+        self::assertStringStartsWith(self::CALENDAR, $this->fileCalled($name)->contentType());
     }
 
     /**
@@ -151,7 +148,7 @@ final class ACharsetThatNeverTravelledTest extends TestCase
         $answer = (new Get($server))(new Request('GET', '/work.ics'));
 
         self::assertSame(200, $answer->status());
-        self::assertSame(self::CALENDAR, $answer->headers()->first('Content-Type'));
+        self::assertStringStartsWith(self::CALENDAR, $answer->headers()->first('Content-Type') ?? '');
     }
 
     /**
@@ -173,7 +170,7 @@ final class ACharsetThatNeverTravelledTest extends TestCase
             ),
         ))->body();
 
-        self::assertStringContainsString('<d:getcontenttype>' . self::CALENDAR . '</d:getcontenttype>', $answer);
+        self::assertStringContainsString('<d:getcontenttype>' . self::CALENDAR . ';', $answer);
     }
 
     /**
@@ -199,14 +196,19 @@ final class ACharsetThatNeverTravelledTest extends TestCase
     }
 
     /**
-     * ⚠ **And no `component` parameter is written yet**, though this object
-     * holds two of the types that parameter names — a `VEVENT` and the
-     * `VTIMEZONE` its `TZID` needs. The case says what the library does today
-     * rather than what §8.1 asks for, and the row for §8.1 keeps the gap.
+     * 🚀 **And the `component` parameter follows it since 29.12.2026**, where
+     * this case held the opposite for two days: the object holds two of the
+     * types that parameter names — a `VEVENT` and the `VTIMEZONE` its `TZID`
+     * needs — so §8.1's condition is met by the very body under test.
+     * {@see ATypeTheHeaderNeverNamedTest} is where that half is argued; this
+     * case only says the two parameters travel together.
      */
-    public function testNoComponentParameterIsWrittenYet(): void
+    public function testTheComponentParameterFollowsTheCharset(): void
     {
-        self::assertStringNotContainsString('component', $this->fileCalled('work.ics')->contentType());
+        self::assertSame(
+            self::CALENDAR . '; component=VTIMEZONE; component=VEVENT',
+            $this->fileCalled('work.ics')->contentType(),
+        );
     }
 
     /**
