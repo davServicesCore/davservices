@@ -160,6 +160,14 @@ final class AuthorisationBeforeTheRoomIsMadeTest extends TestCase
     /**
      * **The "not".** Whoever may take it out of that collection overwrites it
      * as before, and §9.8.4's `204` is what comes back.
+     *
+     * 📌 **The grant grew on 29.12.2026**, and what it gained is why: RFC
+     * 3744's normative Appendix B asks `DAV:write-content` and
+     * `DAV:write-properties` on a destination a `COPY` lands on where one is
+     * already there, and until that day this server asked for neither. So
+     * this case was green on the strength of the gap
+     * ({@see ACopyNoPrivilegeStoppedTest}) rather than on the rule it is
+     * about, which is the `unbind` the room is made with.
      */
     public function testWhoeverMayRemoveItOverwritesItAsBefore(): void
     {
@@ -167,6 +175,7 @@ final class AuthorisationBeforeTheRoomIsMadeTest extends TestCase
             ->server(granted: [self::ALICE => [
                 'work.ics' => ['{DAV:}read'],
                 'coll' => ['{DAV:}bind', '{DAV:}unbind'],
+                'coll/taken.ics' => ['{DAV:}write-content', '{DAV:}write-properties'],
             ]])
             ->handle($this->carry('COPY', '/work.ics', '/coll/taken.ics'));
 
@@ -210,6 +219,13 @@ final class AuthorisationBeforeTheRoomIsMadeTest extends TestCase
             ->server(granted: [self::ALICE => [
                 'work.ics' => ['{DAV:}read'],
                 'coll' => ['{DAV:}bind'],
+                // And the two RFC 3744's normative Appendix B asks at a
+                // destination that is already there, held since 29.12.2026
+                // and asked **before** this precondition — see
+                // {@see ACopyNoPrivilegeStoppedTest}. Without them the answer
+                // here would be the `403` this case exists to tell apart
+                // from.
+                'coll/taken.ics' => ['{DAV:}write-content', '{DAV:}write-properties'],
             ]])
             ->handle($this->carry('COPY', '/work.ics', '/coll/taken.ics', 'F'));
 

@@ -60,6 +60,45 @@ use DavServices\Xml\MultiStatus;
  */
 abstract class Transfer
 {
+    /**
+     * What this method needs at a destination that is already there, beyond
+     * the `bind` and `unbind` every carry needs at the collection.
+     *
+     * **RFC 3744's Appendix B is marked "(Normative)" in its own title**, and
+     * its table gives the two methods different answers. A `COPY` onto a
+     * resource that exists needs "`<D:read>`, `<D:write-content>` and
+     * `<D:write-properties>` on target resource"; a `MOVE` onto one needs
+     * what a `MOVE` onto nothing needs — "`<D:unbind>` on source collection
+     * and `<D:bind>` on target collection" — and nothing but one more
+     * `unbind`. 📌 **The asymmetry is the appendix's own** and is kept as
+     * written: at a contradiction the memo decides, including against what
+     * would read more evenly.
+     *
+     * 📌 **`read` is not here**, because the appendix's trailing phrase "on
+     * target resource" governs the two writing privileges. §3.1 says what
+     * `read` governs — "methods that return information about the state of
+     * the resource" — and the resource a `COPY` returns information about is
+     * its request-URI, which is where {@see \DavServices\Plugin\Acl} has
+     * always asked it.
+     *
+     * 📌 **Asking more than the row is allowed; asking less is not.** The
+     * appendix's own preamble: "having all of the indicated privileges does
+     * not mean that access will be granted", and "a particular
+     * implementation may use a sub-privilege aggregated under the indicated
+     * privilege to control access". So the `bind` and `unbind` this server
+     * asks for stay. 📌 **Appendix B's row reads an overwrite as a write
+     * in place, and this server does not do one.** RFC 4918 §9.8.4 leaves the
+     * choice open — "the server could delete the target resource before doing
+     * the copy, or could do an in-place overwrite to preserve live
+     * properties" — and {@see self::makeRoom()} takes the first, which the
+     * appendix pairs with `unbind` on the collection and `bind` for what
+     * replaces it. So both pairs are asked, which is the union of the two
+     * readings rather than a choice between them.
+     *
+     * @var list<string>
+     */
+    protected const ALSO_AT_A_DESTINATION_THAT_EXISTS = [];
+
     public function __construct(protected readonly Server $server)
     {
     }
@@ -146,6 +185,25 @@ abstract class Transfer
         // first of them works out.
         $this->server->events()->emit($this->before($from, $to));
         $this->server->events()->emit(new BeforeBind($to));
+
+        // **And what RFC 3744's normative Appendix B asks of this method at a
+        // destination that is already there**, which for a `COPY` is more
+        // than the `bind` above — see
+        // {@see self::ALSO_AT_A_DESTINATION_THAT_EXISTS} for which, and why a
+        // `MOVE` is asked nothing more.
+        //
+        // Asked as {@see PrivilegeNeeded} rather than at the write seam, for
+        // the reason {@see Put} gives at its own: the seam is where content
+        // is written, and a listener there validates a body or delivers a
+        // scheduling message. Nothing is written here, so nothing is told
+        // that it will be.
+        //
+        // 📌 **Before the conditional headers below**, which is where §8.1
+        // and §10.6 put every authorisation check — and so before the two
+        // `412`s, whichever of them would have answered.
+        if ($wasThereAlready) {
+            $this->mustBeAllowedTo(static::ALSO_AT_A_DESTINATION_THAT_EXISTS, $to);
+        }
 
         // **The conditional headers of HTTP ask about the source**, and RFC
         // 4918 §10.6 is the sentence that says which resource that is: "While
@@ -331,6 +389,30 @@ abstract class Transfer
         // copy of something into itself.
         if ($from === '' || $to === $from || str_starts_with($to, $from . '/')) {
             throw new Forbidden('A resource cannot be carried into itself.');
+        }
+    }
+
+    /**
+     * Every one of these privileges on that path, or the refusal for the
+     * first one that is missing.
+     *
+     * **One finding is enough to refuse with**, and which of them is named is
+     * no choice worth making: RFC 3744 §7.1.1's `DAV:need-privileges` carries
+     * the privilege the asker lacked, and a client told about the first of
+     * two will ask again and be told about the second.
+     *
+     * @param list<string> $privileges
+     *
+     * @throws IHttpFailure If the asker holds any one of them not at all
+     */
+    private function mustBeAllowedTo(array $privileges, string $path): void
+    {
+        foreach ($privileges as $privilege) {
+            $refusal = $this->server->events()->emit(new PrivilegeNeeded($path, $privilege))->refusal();
+
+            if ($refusal !== null) {
+                throw $refusal;
+            }
         }
     }
 

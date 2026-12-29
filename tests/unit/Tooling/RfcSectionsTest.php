@@ -93,18 +93,101 @@ final class RfcSectionsTest extends TestCase
             [],
         ];
 
-        // **Two spaces after the dot, which is what RFC typesetting uses.**
-        // An ordinary sentence that happens to begin with a number and a full
-        // stop is prose, and prose is indented — but the rule is written down
-        // rather than left to the indentation alone.
-        yield 'one space after the number is not a heading' => [
+        // **One space after the dot is a heading too**, which this case said
+        // the opposite of until 29.12.2026. The old rule asked for two
+        // spaces, as "RFC typesetting", with prose beginning with a number
+        // given as the thing it kept out. 📌 **It was fitted to the memos
+        // that happened to be covered first.** RFC 3744 prints
+        // "Appendix A. WebDAV XML Document Type Definition Addendum" with
+        // one — so two of its sections, one of them marked "(Normative)",
+        // were never asked about at all.
+        yield 'one space after the number' => [
             "5. Request for Busy Time Information\n",
+            ['5'],
+        ];
+
+        yield 'an appendix with one space after the dot' => [
+            "Appendix B. WebDAV Method Privilege Table (Normative)\n",
+            ['B'],
+        ];
+
+        // **And the full stop itself is optional.** RFC 2426 prints every
+        // subsection without one: "2.1 Predefined Type Usage". Measured on
+        // 29.12.2026, the old rule read ten of that memo's sixty sections.
+        yield 'no full stop after the number' => [
+            "2.1 Predefined Type Usage\n",
+            ['2.1'],
+        ];
+
+        yield 'nor after a deeply numbered one' => [
+            "3.6.5 SORT-STRING Type Definition\n",
+            ['3.6.5'],
+        ];
+
+        // 📌 **What keeps prose out is the first column**, which it did all
+        // along: RFC text indents prose by three spaces and headings by
+        // none. Measured over every memo in `docs/referenzen/rfc`, 38 of
+        // them, the looser reading answers nothing that is not a heading —
+        // and it answers RFC 2119's own nine sections, whose titles are
+        // `MUST`, `MUST NOT` and the rest, where the old rule answered none.
+        yield 'prose that begins with a number is indented' => [
+            "   5. Request for Busy Time Information\n",
             [],
         ];
 
         yield 'a heading with nothing after it is no heading' => [
             "5.  \n",
             [],
+        ];
+
+        yield 'a number and a full stop alone is no heading' => [
+            "5.\n",
+            [],
+        ];
+
+        yield 'a number alone is no heading' => [
+            "5\n",
+            [],
+        ];
+
+        // **At least one space between the number and the title**, which is
+        // what every one of those 38 memos puts there.
+        yield 'a number run straight into a title is no heading' => [
+            "5.Request for Busy Time Information\n",
+            [],
+        ];
+
+        // And a tab is not what they use, so it is not what is asked for: a
+        // rule written for white space in general would take the line ending
+        // with it.
+        yield 'a tab between the number and the title is no heading' => [
+            "5.\tRequest for Busy Time Information\n",
+            [],
+        ];
+
+        // 📌 **A letter on its own is only a heading after the word
+        // "Appendix".** A memo cites its appendices that way and prints them
+        // that way, so a line beginning with a letter, a full stop and a
+        // space is somebody's name rather than a section. Measured over the
+        // 38 memos in `docs/referenzen/rfc`, reading one as a section would
+        // change not one of their answers — the case is here for what the
+        // rule means, not for a line any of them holds.
+        yield 'a name at the start of a line is no appendix' => [
+            "B. Smith\n",
+            [],
+        ];
+
+        yield 'and a letter with a number after it still is one' => [
+            "B.8 Privileges for the scheduling methods\n",
+            ['B.8'],
+        ];
+
+        // **A heading printed twice is one section**, because the matrix
+        // wants one row per section and a stray second copy — in an example,
+        // say — would ask for two.
+        yield 'a heading printed twice is one section' => [
+            "1.  One\n2.  Two\n1.  One\n",
+            ['1', '2'],
         ];
 
         yield 'nothing at all' => ['', []];
@@ -131,7 +214,7 @@ final class RfcSectionsTest extends TestCase
      */
     public function testItReadsEveryNumberedSectionOfRfc6638(): void
     {
-        $sections = RfcSections::of(self::theMemo());
+        $sections = self::sectionsOf('6638');
 
         self::assertContains('1', $sections);
         self::assertContains('3.2.10.1', $sections);
@@ -148,12 +231,54 @@ final class RfcSectionsTest extends TestCase
     }
 
     /**
+     * **And of the memo that prints its appendices the other way.** RFC 3744
+     * writes "Appendix A. WebDAV XML Document Type Definition Addendum" with
+     * one space after the full stop, so until 29.12.2026 neither appendix
+     * was read — and `docs/rfc-sections/rfc3744.txt`, which
+     * `bin/check-rfc-matrix.php` holds the matrix against, named neither.
+     * Appendix B is marked "(Normative)" in its own title.
+     */
+    public function testItReadsTheAppendicesOfRfc3744(): void
+    {
+        $sections = self::sectionsOf('3744');
+
+        self::assertContains('A', $sections);
+        self::assertContains('B', $sections);
+        self::assertContains('1', $sections);
+        self::assertContains('3.12', $sections);
+    }
+
+    /**
+     * **And of the memo that prints no full stop at all.** RFC 2426 writes
+     * "2.1 Predefined Type Usage", so the old rule read its ten top-level
+     * sections and none of the fifty under them — a tenth of the memo RFC
+     * 6352 §3 makes a MUST of.
+     */
+    public function testItReadsEverySectionOfRfc2426(): void
+    {
+        $sections = self::sectionsOf('2426');
+
+        self::assertContains('2.1.1', $sections);
+        self::assertContains('2.4.4', $sections);
+        self::assertContains('3.1.1', $sections);
+        self::assertContains('3.6.5', $sections);
+        self::assertContains('3.8', $sections);
+
+        // The back matter, which is what says the walk did not stop at a
+        // page break.
+        self::assertContains('10', $sections);
+
+        self::assertSame($sections, array_values(array_unique($sections)));
+        self::assertCount(60, $sections);
+    }
+
+    /**
      * **And it finds nothing that is not there**: every number it answers is
      * one the memo prints at the start of a line.
      */
     public function testEverySectionItAnswersIsInTheText(): void
     {
-        $memo = self::theMemo();
+        $memo = self::theMemo('6638');
 
         foreach (RfcSections::of($memo) as $number) {
             $heading = preg_match('/^[A-Z]/', $number) === 1
@@ -162,6 +287,16 @@ final class RfcSectionsTest extends TestCase
 
             self::assertStringContainsString("\n" . $heading . '.  ', $memo);
         }
+    }
+
+    /**
+     * The sections of one memo this repository keeps a copy of.
+     *
+     * @return list<string>
+     */
+    private static function sectionsOf(string $rfc): array
+    {
+        return RfcSections::of(self::theMemo($rfc));
     }
 
     /**
@@ -174,23 +309,25 @@ final class RfcSectionsTest extends TestCase
      *
      * What does not depend on the memo is what matters: the rules above are
      * asked of text written out in the case, and the gate is held against
-     * `docs/rfc-sections/`, which **is** committed. These two cases are the
-     * sanity check that the rules describe the real thing, and they run
-     * wherever somebody has fetched it.
+     * `docs/rfc-sections/`, which **is** committed. The cases that read a
+     * memo are the sanity check that the rules describe the real thing, and
+     * they run wherever somebody has fetched it.
      */
-    private static function theMemo(): string
+    private static function theMemo(string $rfc): string
     {
-        $path = __DIR__ . '/../../../docs/referenzen/rfc/rfc6638.txt';
+        $path = __DIR__ . '/../../../docs/referenzen/rfc/rfc' . $rfc . '.txt';
 
         // Asked before it is read, not caught afterwards: this suite has
         // `failOnWarning`, so a read of a file that is not there would fail
         // the case it was meant to skip.
         if (!is_file($path)) {
-            self::markTestSkipped('No copy of RFC 6638 here; see docs/referenzen/README.md.');
+            self::markTestSkipped(sprintf('No copy of RFC %s here; see docs/referenzen/README.md.', $rfc));
         }
 
         $text = file_get_contents($path);
 
-        return is_string($text) ? $text : self::fail('The copy of RFC 6638 here cannot be read.');
+        return is_string($text)
+            ? $text
+            : self::fail(sprintf('The copy of RFC %s here cannot be read.', $rfc));
     }
 }

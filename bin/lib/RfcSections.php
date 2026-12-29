@@ -24,7 +24,11 @@ declare(strict_types=1);
  * **A heading is a line that starts in the first column.** RFC text indents
  * prose by three spaces and headings by none, and that is what tells a
  * heading from the table of contents, where the same numbers and titles
- * appear indented with a run of dots and a page number after them.
+ * appear indented with a run of dots and a page number after them. It is
+ * also, since 29.12.2026, the only thing that tells them apart: see
+ * {@see self::HEADING} for the two memos whose typesetting showed that the
+ * rest of the old rule was about one publisher's habit rather than about
+ * headings.
  *
  * **The numbers alone are read.** RFC 6638's Appendix B.6 wraps its title
  * across two lines, so a gate that compared titles would be a gate about
@@ -35,17 +39,41 @@ declare(strict_types=1);
 final class RfcSections
 {
     /**
-     * How a heading is printed: the number, a full stop, and at least two
-     * spaces before the title.
-     *
-     * The two spaces are RFC typesetting, and asking for them is what keeps
-     * an ordinary sentence beginning with a number out — prose is indented
-     * as well, so this is the second of two guards rather than the only one.
+     * How a heading is printed: the number, a full stop where the memo uses
+     * one, and white space before the title.
      *
      * Three shapes of number appear: `6.2.4` for a numbered section,
      * `Appendix A` for an appendix, and `A.2` for a section inside one.
+     *
+     * **The full stop and the run of spaces are both the memo's business,
+     * not this gate's.** Until 29.12.2026 this asked for a full stop and two
+     * spaces, called that "RFC typesetting", and named prose beginning with
+     * a number as the thing the two spaces kept out. 📌 **It was fitted to
+     * the memos that happened to be covered first**, and two of the eleven
+     * memos read in here print a heading otherwise:
+     *
+     * - RFC 3744 writes "Appendix A. WebDAV XML Document Type Definition
+     *   Addendum" with **one** space, so neither of its two appendices was
+     *   read — and Appendix B carries "(Normative)" in its own title.
+     * - RFC 2426 writes "2.1 Predefined Type Usage" with **no full stop at
+     *   all**, so ten of its sixty sections were read and the fifty under
+     *   them were not.
+     *
+     * 📌 **What keeps prose out is the first column**, which it did all
+     * along: RFC text indents prose by three spaces and headings by none.
+     * Measured on 29.12.2026 over all 38 memos in `docs/referenzen/rfc`,
+     * this reading answers no line that is not a heading, and it answers RFC
+     * 2119's own nine sections — whose titles are `MUST`, `MUST NOT` and the
+     * rest — where the old one answered none of them.
+     *
+     * 📌 **Something after the space is still asked for, and a space before
+     * it.** A number and a full stop alone is a list item in an example
+     * rather than a heading, and a number run straight into a word is
+     * neither: every one of those 38 memos puts at least one space between
+     * the two. Spaces rather than white space generally, because that is
+     * what they put there — a `\s` would take the line ending with it.
      */
-    private const HEADING = '/^(?:Appendix (?<appendix>[A-Z])|(?<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)+))\.  +\S/';
+    private const HEADING = '/^(?:Appendix (?<appendix>[A-Z])|(?<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)+))\.? +\S/';
 
     /**
      * Every section of that memo, in the order it prints them.
