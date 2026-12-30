@@ -18,9 +18,11 @@ use DavServices\Acl\Principal;
 use DavServices\Acl\Privilege;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\CalDav\Schedule\Privileges;
 use DavServices\CalDav\Schedule\ScheduleResponse;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Event\PrivilegeNeeded;
@@ -110,6 +112,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Scheduling::class)]
 #[CoversClass(ScheduleResponse::class)]
 #[CoversClass(PrivilegeNeeded::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class SchedulingFreeBusyPrivilegesTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';

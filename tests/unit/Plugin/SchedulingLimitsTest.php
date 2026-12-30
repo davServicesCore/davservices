@@ -16,7 +16,9 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Outbox;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Method\Put;
 use DavServices\Dav\Server;
 use DavServices\Dav\Tree;
@@ -72,6 +74,8 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversClass(Scheduling::class)]
 #[CoversClass(Limits::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class SchedulingLimitsTest extends TestCase
 {
     private const INBOX = '/calendars/bernard/inbox/new.ics';

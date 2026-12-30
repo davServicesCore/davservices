@@ -27,6 +27,8 @@ use DavServices\CalDav\Schedule\ForceSend;
 use DavServices\CalDav\Schedule\FreeBusyRequest;
 use DavServices\CalDav\Schedule\Inbox;
 use DavServices\CalDav\Schedule\Instances;
+use DavServices\CalDav\Schedule\ITransport;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Modification;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\CalDav\Schedule\Privileges;
@@ -38,6 +40,8 @@ use DavServices\CalDav\Schedule\ScheduleResponse;
 use DavServices\CalDav\Schedule\ScheduleTag;
 use DavServices\CalDav\Schedule\SchedulingMessage;
 use DavServices\CalDav\Schedule\SchedulingObject;
+use DavServices\CalDav\Schedule\Transports;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Event\AfterCopy;
 use DavServices\Dav\Event\AfterMethod;
 use DavServices\Dav\Event\AfterMove;
@@ -55,7 +59,6 @@ use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IFile;
 use DavServices\Dav\INode;
-use DavServices\Dav\IResourceType;
 use DavServices\Dav\Method\Post;
 use DavServices\Dav\Property\Answers;
 use DavServices\Dav\PropFindForm;
@@ -64,14 +67,12 @@ use DavServices\Dav\Server;
 use DavServices\Dav\VisibleMembers;
 use DavServices\Event\EventEmitter;
 use DavServices\Exception\BadRequest;
-use DavServices\Exception\DavException;
 use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\PayloadTooLarge;
 use DavServices\Exception\PreconditionFailed;
 use DavServices\Http\Request;
 use DavServices\Http\Response;
-use DavServices\Uri\MalformedPath;
 use DavServices\Uri\Path;
 use DavServices\VObject\Component;
 use DavServices\VObject\Parameter;
@@ -340,20 +341,6 @@ final class Scheduling
     private const PRODUCT = '-//dav.services//davServices//EN';
 
     /**
-     * RFC 4791 §6.2.1's property, which is where this server says a
-     * principal's calendars are — and therefore where its scheduling
-     * collections are looked for.
-     */
-    private const CALENDAR_HOME_SET = '{urn:ietf:params:xml:ns:caldav}calendar-home-set';
-
-    /**
-     * §2.4.1's property, which is where the owner of a calendar collection
-     * says who they are in iCalendar data — and therefore which resources are
-     * theirs to send (§3.1).
-     */
-    private const ADDRESS_SET = '{urn:ietf:params:xml:ns:caldav}calendar-user-address-set';
-
-    /**
      * §9.2's property on an Inbox, which §4.3 reads to decide where a new
      * scheduling object resource goes.
      */
@@ -458,6 +445,28 @@ final class Scheduling
     private ?Request $request = null;
 
     /**
+     * Where a calendar user, their homes and their scheduling collections are
+     * ({@see Whereabouts}).
+     *
+     * **Built here rather than taken in**, because it answers from the server
+     * this plugin was given and nothing about it is a deployment's to choose:
+     * every one of its questions is a property read through {@see Answers},
+     * which is where a deployment already has the first word.
+     */
+    private readonly Whereabouts $where;
+
+    /**
+     * The ways this deployment has of reaching a calendar user
+     * ({@see Transports}).
+     *
+     * **Named rather than registered**, because the order is the deployment's
+     * answer to a question RFC 6638 leaves open: which transport owns which
+     * calendar user address. A plugin that collected them from an event would
+     * put that order in the hands of whoever registered last.
+     */
+    private readonly Transports $transports;
+
+    /**
      * @param ICalendarUserBackend|null $calendarUsers Who is reachable at
      *                                                 which calendar user
      *                                                 address (§2.4.1). With
@@ -467,7 +476,7 @@ final class Scheduling
      * @param Limits $limits What this server will be asked for, which §11.1
      *                       makes a MUST of: "Servers MUST ensure that
      *                       clients cannot consume excessive server resources
-     *                       by carrying out 'large' scheduling operations."
+     *                       by carrying out "large" scheduling operations."
      *                       §5's busy time request is the one operation that
      *                       reads unbounded data, and the dates it may ask
      *                       about are what bound it
@@ -477,13 +486,24 @@ final class Scheduling
      *                    puts on the same computation, and for the same
      *                    sentence — a range inside the dates can still reach
      *                    every object a calendar holds
+     * @param list<ITransport> $transports The ways this deployment has of
+     *                                     reaching a calendar user, in the
+     *                                     order they are to be asked. Empty
+     *                                     is {@see LocalTransport} alone,
+     *                                     which is the delivery R-CAL-33
+     *                                     makes binding in v1.0
      */
     public function __construct(
         private readonly Server $server,
         private readonly ?ICalendarUserBackend $calendarUsers = null,
         private readonly Limits $limits = new Limits(),
         private readonly int $atMost = 5_000,
+        array $transports = [],
     ) {
+        $this->where = new Whereabouts($server);
+        $this->transports = new Transports(
+            ...($transports === [] ? [new LocalTransport($server, $calendarUsers)] : $transports),
+        );
     }
 
     /**
@@ -633,7 +653,7 @@ final class Scheduling
         $path = $this->server->path($request);
         $node = $this->server->tree()->node($path);
 
-        if (!self::isOfKind($node, Outbox::OUTBOX)) {
+        if (!Whereabouts::isOfKind($node, Outbox::OUTBOX)) {
             throw new Forbidden(sprintf(
                 'RFC 6638 §5: a busy time request goes to "a resource collection of type CALDAV:schedule-outbox", and "%s" is none.',
                 $path,
@@ -672,7 +692,7 @@ final class Scheduling
         // none of those where there is no owner — so the comparison fails,
         // which is the only answer that does not send busy time out on behalf
         // of somebody this server cannot name.
-        if ($owner === null || !in_array($asked->organizer(), $this->addressesOf($owner), true)) {
+        if ($owner === null || !in_array($asked->organizer(), $this->where->addressesOf($owner), true)) {
             throw new Forbidden(
                 sprintf(
                     'RFC 6638 §5.2.2: the ORGANIZER of a busy time request matches "one of the calendar user addresses of the owner of the scheduling Outbox collection", and "%s" does not.',
@@ -722,7 +742,7 @@ final class Scheduling
     {
         $principal = $this->calendarUsers?->principalFor($address);
 
-        return $principal === null ? null : $this->principalAt($principal);
+        return $principal === null ? null : $this->where->principalAt($principal);
     }
 
     /**
@@ -757,25 +777,12 @@ final class Scheduling
         $zone = FloatingZone::ofTheCollections($this->server, $this->limits->iterations());
         $considered = 0;
 
-        foreach ($this->collectionsOf(Calendar::CALENDAR, $principal, $node) as [$where, $calendar]) {
+        foreach ($this->where->collectionsOf(Calendar::CALENDAR, $principal, $node) as [$where, $calendar]) {
             if (self::isTransparent($this->server->events(), $where, $calendar)) {
                 continue;
             }
 
-            foreach ($this->objectsUnder($where, $calendar) as $at => [$member, $object]) {
-                if ($considered === $this->atMost) {
-                    throw new Forbidden(
-                        sprintf(
-                            'This server reaches at most %d calendar object resources for one busy time request: RFC 6638 §11.1 has it "ensure that clients cannot consume excessive server resources".',
-                            $this->atMost,
-                        ),
-                        self::WITHIN_LIMITS,
-                    );
-                }
-
-                $busy->consider($object, $zone->momentsFor($object, $at, $member));
-                ++$considered;
-            }
+            $considered = $this->considerTheObjectsIn($busy, $zone, $where, $calendar, $considered);
         }
 
         $written = $busy->component(new DateTimeImmutable());
@@ -792,6 +799,59 @@ final class Scheduling
         $calendar->add($written);
 
         return (new Serializer())->write($calendar);
+    }
+
+    /**
+     * What one calendar collection has to say about when somebody is busy,
+     * and how many objects saying it took.
+     *
+     * **The count travels in and out** rather than being kept here, because
+     * §11.1's ceiling is over the whole request and not over one collection:
+     * "Servers MUST ensure that clients cannot consume excessive server
+     * resources by carrying out "large" scheduling operations." A request that
+     * reaches the ceiling is refused where it reaches it, part way through the
+     * walk, which is what {@see self::objectsUnder()} is a generator for.
+     *
+     * **A method of its own because the pair fell over.** Xdebug's path
+     * coverage crashed on this generator together with the frame that walks
+     * it — Xdebug bug 2252, the bug {@see self::objectsUnder()} already
+     * carries one cure for. Measured on 30.12.2026 with
+     * bin/measure-crash-rate.php rather than argued: the tests of
+     * Plugin/SchedulingFreeBusyTest.php crashed the collector in **19 of 20**
+     * runs with this walk sitting inside {@see self::whenTheyAreBusy()}, and
+     * in **0 of 20** with it here.
+     *
+     * **And the pair is what carries it**, which is measured too. Taking
+     * either of the two methods out of the measurement quieted it, three runs
+     * of three each way, while taking `describe()`, `register()`,
+     * {@see self::isTransparent()} or `mustHold()` out left it crashing three
+     * of three. Moving the generator to another **measured** file changed
+     * nothing, five runs of five — so it is being measured that counts, and
+     * not lying in one file.
+     */
+    private function considerTheObjectsIn(
+        FreeBusy $busy,
+        FloatingZone $zone,
+        string $where,
+        ICollection $calendar,
+        int $considered,
+    ): int {
+        foreach ($this->objectsUnder($where, $calendar) as $at => [$member, $object]) {
+            if ($considered === $this->atMost) {
+                throw new Forbidden(
+                    sprintf(
+                        'This server reaches at most %d calendar object resources for one busy time request: RFC 6638 §11.1 has it "ensure that clients cannot consume excessive server resources".',
+                        $this->atMost,
+                    ),
+                    self::WITHIN_LIMITS,
+                );
+            }
+
+            $busy->consider($object, $zone->momentsFor($object, $at, $member));
+            ++$considered;
+        }
+
+        return $considered;
     }
 
     /**
@@ -831,8 +891,8 @@ final class Scheduling
      *
      * **And still a generator**, because §11.1's MUST is about the doing:
      * "Servers MUST ensure that clients cannot consume excessive server
-     * resources by carrying out 'large' scheduling operations."
-     * {@see self::whenTheyAreBusy()} counts what this walk hands it, one
+     * resources by carrying out "large" scheduling operations."
+     * {@see self::considerTheObjectsIn()} counts what this walk hands it, one
      * object at a time. A walk that gathered the calendar into an array would
      * read every one of them before anything was counted — so the refusal
      * would arrive after exactly the work the sentence is there to prevent,
@@ -1059,7 +1119,7 @@ final class Scheduling
             return;
         }
 
-        $addresses = $this->addressesOf($owner);
+        $addresses = $this->where->addressesOf($owner);
         $original = $this->theOneAlreadyAt($to);
 
         // Asked before the slot is filled, because a refusal means no transfer
@@ -1187,7 +1247,7 @@ final class Scheduling
             return;
         }
 
-        $addresses = $this->addressesOf($owner);
+        $addresses = $this->where->addressesOf($owner);
 
         // §6.2.2's and §6.2.3's privileges are asked while the resource is
         // still there, which is the last moment a refusal can leave it where
@@ -1560,6 +1620,26 @@ final class Scheduling
     }
 
     /**
+     * Gets the message to that calendar user, by whichever way owns them.
+     *
+     * **§3.2.9's `3.7` is written here and nowhere else**, because it is a word
+     * about the server: "the server did not recognize the calendar user address
+     * as a valid calendar user" is true only once every transport has been
+     * asked and none owned the address. A transport says so by answering
+     * nothing ({@see ITransport}).
+     *
+     * **The transports are handed themselves**, which is what §4.2's onward
+     * message needs: the recipient's server tells "all the other 'Attendees'",
+     * and one of those can be owned by a transport other than the one that is
+     * telling them.
+     */
+    private function deliver(SchedulingMessage $message, string $address, string $sender): DeliveryStatus
+    {
+        return $this->transports->deliver($message, $address, $sender, $this->transports)
+            ?? DeliveryStatus::NoSuchCalendarUser;
+    }
+
+    /**
      * **RFC 6638 §6.2.2 and §6.2.3: the sending is the owner's to allow, not
      * the writer's.**
      *
@@ -1608,7 +1688,7 @@ final class Scheduling
     private function mustBeAllowedToSend(array $owner, string $privilege): void
     {
         [$principal, $who] = $owner;
-        $outbox = $this->find(Outbox::OUTBOX, $principal, $who);
+        $outbox = $this->where->find(Outbox::OUTBOX, $principal, $who);
 
         if ($outbox === null) {
             return;
@@ -1681,7 +1761,7 @@ final class Scheduling
     private function mayBeAskedBy(string $asker, array $whose): bool
     {
         [$principal, $node] = $whose;
-        $inbox = $this->find(Inbox::INBOX, $principal, $node);
+        $inbox = $this->where->find(Inbox::INBOX, $principal, $node);
 
         if ($inbox === null) {
             return true;
@@ -1854,7 +1934,7 @@ final class Scheduling
             return;
         }
 
-        $addresses = $this->addressesOf($owner);
+        $addresses = $this->where->addressesOf($owner);
 
         if ($this->carryOutTheOperationOn($owner, $addresses, $this->theOneAlreadyAt($path), $object)) {
             $event->writeInstead((new Serializer())->write($object));
@@ -2226,7 +2306,7 @@ final class Scheduling
 
         foreach ($sending as [$address, $messages, $properties]) {
             foreach ($messages as $message) {
-                $status = self::schedulingStatus(
+                $status = DeliveryStatus::parameterFor(
                     $forced->wasIgnoredOnTheAttendee($address),
                     $this->deliver($message, $address, $sender)->value,
                 );
@@ -2396,44 +2476,13 @@ final class Scheduling
             )->value;
         }
 
-        $status = self::schedulingStatus($ignored, $delivered);
+        $status = DeliveryStatus::parameterFor($ignored, $delivered);
 
         foreach ($organizers as $property) {
             $property[DeliveryStatus::NAME] = $status;
         }
 
         return true;
-    }
-
-    /**
-     * The one value §7.3 writes, which is a list where both of its kinds of
-     * status have something to say.
-     *
-     * > schedulestatusparam = "SCHEDULE-STATUS" "="
-     * >                     ( statcode
-     * >                    / DQUOTE statcode *("," statcode) DQUOTE)
-     *
-     * **A list is one value and not several**, so the commas are inside a
-     * quoted string — the reading {@see Reply::reportedIn()} already makes of
-     * the same grammar, and {@see \DavServices\VObject\Serializer} is what
-     * puts the quotes there.
-     *
-     * **What was ignored comes first**, which §7.3 does not decide and this
-     * does: §7.2's 2.3 is about the parameter the client wrote, and the
-     * delivery status is what came of the sending that followed it.
-     *
-     * A null code is the one case where nothing was sent and there is still
-     * something to say — §7.2's 2.3 on its own.
-     */
-    private static function schedulingStatus(bool $ignored, ?string $code): Parameter
-    {
-        $codes = $ignored ? [ForceSend::IGNORED] : [];
-
-        if ($code !== null) {
-            $codes[] = $code;
-        }
-
-        return new Parameter(DeliveryStatus::NAME, [implode(',', $codes)]);
     }
 
     /**
@@ -2557,557 +2606,6 @@ final class Scheduling
     }
 
     /**
-     * Puts the message where that calendar user will find it, and says what
-     * came of it (§3.2.9).
-     *
-     * The way there is §2.4.1's own: "This property is needed to map calendar
-     * user addresses in iCalendar data to principal resources and their
-     * associated scheduling Inbox and Outbox collections." So an address
-     * becomes a principal, a principal becomes the Inbox §2.2.1 names, and
-     * each step that leads nowhere has a code of its own.
-     *
-     * **A message that is already there is delivered.** Its name is a digest
-     * of itself ({@see SchedulingMessage::name()}), so the same message
-     * arriving twice — two calendars of one owner holding one event — leaves
-     * the calendar user one thing to acknowledge rather than two.
-     *
-     * **And a store that refuses is not the organizer's fault.** §3.2.9's
-     * `5.1` is for exactly that: "the server could not complete delivery of
-     * the message. This is likely a temporary failure, and the originator can
-     * try to send the message again at a later time."
-     */
-    private function deliver(SchedulingMessage $message, string $address, string $sender): DeliveryStatus
-    {
-        $url = $this->calendarUsers?->principalFor($address);
-
-        if ($url === null) {
-            return DeliveryStatus::NoSuchCalendarUser;
-        }
-
-        $who = $this->principalAt($url);
-
-        if ($who === null) {
-            return DeliveryStatus::NoWayToDeliver;
-        }
-
-        [$principal, $node] = $who;
-        $inbox = $this->collectionsOf(Inbox::INBOX, $principal, $node)[0] ?? null;
-
-        if ($inbox === null) {
-            return DeliveryStatus::NoWayToDeliver;
-        }
-
-        [$where, $collection] = $inbox;
-
-        // **§6.1: the recipient decides who may schedule with them**, and
-        // §3.2.9's `3.8` is how a no is answered — nothing is delivered and
-        // the request carries on. Asked of the **sender**, which §6.1 says in
-        // so many words: the privileges "determine whether delivery of
-        // scheduling messages from a calendar user is allowed by the calendar
-        // user who 'owns' the scheduling Inbox collection".
-        //
-        // **Before everything else the delivery does**, including §4's
-        // automatic processing: §6.1's second paragraph puts that under this
-        // same grant — "the ability to create or update the scheduling object
-        // resource in the calendar is controlled by the privileges assigned
-        // to the scheduling Inbox collection" — so a delivery that was not
-        // allowed must not have written on a calendar of theirs either. And
-        // before the shortcut below, because a message nobody may deliver is
-        // not delivered whether or not one like it arrived once.
-        if ($this->refusalOf($where, $message->deliveryPrivilege(), $sender) !== null) {
-            return DeliveryStatus::InsufficientPrivileges;
-        }
-
-        // **The same message again has been processed already.** A second copy
-        // would overwrite whatever the calendar user has made of the first —
-        // their answer, most of all — and §4 has the Inbox hold an indicator
-        // rather than a log.
-        if ($collection->hasChild($message->name())) {
-            return DeliveryStatus::Delivered;
-        }
-
-        $failed = $this->processedForTheRecipient($message, $principal, $node, $where);
-
-        // §4.1 and §4.2 ask for the same order in the same words: "the
-        // scheduling message MUST only appear in the […] scheduling Inbox
-        // collection once all automatic processing has been done." A notice
-        // without the event behind it would send a client looking for
-        // something that is not there.
-        if ($failed !== null) {
-            return $failed;
-        }
-
-        try {
-            $collection->createFile($message->name(), $message->text());
-        } catch (IHttpFailure) {
-            return DeliveryStatus::NotCompleted;
-        }
-
-        return DeliveryStatus::Delivered;
-    }
-
-    /**
-     * §4: what the recipient's server makes of the message, before anything
-     * says it arrived.
-     *
-     * **Two halves, and the `METHOD` says which.** §4.1 is "for a scheduling
-     * message sent by an 'Organizer'" and §4.2 "for a scheduling message reply
-     * sent by an 'Attendee'", and the two ask for different things of
-     * different resources: one creates or updates the recipient's copy, the
-     * other writes two parameters on a resource they already have.
-     *
-     * {@see SchedulingMessage::whatTheOrganizerProcesses()} is where that is
-     * read, because the message is the one thing that knows which it is.
-     *
-     * @return DeliveryStatus|null What came of it, or null where it was done
-     */
-    private function processedForTheRecipient(
-        SchedulingMessage $message,
-        string $principal,
-        Principal $node,
-        string $inbox,
-    ): ?DeliveryStatus {
-        $reply = $message->whatTheOrganizerProcesses();
-
-        return $reply === null
-            ? $this->copyForTheRecipient($message, $principal, $node, $inbox)
-            : $this->answeredOnTheirCopy($message, $reply, $principal, $node);
-    }
-
-    /**
-     * §4.2: the answer written onto the organizer's own copy.
-     *
-     * > For a scheduling message reply sent by an "Attendee", the server first
-     * > locates the corresponding scheduling object resource belonging to the
-     * > "Organizer". If the corresponding scheduling object resource cannot be
-     * > found, the server SHOULD ignore the scheduling message.
-     *
-     * **"Ignore" is about the processing that sentence leads into**, and the
-     * notice stays in the Inbox: §4 puts one there "as an indicator to the
-     * client that a scheduling operation has taken place", and a reply about
-     * an event the organizer has deleted is something only they can make sense
-     * of — RFC 5546 §3.2.3 leaves the uninvited attendee to them in the same
-     * way. The delivery itself succeeded, and §3.2.9 has no code for a message
-     * that arrived and changed nothing.
-     *
-     * **The resource is stored again only where the reply reached something**,
-     * which is what {@see Reply::appliedTo()} answers. §7.3 forbids the
-     * parameter where nothing was sent, and a write that changed nothing would
-     * still change the bytes: the serialiser folds what a client wrote in one
-     * line (RFC 5545 §3.1).
-     *
-     * @return DeliveryStatus|null What came of it, or null where it was done
-     */
-    private function answeredOnTheirCopy(
-        SchedulingMessage $message,
-        Component $reply,
-        string $principal,
-        Principal $node,
-    ): ?DeliveryStatus {
-        $calendars = $this->collectionsOf(Calendar::CALENDAR, $principal, $node);
-
-        // Whatever their store refuses — a listing, a read, a write — is one
-        // answer, as it is for the other half of §4: §3.2.9's `5.1`, "the
-        // server could not complete delivery of the message".
-        try {
-            $theirs = self::theirCopyFor($message, $calendars);
-
-            if ($theirs === null) {
-                return null;
-            }
-
-            [$file, $object] = $theirs;
-
-            // Asked before the answer is written, there being nothing left to
-            // compare it against afterwards.
-            $replied = Reply::whoseAnswerItChanges($object, $reply);
-
-            if (Reply::appliedTo($object, $reply)) {
-                $this->tellTheOtherAttendeesOf([$principal, $node], $object, $replied);
-                $file->put((new Serializer())->write($object));
-            }
-        } catch (IHttpFailure) {
-            return DeliveryStatus::NotCompleted;
-        }
-
-        return null;
-    }
-
-    /**
-     * §4.2's last SHOULD: the other attendees hear what the answer was.
-     *
-     * > The server SHOULD send scheduling messages to all the other
-     * > "Attendees" indicating the change in participation status of the
-     * > "Attendee" replying, subject to the recurrence requirements of Section
-     * > 3.2.6.
-     *
-     * **The message is an unsolicited `REQUEST`.** §4.2 names no method; RFC
-     * 5546 §3.2.2.2 names this one and says in the same breath what it is for:
-     * "The 'Organizer' of an event may also send unsolicited 'REQUEST'
-     * methods. The unsolicited 'REQUEST' methods may be used to update the
-     * details of the event without rescheduling it, to update the 'PARTSTAT'
-     * parameter of 'Attendees', or to reconfirm the event." **Nothing moves
-     * the `SEQUENCE`**: a rescheduling this is not — "An update to an existing
-     * event does not involve changes to the time or recurrence intervals" —
-     * and §3.2.2.7 says of its own unsolicited `REQUEST` that "The 'SEQUENCE'
-     * property for the event is not changed from its previous value."
-     *
-     * **Told afresh is the right reading of the table**, which is why
-     * {@see Modification::whatEachCalendarUserIsTold()} is asked with no
-     * original: an unsolicited `REQUEST` carries the resource as a whole, as
-     * far as it concerns the calendar user it goes to, and that is §3.2.1.1's
-     * `<Absent>` row. A reply takes nobody off a list, so there is no
-     * cancellation here for an original to be needed for.
-     *
-     * **Which is why §7.1 is not asked again here.** Every record that reader
-     * returns for an absent original is a `SERVER` one: the other three cells
-     * of the table read a previous component, and a calendar user whose
-     * property says `CLIENT` or `NONE` is left out of the records altogether
-     * where nothing is being cancelled.
-     *
-     * **§6.2.2's privilege is not asked**, by that section's own sentence: it
-     * grants what a user needs "in order to be allowed to create, modify, or
-     * delete scheduling object resources in a way that will trigger the CalDAV
-     * server to deliver scheduling messages to 'Attendees'". No user creates,
-     * modifies or deletes this resource — the attendee wrote their own copy,
-     * where §6.2.3's privilege was asked and held, and the organizer asked for
-     * nothing at all. A refusal here would also throw in the middle of §4.2,
-     * which is to say break its two MUSTs for the sake of its SHOULD.
-     *
-     * **The organizer is not one of the others**, their own addresses being
-     * left out as they are everywhere this server sends; §4 has already put the
-     * reply itself in their Inbox.
-     *
-     * @param array{string, Principal} $owner Whose copy this is — the
-     *                                        organizer, the Inbox the reply
-     *                                        arrived in being theirs
-     * @param Component $object That copy, with the answer written on it
-     * @param list<string> $replied The calendar users whose participation
-     *                              status this reply changed, and so the
-     *                              attendees §4.2's "all the other" excludes
-     */
-    private function tellTheOtherAttendeesOf(array $owner, Component $object, array $replied): void
-    {
-        if ($replied === []) {
-            return;
-        }
-
-        $addresses = $this->addressesOf($owner);
-        [$sender] = $owner;
-
-        foreach (Modification::whatEachCalendarUserIsTold(null, $object) as $told) {
-            [$address, , , $properties] = $told;
-
-            if (in_array($address, $replied, true) || in_array($address, $addresses, true)) {
-                continue;
-            }
-
-            // Built per calendar user, because §3.2.6 makes it a different
-            // message for each of them.
-            $message = SchedulingMessage::requesting(Restriction::whatTheyMayBeTold($object, $address));
-
-            // **What their store refuses stays theirs.** §4.2's two MUSTs are
-            // kept on this resource already and are written by the caller; a
-            // refusal let out of here would take them back for the sake of
-            // this SHOULD, and leave the organizer looking at the answer the
-            // reply superseded. §3.2.9's `5.1` is what the attempt was worth:
-            // "the server could not complete delivery of the message".
-            try {
-                $sent = $this->deliver($message, $address, $sender);
-            } catch (IHttpFailure) {
-                $sent = DeliveryStatus::NotCompleted;
-            }
-
-            $status = self::schedulingStatus(false, $sent->value);
-
-            foreach ($properties as $property) {
-                $property[DeliveryStatus::NAME] = $status;
-            }
-        }
-    }
-
-    /**
-     * §4.1: the event itself, on a calendar of the recipient's own.
-     *
-     * > Servers MUST automatically process incoming scheduling messages using
-     * > the rules defined by [RFC5546], by creating or updating the
-     * > corresponding scheduling object resources on calendars owned by the
-     * > owner of the scheduling Inbox collection.
-     *
-     * **New or not is decided by the `UID`**, which is RFC 5546 §3.2.2 — the
-     * rules §4 sends us to: "If the 'UID' property value in the 'REQUEST' is
-     * not found on the recipient's calendar, then the 'REQUEST' is for a new
-     * 'VEVENT' calendar component. If the 'UID' property value is found on the
-     * recipient's calendar, then the 'REQUEST' is for a rescheduling, an
-     * update, or a reconfirmation of the 'VEVENT' calendar component."
-     *
-     * That is the `UID` **alone**, with nothing asked about whose resource it
-     * is. RFC 5545 §3.8.4.7 makes it "the persistent, globally unique
-     * identifier", so two resources carrying one are one event, and a client
-     * that reuses one has said as much. The alternative — holding the match to
-     * {@see SchedulingObject::Attendees} as well — would leave a second
-     * resource with that `UID` in the same collection, which RFC 4791 §4.1
-     * forbids outright.
-     *
-     * **An update keeps the resource's name**, so that a client watching that
-     * URL sees it change rather than losing one and gaining another. What goes
-     * with it is the attendee's own `PARTSTAT`: RFC 5546 §3.2.2.2 lets an
-     * organizer's `REQUEST` carry participation status, and what arrived is
-     * what is written.
-     *
-     * **§3.2.10 is what tells their client about it**, and it is the one
-     * thing that section calls consequential without qualification — an
-     * inconsequential change being "one that does not directly impact the
-     * user's own participation status". So the `CALDAV:schedule-tag` moves
-     * here ({@see ScheduleTag}), a client guarding a write with the value it
-     * last saw is answered `412`, and the old answer is not written back over
-     * the question.
-     *
-     * @return DeliveryStatus|null What came of it, or null where it was done
-     */
-    private function copyForTheRecipient(
-        SchedulingMessage $message,
-        string $principal,
-        Principal $node,
-        string $inbox,
-    ): ?DeliveryStatus {
-        $kept = $message->whatTheRecipientKeeps();
-
-        // **One message leaves their calendar alone**, and §4 is why: the two
-        // things it names are "creating or updating the corresponding
-        // scheduling object resources", and an uninvitation
-        // ({@see SchedulingMessage::uninviting()}) asks for neither. The notice
-        // in the Inbox is the whole of it, which is what §4 puts one there for.
-        if ($kept === null) {
-            return null;
-        }
-
-        $calendars = $this->collectionsOf(Calendar::CALENDAR, $principal, $node);
-
-        // Whatever the recipient's store refuses — a listing, a read, a write
-        // — is one answer: §3.2.9's `5.1`, "the server could not complete
-        // delivery of the message". The organizer's own event is not lost over
-        // somebody else's calendar.
-        try {
-            $theirs = self::theirCopyFor($message, $calendars);
-
-            if ($theirs !== null) {
-                [$file] = $theirs;
-
-                $file->put($kept);
-
-                return null;
-            }
-
-            $where = $this->whereANewOneGoes($calendars, $inbox, $node);
-
-            // §4.3: "If there is no valid calendar collection, then the server
-            // MUST reject the attempt to deliver the scheduling message to the
-            // 'Attendee'."
-            if ($where === null) {
-                return DeliveryStatus::Rejected;
-            }
-
-            $where->createFile($message->name(), $kept);
-        } catch (IHttpFailure) {
-            return DeliveryStatus::NotCompleted;
-        }
-
-        return null;
-    }
-
-    /**
-     * The resource on one of these calendars that this message is about, with
-     * what it holds, or null where there is none.
-     *
-     * Every calendar of theirs is asked, because §4.1 and §4.2 both look for a
-     * resource "belonging to" a calendar user rather than one in any
-     * particular collection — and RFC 4791 §4.1 makes a `UID` unique only "in
-     * the scope of the calendar collection in which they are stored", so the
-     * one copy can be in any of them.
-     *
-     * **Both the file and the object**, because the two halves of §4 need one
-     * each and reading a resource twice is two chances to disagree about what
-     * it says.
-     *
-     * **A message about no event at all corresponds to nothing.** RFC 5546
-     * §2.1.5 makes the `UID` "the primary key for referencing a particular
-     * iCalendar component", so a message carrying none names no resource of
-     * anybody's — and RFC 5545 §3.6.1 makes the property REQUIRED, so one that
-     * does is data no client should have written.
-     *
-     * **What is no calendar object resource is walked past**, not tripped over:
-     * RFC 4791 §4.2 lets a calendar hold "collections that are not calendar
-     * collections", and a member this server cannot read as one object carries
-     * no `UID` to match.
-     *
-     * @param list<array{string, ICollection}> $calendars
-     *
-     * @return array{IFile, Component}|null
-     */
-    private static function theirCopyFor(SchedulingMessage $message, array $calendars): ?array
-    {
-        $uid = $message->uid();
-
-        if ($uid === null) {
-            return null;
-        }
-
-        foreach ($calendars as [, $calendar]) {
-            foreach ($calendar->children() as $child) {
-                if (!$child instanceof IFile) {
-                    continue;
-                }
-
-                $object = CalendarObject::in($child->get());
-
-                if ($object !== null && CalendarObject::uidIn($object) === $uid) {
-                    return [$child, $object];
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Which of these calendars a new copy goes into, or null where there is
-     * none to go into.
-     *
-     * §4.3 asks for the default calendar where there is one — "Servers SHOULD
-     * create new scheduling object resources in the default calendar
-     * collection, if the CALDAV:schedule-default-calendar-URL WebDAV property
-     * is set" — and leaves the choice open where there is not. §9.2: "When
-     * there is no default calendar, the server is free to choose the calendar
-     * in which a new scheduling object resource is created."
-     *
-     * **The first of their calendars is the choice this server makes**, which
-     * is the only one it can make without a rule the memo does not state — the
-     * same reading {@see self::find()} makes of §2.1.1's single `DAV:href`.
-     *
-     * And nothing at all is §4.3's rejection: "A calendar user that is an
-     * 'Attendee' in a scheduling operation MUST have at least one valid
-     * calendar collection available."
-     *
-     * @param list<array{string, ICollection}> $calendars
-     */
-    private function whereANewOneGoes(array $calendars, string $inbox, Principal $node): ?ICollection
-    {
-        $first = $calendars[0] ?? null;
-
-        if ($first === null) {
-            return null;
-        }
-
-        $named = $this->defaultCalendarAt($inbox, $node);
-
-        foreach ($calendars as [$path, $calendar]) {
-            if ($path === $named) {
-                return $calendar;
-            }
-        }
-
-        // **A default this server cannot find among their calendars is passed
-        // over**, which is what §4.3 holds the property to: "the server MUST
-        // ensure that any new value for that property refers to a valid
-        // calendar collection belonging to the owner of the scheduling Inbox
-        // collection". What a store answers is read rather than trusted, and
-        // delivering into somebody else's calendar on the strength of a
-        // property would be the worst way to honour a SHOULD.
-        return $first[1];
-    }
-
-    /**
-     * The path §9.2's property names on this Inbox, or null where it names
-     * none.
-     *
-     * > If present, it contains zero or one DAV:href XML elements. When a
-     * > DAV:href element is present, its value indicates a URL to a calendar
-     * > collection that is used as the default calendar. When no DAV:href
-     * > element is present, it indicates that there is no default calendar. In
-     * > the absence of this property, there is no default calendar.
-     *
-     * So all three of those come back as null here, and the caller cannot tell
-     * them apart — nor needs to, §9.2 making them one answer.
-     *
-     * **Read through {@see Answers} rather than from the node**, for the reason
-     * {@see self::addressesOf()} gives: that is the one way this
-     * server finds out what it says about a property. The property is nobody's
-     * to answer here — §9.2 makes it "MAY be defined" and "MAY be protected",
-     * which is a deployment's decision — and a deployment that keeps a default
-     * calendar says so from its own store.
-     */
-    private function defaultCalendarAt(string $inbox, Principal $node): ?string
-    {
-        $href = self::hrefsIn(
-            Answers::about(
-                $this->server->events(),
-                $inbox,
-                $this->server->tree()->node($inbox),
-                PropFindForm::Named,
-                [self::DEFAULT_CALENDAR],
-            )->byStatus()[200][self::DEFAULT_CALENDAR] ?? null,
-        )[0] ?? null;
-
-        return $href === null ? null : $this->pathOf($href);
-    }
-
-    /**
-     * The path inside this tree that an href names, or null where it names
-     * none.
-     *
-     * **One resolution for every href this plugin reads**, and they all come
-     * from somewhere this server does not control: a store's `DAV:owner`, a
-     * directory's principal URL, another plugin's `calendar-home-set`, a
-     * default calendar somebody configured. Two of them failing in two
-     * different ways is how a server ends up more trusting of one than of the
-     * other.
-     *
-     * Both refusals are the same answer here. {@see Path::normalise()} throws
-     * where the target climbs above the root or decodes into a name that
-     * cannot be addressed; {@see Server::pathOf()} throws where it lies
-     * outside what this server is mounted at. Neither names anything this
-     * server can reach.
-     */
-    private function pathOf(string $href): ?string
-    {
-        try {
-            return $this->server->pathOf($href);
-        } catch (DavException | MalformedPath) {
-            return null;
-        }
-    }
-
-    /**
-     * The principal this URL names, with its path, or null where it names
-     * none.
-     *
-     * **Both, from one resolution**, which is what the callers need: one that
-     * had the node and wanted the path would have to resolve the URL again,
-     * and two resolutions of one URL are two chances to disagree about whose
-     * it is. The same shape {@see Sharing::principalAt()} has.
-     *
-     * Null wherever that leads nowhere: a URL this server cannot address, a
-     * path outside its tree, nothing there, or something there that is no
-     * principal. All four are a directory answering with something this server
-     * cannot deliver to, and the caller treats them alike.
-     *
-     * @return array{string, Principal}|null
-     */
-    private function principalAt(string $url): ?array
-    {
-        $path = $this->pathOf($url);
-
-        if ($path === null || !$this->server->tree()->exists($path)) {
-            return null;
-        }
-
-        $node = $this->server->tree()->node($path);
-
-        return $node instanceof Principal ? [$path, $node] : null;
-    }
-
-    /**
      * The calendar collection this path lies in, with its own path, or null
      * where it lies in none.
      *
@@ -3143,41 +2641,6 @@ final class Scheduling
     }
 
     /**
-     * The calendar user addresses of the owner of a collection (§2.4.1).
-     *
-     * Read through {@see Answers} rather than off the node, because that is
-     * the one way this server finds out what it says about a property: it is
-     * where a dead property store is reached and where access control gets
-     * the first word. The same reading {@see Sharing::sharerOf()} makes of
-     * §5.5.5.
-     *
-     * An empty answer is §2.4.1's own: "If not present, then the associated
-     * calendar user is not enabled for scheduling on the server." A calendar
-     * whose owner has no addresses holds no scheduling object resources,
-     * which is what {@see SchedulingObject::in()} makes of an empty list.
-     *
-     * **The owner is passed in rather than looked up here**, because every
-     * caller goes on to need them: §6.2.2 has the sending privilege granted
-     * on *their* Outbox and §6.1.4 asks on *their* standing, and finding them
-     * twice would be two readings of `DAV:owner` that a store is free to
-     * answer differently.
-     *
-     * @param array{string, Principal} $owner As {@see self::ownerAt()}
-     *                                        answers
-     *
-     * @return list<string>
-     */
-    private function addressesOf(array $owner): array
-    {
-        [$where, $who] = $owner;
-
-        return self::hrefsIn(
-            Answers::about($this->server->events(), $where, $who, PropFindForm::Named, [self::ADDRESS_SET])
-                ->byStatus()[200][self::ADDRESS_SET] ?? null,
-        );
-    }
-
-    /**
      * The principal `DAV:owner` names on this node, with its path, or null
      * where it names none.
      *
@@ -3207,12 +2670,12 @@ final class Scheduling
      */
     private function ownerAt(string $path, INode $node): ?array
     {
-        $href = self::hrefsIn(
+        $href = Whereabouts::hrefsIn(
             Answers::about($this->server->events(), $path, $node, PropFindForm::Named, [self::OWNER])
                 ->byStatus()[200][self::OWNER] ?? null,
         )[0] ?? null;
 
-        return $href === null ? null : $this->principalAt($href);
+        return $href === null ? null : $this->where->principalAt($href);
     }
 
     /**
@@ -3347,7 +2810,7 @@ final class Scheduling
             return null;
         }
 
-        $addresses = $this->addressesOf($owner);
+        $addresses = $this->where->addressesOf($owner);
 
         return SchedulingObject::in($object, $addresses) === null ? null : [$object, $addresses];
     }
@@ -3613,7 +3076,7 @@ final class Scheduling
             return;
         }
 
-        $where = $this->find($kind, $result->path(), $node);
+        $where = $this->where->find($kind, $result->path(), $node);
 
         if ($where === null) {
             return;
@@ -3626,120 +3089,6 @@ final class Scheduling
         $url->append($href);
 
         $result->set($property, $url);
-    }
-
-    /**
-     * The path of the collection of this kind in the principal's calendar
-     * home, or null where there is none.
-     *
-     * Each home is asked in the order the property names them, and the first
-     * such collection is the answer: RFC 4791 §6.2.1 allows more than one home
-     * — "There can be multiple" — while §2.1.1 and §2.2.1 each hold a single
-     * `DAV:href`, so the question is which one, and the first is the only
-     * answer this server can give without a rule the memo does not state.
-     */
-    private function find(string $kind, string $principal, Principal $node): ?string
-    {
-        return $this->collectionsOf($kind, $principal, $node)[0][0] ?? null;
-    }
-
-    /**
-     * Every collection of this kind in the principal's calendar homes, with
-     * its path, in the order the homes name them.
-     *
-     * One walk for three questions: §2.1.1's Outbox, §2.2.1's Inbox, and
-     * §4.3's calendars. The first two want the first of them and the third
-     * wants all — §4.1 looking for a resource "belonging to the 'Attendee'"
-     * wherever it is — so the walk answers in full and
-     * {@see self::find()} takes the first.
-     *
-     * **A collection, and not merely something that says it is one.** §2.1,
-     * §2.2 and RFC 4791 §4.2 each call these collections, so a store that
-     * publishes one of their resource types on anything else has published
-     * nothing this server can use: nowhere to deliver to, and nothing to list.
-     *
-     * The nodes come back with the paths, because every caller needs both and
-     * fetching the node again from a path is a second lookup that can disagree
-     * with the first.
-     *
-     * @return list<array{string, ICollection}>
-     */
-    private function collectionsOf(string $kind, string $principal, Principal $node): array
-    {
-        $homes = Answers::about(
-            $this->server->events(),
-            $principal,
-            $node,
-            PropFindForm::Named,
-            [self::CALENDAR_HOME_SET],
-        )->byStatus()[200][self::CALENDAR_HOME_SET] ?? null;
-
-        $found = [];
-
-        foreach (self::hrefsIn($homes) as $home) {
-            $found = [...$found, ...$this->theOnesIn($kind, $home)];
-        }
-
-        return $found;
-    }
-
-    /**
-     * Every `DAV:href` such a property holds, in order.
-     *
-     * Three properties are read this way — §2.4.1's addresses, RFC 4791
-     * §6.2.1's calendar homes and `DAV:owner` — and all three hold hrefs and
-     * nothing else. **What is in them is read rather than assumed**, because
-     * whatever answered is another plugin or a store: an element of some other
-     * name is not an href, and one that arrives pretty-printed carries its own
-     * indentation.
-     *
-     * @return list<string>
-     */
-    private static function hrefsIn(mixed $property): array
-    {
-        if (!$property instanceof Element) {
-            return [];
-        }
-
-        $hrefs = [];
-
-        foreach ($property->children() as $child) {
-            if ($child->name() === self::HREF) {
-                $hrefs[] = trim($child->text());
-            }
-        }
-
-        return $hrefs;
-    }
-
-    /**
-     * The children of this home whose resource type carries that kind.
-     *
-     * @return list<array{string, ICollection}>
-     */
-    private function theOnesIn(string $kind, string $home): array
-    {
-        $path = $this->pathOf($home);
-
-        if ($path === null || !$this->server->tree()->exists($path)) {
-            return [];
-        }
-
-        $node = $this->server->tree()->node($path);
-
-        if (!$node instanceof ICollection) {
-            return [];
-        }
-
-        $found = [];
-
-        foreach ($node->children() as $child) {
-            if ($child instanceof ICollection && self::isOfKind($child, $kind)) {
-                $found[] = [Path::join($path, $child->name()), $child];
-            }
-        }
-
-        return $found;
     }
 
     /**
@@ -3766,7 +3115,7 @@ final class Scheduling
         $node = $this->server->tree()->node($event->path());
 
         foreach ([Inbox::INBOX, Outbox::OUTBOX] as $kind) {
-            if (self::isOfKind($node, $kind)) {
+            if (Whereabouts::isOfKind($node, $kind)) {
                 throw new Forbidden(
                     'RFC 6638 §2: a scheduling collection is the server to create and nobody to delete.',
                 );
@@ -3799,7 +3148,7 @@ final class Scheduling
      * no `DAV:href` at all, another server's URL — each of them fails it, and
      * none of them needs a rule of its own.
      *
-     * **It is the same question {@see self::whereANewOneGoes()} asks**, which
+     * **It is the same question {@see LocalTransport::whereANewOneGoes()} asks**, which
      * is what keeps the two halves of §4.3 from disagreeing: a value accepted
      * here is one the delivery will honour. Were this guard the more generous
      * of the two, the server would have "ensured" a value it then passes over.
@@ -3837,7 +3186,7 @@ final class Scheduling
      * deployment that answers a home set has already said where the owner's
      * calendars are. A calendar that `DAV:owner` calls theirs while no home
      * set of theirs holds it is a deployment contradicting itself, and
-     * {@see self::whereANewOneGoes()} passes such a default over.
+     * {@see LocalTransport::whereANewOneGoes()} passes such a default over.
      *
      * **And where no owner is answered, nothing is valid.** A server that
      * cannot tell whose Inbox this is cannot ensure what §4.3 tells it to, and
@@ -3846,7 +3195,7 @@ final class Scheduling
      */
     private function isACalendarOfTheOwner(string $path, INode $node, Element|string $wanted): bool
     {
-        $href = self::hrefsIn($wanted)[0] ?? null;
+        $href = Whereabouts::hrefsIn($wanted)[0] ?? null;
         $owner = $this->ownerAt($path, $node);
 
         if ($href === null || $owner === null) {
@@ -3858,10 +3207,10 @@ final class Scheduling
         // **An href this server cannot resolve matches no calendar of
         // theirs**, which is the answer without a guard of its own: a path is
         // what the comparison below has on the other side, and null is not
-        // one. The same reading {@see self::whereANewOneGoes()} makes.
-        $named = $this->pathOf($href);
+        // one. The same reading {@see LocalTransport::whereANewOneGoes()} makes.
+        $named = $this->where->pathOf($href);
 
-        foreach ($this->collectionsOf(Calendar::CALENDAR, $principal, $who) as [$calendar]) {
+        foreach ($this->where->collectionsOf(Calendar::CALENDAR, $principal, $who) as [$calendar]) {
             if ($calendar === $named) {
                 return true;
             }
@@ -3903,9 +3252,9 @@ final class Scheduling
         }
 
         [$principal, $who] = $owner;
-        $inbox = $this->find(Inbox::INBOX, $principal, $who);
+        $inbox = $this->where->find(Inbox::INBOX, $principal, $who);
 
-        if ($inbox === null || $this->defaultCalendarAt($inbox, $who) !== $path) {
+        if ($inbox === null || $this->where->defaultCalendarAt($inbox) !== $path) {
             return;
         }
 
@@ -3914,13 +3263,5 @@ final class Scheduling
                 . 'the CALDAV:default-calendar-needed precondition of §4.3.1.1.',
             self::DEFAULT_CALENDAR_NEEDED,
         );
-    }
-
-    /**
-     * Whether this node says it is of that kind.
-     */
-    private static function isOfKind(INode $node, string $kind): bool
-    {
-        return $node instanceof IResourceType && in_array($kind, $node->resourceTypes(), true);
     }
 }

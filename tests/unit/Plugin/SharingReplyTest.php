@@ -383,9 +383,11 @@ final class SharingReplyTest extends TestCase
 
     /**
      * **But the one named after it is still read.** RFC 4791 §6.2.1 lets the
-     * property name more than one home — "There can be multiple" — so one
-     * address this server cannot resolve is one entry passed over and not the
-     * end of the list.
+     * property name more than one home — it identifies "the URL of any WebDAV
+     * collections that contain calendar collections owned by the associated
+     * principal resource", and defines it as `(DAV:href*)` — so one address
+     * this server cannot resolve is one entry passed over and not the end of
+     * the list.
      */
     public function testAHomeNamedAfterAnUnusableOneIsStillRead(): void
     {

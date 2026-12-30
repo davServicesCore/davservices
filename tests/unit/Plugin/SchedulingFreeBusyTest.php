@@ -17,8 +17,10 @@ use DavServices\Acl\Principal;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\CalDav\Schedule\ScheduleResponse;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\Method\Post;
@@ -83,6 +85,8 @@ use PHPUnit\Framework\TestCase;
  * got the default wrong would hide every calendar that never set it.
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class SchedulingFreeBusyTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';
@@ -316,6 +320,23 @@ END:VTIMEZONE
     public function testItAnswersARequestThatStaysUnderTheLimit(): void
     {
         self::assertSame(200, $this->post($this->aRequest([self::WILFREDO]), atMost: 2)->status());
+    }
+
+    /**
+     * **The ceiling is over the request, not over one calendar collection**,
+     * because §11.1 puts it on the operation: "Servers MUST ensure that
+     * clients cannot consume excessive server resources by carrying out
+     * "large" scheduling operations." Bernard keeps one object in each of
+     * two opaque collections, so a ceiling of one is reached by the second of
+     * them and by neither on its own. A count that began again at every
+     * collection would answer `200` and read both.
+     */
+    public function testTheCeilingIsOverTheRequestRatherThanOverOneCalendar(): void
+    {
+        $response = $this->post($this->aRequest([self::BERNARD]), atMost: 1, spread: true);
+
+        self::assertSame(403, $response->status());
+        self::assertStringContainsString('number-of-matches-within-limits', (string) $response->body());
     }
 
     /**
@@ -623,8 +644,9 @@ END:VTIMEZONE
         ?Limits $limits = null,
         bool $series = false,
         ?string $zone = null,
+        bool $spread = false,
     ): Response {
-        return $this->server($directory, $atMost, $unreadable, $nested, $owned, $limits, $series, $zone)->handle(new Request(
+        return $this->server($directory, $atMost, $unreadable, $nested, $owned, $limits, $series, $zone, $spread)->handle(new Request(
             'POST',
             $target,
             headers: new Headers(['Content-Type' => 'text/calendar; charset="utf-8"']),
@@ -690,6 +712,9 @@ END:VTIMEZONE
      * @param bool $series Whether Wilfredo's calendar holds a recurring hour
      *                     as well, which only an expansion reaches past the
      *                     first instance of
+     * @param bool $spread Whether Bernard keeps a second opaque calendar
+     *                     collection as well, so that the objects one request
+     *                     reaches lie in two of them rather than in one
      */
     private function server(
         bool $directory = true,
@@ -700,6 +725,7 @@ END:VTIMEZONE
         ?Limits $limits = null,
         bool $series = false,
         ?string $zone = null,
+        bool $spread = false,
     ): Server {
         $users = new MemoryCalendarUserBackend(self::ADDRESSES);
         $events = new EventEmitter();
@@ -769,6 +795,29 @@ END:VCALENDAR
             ));
         }
 
+        $bernard = (new MemoryCollection('bernard'))
+            // **The transparent one first.** §9.1 has it contribute nothing
+            // — and a guard that broke out of the walk instead of passing
+            // over would lose the opaque one behind it.
+            ->add(Calendar::of(self::aCalendarCalled(
+                'hidden',
+                ['20090603T090000Z', '20090603T100000Z'],
+            )))
+            ->add(Calendar::of(self::aCalendarCalled(
+                'work',
+                ['20090602T150000Z', '20090602T160000Z'],
+            )));
+
+        if ($spread) {
+            // **A second opaque collection holding one object.** Then one
+            // request reaches two objects, one in each, and a ceiling of one
+            // is reached by the second collection rather than inside either.
+            $bernard->add(Calendar::of(self::aCalendarCalled(
+                'spare',
+                ['20090603T100000Z', '20090603T110000Z'],
+            )));
+        }
+
         $tree = new Tree(
             (new MemoryCollection(''))
                 ->add((new MemoryCollection('calendars'))
@@ -781,19 +830,7 @@ END:VCALENDAR
                         ))))
                     ->add((new MemoryCollection('wilfredo'))
                         ->add(Calendar::of($wilfredo)))
-                    ->add((new MemoryCollection('bernard'))
-                        // **The transparent one first.** §9.1 has it
-                        // contribute nothing — and a guard that broke out of
-                        // the walk instead of passing over would lose the
-                        // opaque one behind it.
-                        ->add(Calendar::of(self::aCalendarCalled(
-                            'hidden',
-                            ['20090603T090000Z', '20090603T100000Z'],
-                        )))
-                        ->add(Calendar::of(self::aCalendarCalled(
-                            'work',
-                            ['20090602T150000Z', '20090602T160000Z'],
-                        )))))
+                    ->add($bernard))
                 ->add((new MemoryCollection('principals'))
                     ->add(new Principal(new PrincipalInfo('cyrus', 'Cyrus')))
                     ->add(new Principal(new PrincipalInfo('wilfredo', 'Wilfredo')))
