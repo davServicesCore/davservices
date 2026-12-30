@@ -26,6 +26,7 @@ use DavServices\Dav\PropPatchResult;
 use DavServices\Dav\Server;
 use DavServices\Exception\BadRequest;
 use DavServices\Exception\Conflict;
+use DavServices\Exception\Forbidden;
 use DavServices\Exception\IHttpFailure;
 use DavServices\Exception\MethodNotAllowed;
 use DavServices\Exception\UnsupportedMediaType;
@@ -440,7 +441,24 @@ final class MkCol
         // RFC 5689 asks for one operation that either succeeds or changes
         // nothing, and two calls could not give that.
         if ($parent instanceof IExtendedCollection) {
-            $parent->createExtendedCollection($name, $resourceTypes, $properties);
+            // **The one refusal that interface documents, read as what it
+            // documents.** `IExtendedCollection::createExtendedCollection()`
+            // says "@throws Forbidden If the collection will not take one of
+            // that kind", which is the very question RFC 5689 §3.3 adds its
+            // precondition for — so it is answered with the report rather
+            // than as a bare status. Measured on 30.12.2026: a store that
+            // threw it left the client a `403` with no body at all, while the
+            // same request into a collection that is no extended one was
+            // answered with the whole propstat report.
+            //
+            // A `Conflict` is left alone: the same DocBlock gives it to a
+            // name that was taken in the meantime, which is no property's
+            // doing.
+            try {
+                $parent->createExtendedCollection($name, $resourceTypes, $properties);
+            } catch (Forbidden $refusal) {
+                return $this->refuse($resourceTypes, $properties, $refusal->errorElement());
+            }
 
             return null;
         }
@@ -451,33 +469,63 @@ final class MkCol
     /**
      * Says which property this collection would not have, and creates nothing.
      *
-     * Two callers, one answer, because RFC 5689 §3.3 asks one question:
+     * **Three callers, one answer**, because RFC 5689 §3.3 asks one question:
      * whether "the server MUST support the specified resourcetype value for
-     * the specified collection". A kind no collection could report is
-     * refused by this server
-     * ({@see self::refusalOfAKindThatIsNoCollection()}); a kind this store
-     * will not make is refused by the store ({@see self::create()}). The
-     * client is told the same thing either way — the kind is the property
-     * that failed — because either way the kind is what it cannot have here.
+     * the specified collection". A kind no collection could report is refused
+     * by this server ({@see self::refusalOfAKindThatIsNoCollection()}); a kind
+     * a store that is no {@see IExtendedCollection} cannot make is refused for
+     * want of the means, and a kind an extended store will not make is refused
+     * by the store itself — both in {@see self::create()}. The client is told
+     * the same thing in all three cases, because in all three the kind is what
+     * it cannot have here.
+     *
+     * 📌 **The third of those used to say nothing.** A store throwing the
+     * `Forbidden` its own interface documents reached the client as a bare
+     * `403`, and the sentence above was a promise about callers that did not
+     * all keep it. What makes the report the memo's answer rather than an
+     * invention is §3's own account of how a special collection is made: "to
+     * create a collection of a particular type, the DAV:resourcetype XML
+     * element MUST be included in a DAV:set XML element" — so the kind **is**
+     * one of "the properties specified in the request body", and failing to
+     * set it is what §3 conditions its MUST on.
+     *
+     * **A store with something else to say is believed.** `$condition` is
+     * whatever refusal the store named, and it stands in for
+     * `DAV:valid-resourcetype` where there is one. The reading this rejects is
+     * to overwrite it: a store refusing for a reason of its own would then be
+     * made to tell the client the one thing that was not the matter. Where
+     * there is no kind to refuse it goes on the properties' own `propstat`
+     * instead, which is where RFC 4918 §16 puts a condition — "inside an
+     * 'error' element in the appropriate 'propstat".
      *
      * @param list<string> $resourceTypes
      * @param array<string, Element> $properties
+     * @param Element|string|null $condition What the store called its refusal,
+     *                                       where a store is what refused
      */
-    private function refuse(array $resourceTypes, array $properties): Response
-    {
+    private function refuse(
+        array $resourceTypes,
+        array $properties,
+        Element|string|null $condition = null,
+    ): Response {
         $report = new MkColResponse();
         $theKindWasRefused = $resourceTypes !== self::PLAIN;
 
         if ($theKindWasRefused) {
-            $report->add(403, ['{DAV:}resourcetype'], '{DAV:}valid-resourcetype');
+            $report->add(403, ['{DAV:}resourcetype'], $condition ?? '{DAV:}valid-resourcetype');
         }
 
         if ($properties !== []) {
             // RFC 4918 §9.2, which RFC 5689 borrows its atomicity from: what
             // was not itself refused failed for another's sake, and `424` says
             // so. Reporting these as `403` would send a client hunting for a
-            // second problem it does not have.
-            $report->add($theKindWasRefused ? 424 : 403, array_keys($properties));
+            // second problem it does not have — and a dependency names no
+            // condition, because nothing about it is the reason.
+            $report->add(
+                $theKindWasRefused ? 424 : 403,
+                array_keys($properties),
+                $theKindWasRefused ? null : $condition,
+            );
         }
 
         return $this->answer($report);
