@@ -69,10 +69,21 @@ final class RequirementIdsTest extends TestCase
      * Requirement texts cross-reference each other constantly — "siehe
      * R-QS-24" — and a reading that took those as definitions would make the
      * document define whatever it happened to mention.
+     *
+     * Every identifier in this file is one the document resolves, because
+     * this file is part of the tree the gate asks about and the gate cannot
+     * tell a sample from a citation — by design, since nothing reliably
+     * tells them apart. An invented one stood here until the commit that
+     * first made the file tracked, at which point the gate reported it,
+     * correctly — and writing that identifier out in this very sentence
+     * brought the gate back a second time, which is the same lesson twice.
+     * The cases lose nothing by it: each one reads a Markdown
+     * fragment of its own, so whether the identifiers in that fragment exist
+     * anywhere else never enters into the answer.
      */
     public function testAnIdentifierInsideARowDefinesNothing(): void
     {
-        $markdown = '| R-DAV-01 | Etwas MUSS geschehen, siehe R-QS-24 und R-ACL-99. |';
+        $markdown = '| R-DAV-01 | Etwas MUSS geschehen, siehe R-QS-24 und R-ACL-09. |';
 
         self::assertSame(['R-DAV-01'], RequirementIds::definedIn($markdown));
     }
