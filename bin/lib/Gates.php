@@ -112,6 +112,195 @@ final class Gates
     }
 
     /**
+     * Every file of this repository a Composer script ends up running.
+     *
+     * **The files are what a workflow can be held to.** A workflow names the
+     * command it runs, and `php bin/check-layers.php` in a YAML file is the
+     * same string as in `composer.json` — while a Composer script *name* may
+     * or may not appear there, depending on whether the workflow calls the
+     * script or the command behind it. Both are legitimate; only the file is
+     * common to both.
+     *
+     * That is what makes R-REL-08's second sentence measurable — "Ein Tag
+     * DARF NICHT etwas veröffentlichen, das die Pipeline zurückgewiesen
+     * hätte". It names a standard, **the pipeline**, and a standard that can
+     * be read off one file and looked for in another is one nobody has to
+     * remember.
+     *
+     * References are followed, because `composer check` is almost nothing
+     * but references. A step that runs no file of this repository —
+     * `@putenv`, `composer validate`, a vendor tool — is stepped over rather
+     * than broken off: `@putenv XDEBUG_MODE=coverage` is the *first* step of
+     * `test:coverage`, and stopping there would lose the whole coverage run.
+     * A reference that goes nowhere is stepped over for the same reason, and
+     * {@see self::before()} is where a named gate is held to existing.
+     *
+     * @param string $script the script to follow, e.g. `check`
+     * @param array<array-key, mixed> $manifest `composer.json`, decoded
+     *
+     * @throws InvalidArgumentException If the manifest does not define that
+     *                                  script, or any script it reaches holds
+     *                                  a step that is no command
+     *
+     * @return list<string> repository-relative paths, each once, in first-seen order
+     */
+    public static function filesRunBy(string $script, array $manifest): array
+    {
+        $scripts = $manifest['scripts'] ?? null;
+
+        if (!is_array($scripts) || !isset($scripts[$script])) {
+            throw new InvalidArgumentException(sprintf('The manifest defines no "%s".', $script));
+        }
+
+        return self::filesUnder($script, $scripts, []);
+    }
+
+    /**
+     * Those of the given files a workflow does not run.
+     *
+     * In the order asked after, so a message reads down the list of checks
+     * rather than down the workflow.
+     *
+     * A workflow runs a file two ways, and both count:
+     *
+     * - **by naming its path**, as `php bin/check-layers.php` — a line
+     *   copied from `composer.json`, which is a line that can fall behind;
+     * - **by calling a Composer script**, as `composer check` — which copies
+     *   nothing and therefore cannot. This is the form that takes the list
+     *   out of the workflow altogether, so a reading that only looked at
+     *   paths would call such a workflow empty and report every check as
+     *   missing. That is the most misleading answer available: wrong about
+     *   the one arrangement that cannot drift.
+     *
+     * Only the script actually called, though, and not any script. `ci.yml`
+     * calls `composer check:fuzz` and not `composer check`, so a reading
+     * that took one Composer call for the whole list would declare a
+     * pipeline complete whatever it left out. A script the manifest does
+     * not define covers nothing and is stepped over — a workflow may call
+     * `composer install` like anything else.
+     *
+     * **A comment does not count.** `docs.yml` names
+     * `bin/check-docblocks.php` in its header to say where the API
+     * documentation comes from, and reading that as a step would make that
+     * workflow a gate run.
+     *
+     * @param string $workflow the workflow file as it stands
+     * @param list<string> $files what it is held to running
+     * @param array<array-key, mixed> $manifest `composer.json`, decoded
+     *
+     * @return list<string>
+     */
+    public static function filesMissingFrom(string $workflow, array $files, array $manifest): array
+    {
+        $kept = [];
+
+        foreach (explode("\n", $workflow) as $line) {
+            // Trimmed on the left because every comment in these files is
+            // indented — they sit inside a `steps:` list — and a reading that
+            // only knew a comment at column zero would know none of them. Not
+            // trimmed on the right: a carriage return there reaches neither a
+            // file path nor the whitespace a script name is looked for
+            // against, as a mutation run showed by taking an `rtrim()` out
+            // and changing nothing.
+            $line = ltrim($line);
+
+            // A `run:` block's own lines carry no `run:` of their own, so the
+            // whole of a multi-line step is taken once its first line is
+            // seen, and a comment is dropped wherever it stands.
+            if (!str_starts_with($line, '#')) {
+                $kept[] = $line;
+            }
+        }
+
+        $ran = implode("\n", $kept);
+
+        $scripts = $manifest['scripts'] ?? null;
+        $byScript = [];
+
+        if (is_array($scripts)) {
+            foreach (array_keys($scripts) as $name) {
+                if (is_string($name) && preg_match('/composer ' . preg_quote($name, '/') . '(?:\s|$)/', $ran) === 1) {
+                    foreach (self::filesUnder($name, $scripts, []) as $file) {
+                        $byScript[] = $file;
+                    }
+                }
+            }
+        }
+
+        $missing = [];
+
+        foreach ($files as $file) {
+            if (!str_contains($ran, $file) && !in_array($file, $byScript, true)) {
+                $missing[] = $file;
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * The files a script and everything it refers to run.
+     *
+     * @param array<array-key, mixed> $scripts the manifest's whole `scripts` table
+     * @param list<string> $seen the scripts already being followed
+     *
+     * @throws InvalidArgumentException If a step is no command
+     *
+     * @return list<string>
+     */
+    private static function filesUnder(string $script, array $scripts, array $seen): array
+    {
+        if (in_array($script, $seen, true)) {
+            return [];
+        }
+
+        $steps = $scripts[$script] ?? null;
+        $steps = is_array($steps) ? $steps : [$steps];
+        $files = [];
+
+        foreach ($steps as $step) {
+            // **Refused rather than stepped over**, the same answer
+            // {@see self::before()} gives and for the same reason: a step
+            // with no command in it is a gate nobody can run, and passing
+            // over it would take a check out of the list while still
+            // reporting the list complete. A release is what hangs on this
+            // reading, so that is the one wrong answer it must not give.
+            if (!is_string($step)) {
+                throw new InvalidArgumentException(
+                    sprintf('"%s" holds a step that is no command.', $script),
+                );
+            }
+
+            $step = ltrim($step, '@');
+
+            // A reference is a step that names another script of the
+            // manifest; everything else is a command, and a command runs a
+            // file of this repository or it does not.
+            if (isset($scripts[$step])) {
+                foreach (self::filesUnder($step, $scripts, [...$seen, $script]) as $file) {
+                    $files[] = $file;
+                }
+
+                continue;
+            }
+
+            if (preg_match('#(?:^|\s)((?:bin|tests|src)/[^\s]+\.php)#', $step, $found) === 1) {
+                $files[] = $found[1];
+            }
+        }
+
+        $once = [];
+
+        foreach ($files as $file) {
+            if (!in_array($file, $once, true)) {
+                $once[] = $file;
+            }
+        }
+
+        return $once;
+    }
+
+    /**
      * What a green run here still does not say.
      *
      * **A hook that implied it had answered CI would be the most expensive
