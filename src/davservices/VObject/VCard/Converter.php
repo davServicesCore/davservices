@@ -223,6 +223,83 @@ final class Converter
     private const WORKED_ON_IN_THREE = ['SORT-AS', 'PREF', 'TYPE', 'MEDIATYPE'];
 
     /**
+     * The two properties RFC 2426 groups as geographical (§3.4), each of which
+     * the two versions write in a shape the other does not admit.
+     *
+     * `GEO` is "A single structured value consisting of two float values
+     * separated by the SEMI-COLON character (ASCII decimal 59)" in §3.4.2 and
+     * "A single URI." in RFC 6350 §6.5.2 — and both memos print **the same
+     * place** in their examples, `GEO:37.386013;-122.082932` against
+     * `GEO:geo:37.386013,-122.082932`.
+     *
+     * `TZ` is where the two defaults are each other's opposite: §3.4.1 says
+     * "The default is a single utc-offset value. It can also be reset to a
+     * single text value", §6.5.1 says "The default is a single text value. It
+     * can also be reset to a single URI or utc-offset value." So a `TZ` that
+     * said nothing about its type means something else the moment the version
+     * number changes, and what it meant has to be written out.
+     */
+    private const GEO = 'GEO';
+
+    private const TZ = 'TZ';
+
+    /**
+     * What a `VALUE` parameter says the value is.
+     */
+    private const VALUE = 'VALUE';
+
+    /**
+     * The three value types RFC 6350 §6.5.1 admits for a zone:
+     * `TZ-param = "VALUE=" ("text" / "uri" / "utc-offset")`.
+     */
+    private const TEXT = 'text';
+
+    private const UTC_OFFSET = 'utc-offset';
+
+    /**
+     * A `geo:` URI, with whatever stands after the two coordinates kept apart.
+     *
+     * **What stands there is kept apart rather than read.** RFC 6350 §6.5.2
+     * points at RFC 5870 for the scheme, which is not among the memos in
+     * `docs/referenzen/`, and nothing here needs it: RFC 2426 §3.4.2 gives the
+     * value two floats and no third, so whatever follows the longitude is
+     * named as a loss whatever it turns out to be.
+     *
+     * **The scheme is matched whatever its case**, neither vCard memo saying a
+     * word about the case of one — and `geo:` is the spelling RFC 6350 §6.5.2
+     * prints, so that is the one written out.
+     */
+    private const A_GEO_URI = '/^geo:([+-]?[0-9]+(?:\.[0-9]+)?),([+-]?[0-9]+(?:\.[0-9]+)?)(.*)$/i';
+
+    /**
+     * RFC 2426 §3.4.2's whole value, which §4 writes as
+     * `value = float-value ";" float-value` — the float being RFC 2425's
+     * `float = [sign] 1*DIGIT ["." 1*DIGIT]`, which is the grammar
+     * {@see \DavServices\VObject\Value\Real} reads for both versions.
+     */
+    private const A_PAIR_OF_FLOATS = '/^([+-]?[0-9]+(?:\.[0-9]+)?);([+-]?[0-9]+(?:\.[0-9]+)?)$/';
+
+    /**
+     * RFC 2426 §2.4.4's extended format: "Hour values are from 00 to 23, and
+     * minute values are from 00 to 59. Hour and minutes are 2-digits with high
+     * order zeroes required to maintain digit count. The extended format for
+     * ISO 8601 UTC offsets MUST be used." The colon is what "extended" means.
+     */
+    private const AN_EXTENDED_OFFSET = '/^([+-])([01][0-9]|2[0-3]):([0-5][0-9])$/';
+
+    /**
+     * RFC 6350 §4.7's basic format, which is §2.4.4's paragraph with one word
+     * changed: "The basic format for ISO 8601 UTC offsets MUST be used."
+     *
+     * 📌 **Neither is iCalendar's offset.** RFC 5545 §3.3.14 writes
+     * `time-numzone = ("+" / "-") time-hour time-minute [time-second]`, and
+     * §4.7 defines its own value type rather than importing that one — so a
+     * vCard offset has no seconds to lose in either direction, and
+     * {@see \DavServices\VObject\Value\UtcOffset} is the wrong reader for it.
+     */
+    private const A_BASIC_OFFSET = '/^([+-])([01][0-9]|2[0-3])([0-5][0-9])$/';
+
+    /**
      * This card as vCard 2.1.
      *
      * @throws ParseError If the component is not a vCard, or carries a
@@ -479,7 +556,14 @@ final class Converter
             }
 
             $sortString ??= $property->parameter('SORT-AS')?->value();
-            $written->add(self::inThreeZero($property, $name, $losses));
+            $onward = self::inThreeZero($property, $name, $losses);
+
+            // **Null is a property this version has no room for**, and one
+            // property comes back as that: a `GEO` written in a scheme 3.0
+            // cannot spell. See {@see self::geographicallyInThreeZero()}.
+            if ($onward !== null) {
+                $written->add($onward);
+            }
         }
 
         self::putTheSortStringIn($written, $sortString);
@@ -814,7 +898,74 @@ final class Converter
             $parameters[] = new Parameter('MEDIATYPE', [$media]);
         }
 
+        [$value, $parameters] = self::geographicallyInFourZero($name, $value, $parameters, $losses);
+
         return new Property($name, $value, $parameters, $property->group());
+    }
+
+    /**
+     * What RFC 2426 §3.4's two properties become on the way up.
+     *
+     * **A place becomes the URI RFC 6350 §6.5.2 asks for**, which is the same
+     * place §3.4.2 writes as two floats.
+     *
+     * **A zone that said nothing about its type has to start saying it**,
+     * because the two defaults are each other's opposite: the offset is
+     * written out in §4.7's basic format with `VALUE=utc-offset` beside it. A
+     * `TZ` that already carried a `VALUE` is left exactly as it is — §3.4.1's
+     * own second example is `TZ;VALUE=text:-05:00; EST; Raleigh/North
+     * America`, where a value that looks like an offset is expressly not one.
+     *
+     * **What cannot be read is carried as it stands and said**: such a card
+     * broke its own version's rule before it arrived, and inventing
+     * coordinates or hours out of it would be guessing at what its author
+     * meant.
+     *
+     * @param list<Parameter> $parameters
+     * @param list<Finding> $losses
+     *
+     * @param-out list<Finding> $losses
+     *
+     * @return array{string, list<Parameter>}
+     */
+    private static function geographicallyInFourZero(
+        string $name,
+        string $value,
+        array $parameters,
+        array &$losses,
+    ): array {
+        if ($name === self::GEO) {
+            if (preg_match(self::A_PAIR_OF_FLOATS, $value, $found) !== 1) {
+                $losses[] = self::loss($name, sprintf(
+                    'vCard 4.0 writes GEO as a URI (RFC 6350 §6.5.2) and "%s" is no pair of floats '
+                        . '(RFC 2426 §3.4.2), so it was carried as it stands.',
+                    $value,
+                ));
+
+                return [$value, $parameters];
+            }
+
+            return ['geo:' . $found[1] . ',' . $found[2], $parameters];
+        }
+
+        if ($name !== self::TZ || self::theValueTypeSaid($parameters) !== null) {
+            return [$value, $parameters];
+        }
+
+        if (preg_match(self::AN_EXTENDED_OFFSET, $value, $found) !== 1) {
+            $losses[] = self::loss($name, sprintf(
+                'A bare TZ is an offset in vCard 3.0 (RFC 2426 §3.4.1) and text in 4.0 '
+                    . '(RFC 6350 §6.5.1), and "%s" is no offset (§2.4.4), so it was carried as it stands.',
+                $value,
+            ));
+
+            return [$value, $parameters];
+        }
+
+        return [
+            $found[1] . $found[2] . $found[3],
+            [...$parameters, new Parameter(self::VALUE, [self::UTC_OFFSET])],
+        ];
     }
 
     /**
@@ -878,7 +1029,7 @@ final class Converter
      *
      * @param-out list<Finding> $losses
      */
-    private static function inThreeZero(Property $property, string $name, array &$losses): Property
+    private static function inThreeZero(Property $property, string $name, array &$losses): ?Property
     {
         $value = $property->value();
         $parameters = [];
@@ -929,7 +1080,178 @@ final class Converter
             $parameters[] = new Parameter('TYPE', $types);
         }
 
+        $geographically = self::geographicallyInThreeZero($name, $value, $parameters, $losses);
+
+        if ($geographically === null) {
+            return null;
+        }
+
+        [$value, $parameters] = $geographically;
+
         return new Property($name, $value, $parameters, $property->group());
+    }
+
+    /**
+     * What RFC 2426 §3.4's two properties become on the way down, or null
+     * where the value has no room in 3.0 at all.
+     *
+     * **A place goes back to two floats**, and a `VALUE` goes with it: §3.4.2
+     * writes no parameter for this property and §4 says "No parameters
+     * allowed", so a `VALUE=uri` carried over would call the pair a URI.
+     *
+     * **A scheme 3.0 cannot spell is left behind.** RFC 6350 §6.5.2 allows any
+     * — "The "geo" URI scheme [RFC5870] is particularly well suited for this
+     * property, but other schemes MAY be used" — and §3.4.2 allows no URI
+     * whatever, so nothing but the pair can come across. A height above the
+     * ground goes the same way, there being two floats here and no third.
+     *
+     * @param list<Parameter> $parameters
+     * @param list<Finding> $losses
+     *
+     * @param-out list<Finding> $losses
+     *
+     * @return array{string, list<Parameter>}|null
+     */
+    private static function geographicallyInThreeZero(
+        string $name,
+        string $value,
+        array $parameters,
+        array &$losses,
+    ): ?array {
+        if ($name === self::GEO) {
+            if (preg_match(self::A_GEO_URI, $value, $found) !== 1) {
+                $losses[] = self::loss($name, sprintf(
+                    'vCard 3.0 writes GEO as two floats (RFC 2426 §3.4.2) and has no room for "%s", '
+                        . 'so it was left behind.',
+                    $value,
+                ));
+
+                return null;
+            }
+
+            if ($found[3] !== '') {
+                $losses[] = self::loss($name, sprintf(
+                    'vCard 3.0 writes GEO as two floats (RFC 2426 §3.4.2), so GEO lost "%s".',
+                    $found[3],
+                ));
+            }
+
+            return [$found[1] . ';' . $found[2], self::withoutTheValueType($parameters)];
+        }
+
+        if ($name !== self::TZ) {
+            return [$value, $parameters];
+        }
+
+        return self::theZoneInThreeZero($value, $parameters, $losses);
+    }
+
+    /**
+     * A zone as RFC 2426 §3.4.1 writes one.
+     *
+     * **Text is spelt the same way in both versions** and is left alone.
+     *
+     * **An offset said out loud goes back to §2.4.4's extended format and
+     * loses the parameter**, that section writing only one `VALUE` for this
+     * property: "It can also be reset to a single text value." So `utc-offset`
+     * is what the default already says, and saying it twice would say
+     * something 3.0 has no spelling for.
+     *
+     * **Anything else becomes text**, which is what is left of §3.4.1's two:
+     * a URI is at least text, so the value comes across and the type it was
+     * declared to be is named as a loss. **A zone that said nothing is text
+     * too** — that being §6.5.1's default — and that one costs nothing, so
+     * nothing is said about it.
+     *
+     * @param list<Parameter> $parameters
+     * @param list<Finding> $losses
+     *
+     * @param-out list<Finding> $losses
+     *
+     * @return array{string, list<Parameter>}
+     */
+    private static function theZoneInThreeZero(string $value, array $parameters, array &$losses): array
+    {
+        $said = self::theValueTypeSaid($parameters);
+
+        if ($said === self::TEXT) {
+            return [$value, $parameters];
+        }
+
+        $without = self::withoutTheValueType($parameters);
+
+        if ($said === self::UTC_OFFSET) {
+            if (preg_match(self::A_BASIC_OFFSET, $value, $found) !== 1) {
+                $losses[] = self::loss(self::TZ, sprintf(
+                    'vCard 3.0 writes an offset with a colon (RFC 2426 §2.4.4) and "%s" is no offset '
+                        . '(RFC 6350 §4.7), so it was carried as it stands.',
+                    $value,
+                ));
+
+                return [$value, $without];
+            }
+
+            return [$found[1] . $found[2] . ':' . $found[3], $without];
+        }
+
+        if ($said !== null) {
+            $losses[] = self::loss(self::TZ, sprintf(
+                'vCard 3.0 writes TZ as an offset or as text (RFC 2426 §3.4.1), so VALUE=%s became VALUE=text.',
+                $said,
+            ));
+        }
+
+        return [$value, [...$without, new Parameter(self::VALUE, [self::TEXT])]];
+    }
+
+    /**
+     * What a `VALUE` among these parameters says the value is, lower-cased, or
+     * null where none of them says anything.
+     *
+     * **Matched whatever its spelling**, RFC 6350 §6.5.1 writing the three it
+     * admits as ABNF literals — `TZ-param = "VALUE=" ("text" / "uri" /
+     * "utc-offset")` — and RFC 5234 §2.3 making a literal case-insensitive:
+     * "ABNF strings are case insensitive and the character set for these
+     * strings is US-ASCII."
+     *
+     * @param list<Parameter> $parameters
+     */
+    private static function theValueTypeSaid(array $parameters): ?string
+    {
+        foreach ($parameters as $parameter) {
+            $said = $parameter->value();
+
+            // **A parameter with no value says nothing**, RFC 6350 §5.2
+            // writing `value-param = "VALUE=" value-type` with the equals sign
+            // and the type inside the production: a bare `VALUE` is no `VALUE`
+            // at all, so the property falls to its own version's default like
+            // one that carried none, and the empty parameter goes.
+            if ($said !== null && strcasecmp($parameter->name(), self::VALUE) === 0) {
+                return strtolower($said);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * These parameters without the `VALUE` among them.
+     *
+     * @param list<Parameter> $parameters
+     *
+     * @return list<Parameter>
+     */
+    private static function withoutTheValueType(array $parameters): array
+    {
+        $kept = [];
+
+        foreach ($parameters as $parameter) {
+            if (strcasecmp($parameter->name(), self::VALUE) !== 0) {
+                $kept[] = $parameter;
+            }
+        }
+
+        return $kept;
     }
 
     /**
