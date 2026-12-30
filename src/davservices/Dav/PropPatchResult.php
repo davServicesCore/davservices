@@ -130,7 +130,7 @@ final class PropPatchResult
      * **A refusal may name the condition it broke**, and RFC 4918 §16 makes
      * the naming a MUST wherever a memo has given the condition a name: "In a
      * 207 Multi-Status response, the XML element MUST appear inside an 'error'
-     * element in the appropriate 'propstat' or 'response' element depending on
+     * element in the appropriate 'propstat or 'response' element depending on
      * whether the condition applies to one or more properties or to the
      * resource as a whole." A property is the first of those two, so the name
      * is kept here and {@see MultiStatus} puts it in that property's

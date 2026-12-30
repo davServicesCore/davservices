@@ -32,14 +32,91 @@ final class MkColResponse
     private array $blocks = [];
 
     /**
+     * Adds everything one answer has to say, grouped as §14.22 allows.
+     *
+     * **One `propstat` per condition**, because RFC 4918 §14.22 gives a
+     * `propstat` a single `error?` and §16 has such a condition "appear
+     * inside an 'error' element in the appropriate 'propstat" — the memo
+     * leaves that closing apostrophe off, so the quotation stops where the
+     * memo does.
+     *
+     * Two properties refused at the same status for different reasons are
+     * therefore two blocks, and two refused for the same reason are one,
+     * which is what a `propstat` is for. The ones that named no condition are
+     * a block like any other.
+     *
+     * {@see MultiStatus::addProperties()} does the same for the `207` of a
+     * `PROPPATCH`, and does it separately: these are two documents of two
+     * memos, and the day one of them gains a child element of its own is the
+     * day a shared routine would have to be told them apart anyway.
+     *
+     * @param array<int, array<string, null>> $byStatus As
+     *                                                  {@see \DavServices\Dav\PropPatchResult::byStatus()}
+     *                                                  gives it
+     * @param array<string, Element|string> $errors As
+     *                                              {@see \DavServices\Dav\PropPatchResult::errors()}
+     *                                              gives it
+     */
+    public function addProperties(array $byStatus, array $errors = []): void
+    {
+        foreach ($byStatus as $status => $properties) {
+            $names = array_keys($properties);
+            $conditions = [];
+
+            foreach ($names as $name) {
+                $condition = $errors[$name] ?? null;
+
+                // **Strict, and that is the whole of the rule**: two names are
+                // the same condition where they read the same, two elements
+                // only where they *are* the same one, and nothing matches
+                // nothing. The identity half matters because §16 lets an
+                // element carry "child elements with specific error
+                // information" — two refusals naming one condition with
+                // different detail inside are two fates.
+                if (!in_array($condition, $conditions, true)) {
+                    $conditions[] = $condition;
+                }
+            }
+
+            foreach ($conditions as $condition) {
+                $this->add($status, self::whatNamed($condition, $names, $errors), $condition);
+            }
+        }
+    }
+
+    /**
+     * The properties of this status that named this condition, in the order
+     * the request named them.
+     *
+     * @param list<string> $names
+     * @param array<string, Element|string> $errors
+     *
+     * @return list<string>
+     */
+    private static function whatNamed(Element|string|null $condition, array $names, array $errors): array
+    {
+        $found = [];
+
+        foreach ($names as $name) {
+            if (($errors[$name] ?? null) === $condition) {
+                $found[] = $name;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * Adds the properties that all fared the same way.
      *
      * @param list<string> $properties Names as `{namespace}localname`
-     * @param string|null $error A precondition of RFC 4918 §16 or RFC 5689
-     *                           §5.3, as `{namespace}localname`, where one
-     *                           applies
+     * @param Element|string|null $error A precondition of RFC 4918 §16 or
+     *                                   RFC 5689 §3.3 where one applies: its
+     *                                   name where the element is empty, the
+     *                                   element itself where it carries
+     *                                   detail of its own
      */
-    public function add(int $status, array $properties, ?string $error = null): void
+    public function add(int $status, array $properties, Element|string|null $error = null): void
     {
         $block = new Element('{DAV:}propstat');
         $prop = new Element('{DAV:}prop');
@@ -56,7 +133,11 @@ final class MkColResponse
         if ($error !== null) {
             $failed = new Element('{DAV:}error');
 
-            $failed->append(new Element($error));
+            // A name is the empty element it stands for; an element is itself,
+            // because RFC 4918 §16 lets a condition carry "child elements with
+            // specific error information" and throwing that away would leave
+            // the client with the headline and none of the news.
+            $failed->append($error instanceof Element ? $error : new Element($error));
             $block->append($failed);
         }
 
