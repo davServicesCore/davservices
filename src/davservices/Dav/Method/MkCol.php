@@ -58,6 +58,13 @@ use DavServices\Xml\MkColResponse;
  * that does not can make plain collections and says so with
  * `DAV:valid-resourcetype` for anything else.
  *
+ * **One kind is nobody's business but this method's**, and it is the kind that
+ * is no collection: RFC 4918 §14.3 makes `DAV:collection` the element a
+ * collection's own `DAV:resourcetype` MUST contain, so a body asking for a
+ * kind without it is asking `MKCOL` to make the one thing it cannot. That is
+ * refused here rather than passed on, with the same condition and before the
+ * store is asked at all.
+ *
  * Registered like any other method:
  *
  *     $mkCol = new MkCol($server);
@@ -65,8 +72,15 @@ use DavServices\Xml\MkColResponse;
  */
 final class MkCol
 {
+    /**
+     * The one element RFC 4918 §14.3 asks of every collection: "The
+     * DAV:resourcetype property of a collection resource MUST contain this
+     * element."
+     */
+    private const COLLECTION = '{DAV:}collection';
+
     /** What `MKCOL` makes where the client asks for nothing in particular. */
-    private const PLAIN = ['{DAV:}collection'];
+    private const PLAIN = [self::COLLECTION];
 
     public function __construct(private readonly Server $server)
     {
@@ -132,6 +146,27 @@ final class MkCol
         $parent = $this->server->tree()->collectionAt($parentPath);
 
         [$resourceTypes, $properties, $asked] = $this->whatWasAskedFor($request);
+
+        // **RFC 4918 §14.3 is the one sentence a kind cannot get past.** "The
+        // DAV:resourcetype property of a collection resource MUST contain
+        // this element." §9.3 says what this method makes — "MKCOL creates a
+        // new collection resource at the location specified by the
+        // Request-URI" — and bounds a body to "creating collections, members
+        // of a collection, bodies of members, and properties on the
+        // collections or members", so there is no reading of a `MKCOL` under
+        // which the thing it makes is not a collection.
+        //
+        // **In document order**, which RFC 5689 §3 asks for and both its
+        // examples write the kind first in: a kind that can be no collection
+        // is answered before the values, and they are the `424` of §3.5's
+        // second propstat. Measured on 30.12.2026: a kind of
+        // `CALDAV:calendar` alone, and an empty `DAV:resourcetype`, were each
+        // answered `201` and handed to the store as they came.
+        $refusalOfTheKind = $this->refusalOfAKindThatIsNoCollection($resourceTypes, $properties);
+
+        if ($refusalOfTheKind !== null) {
+            return $refusalOfTheKind;
+        }
 
         // **RFC 4918 §4.1 does not care which method carried the value.** "A
         // live property has its syntax and semantics enforced by the server
@@ -243,6 +278,43 @@ final class MkCol
         unset($properties['{DAV:}resourcetype']);
 
         return [$resourceType === null ? self::PLAIN : self::namesOf($resourceType), $properties, $asked];
+    }
+
+    /**
+     * The answer where the kind asked for is one no collection could report,
+     * or nothing where `DAV:collection` is among it.
+     *
+     * **It is `DAV:valid-resourcetype` and nothing else.** RFC 5689 §3.3 adds
+     * that precondition for this very question — "The server MUST support the
+     * specified resourcetype value for the specified collection", used with
+     * "Typically 403 (Forbidden)" — and a value that would leave the new
+     * resource reading as a non-collection is one no server may support here.
+     * §15.9 is explicit about how such a value reads: "If the element
+     * contains no recognized child elements, it should be treated as a
+     * non-collection resource."
+     *
+     * **A body that names no kind is not asked**: it gets {@see self::PLAIN},
+     * which is the element itself, so the question answers itself there.
+     *
+     * 📌 **RFC 5689 §1's "special resource" is not a licence for this.** The
+     * introduction writes "alternatively, other properties can be used to
+     * create a 'special' resource", and the properties are where that
+     * specialness sits — §3's own MUST, two paragraphs later, still has the
+     * kind "include the DAV:collection element that needs to be present for
+     * any WebDAV collection", and §9.3 still bounds the body to collections
+     * and their members. An introduction that disagreed with both would be
+     * the loser anyway: it carries no keyword of RFC 2119.
+     *
+     * @param list<string> $resourceTypes
+     * @param array<string, Element> $properties
+     */
+    private function refusalOfAKindThatIsNoCollection(array $resourceTypes, array $properties): ?Response
+    {
+        if (in_array(self::COLLECTION, $resourceTypes, true)) {
+            return null;
+        }
+
+        return $this->refuse($resourceTypes, $properties);
     }
 
     /**
@@ -366,6 +438,15 @@ final class MkCol
 
     /**
      * Says which property this collection would not have, and creates nothing.
+     *
+     * Two callers, one answer, because RFC 5689 §3.3 asks one question:
+     * whether "the server MUST support the specified resourcetype value for
+     * the specified collection". A kind no collection could report is
+     * refused by this server
+     * ({@see self::refusalOfAKindThatIsNoCollection()}); a kind this store
+     * will not make is refused by the store ({@see self::create()}). The
+     * client is told the same thing either way — the kind is the property
+     * that failed — because either way the kind is what it cannot have here.
      *
      * @param list<string> $resourceTypes
      * @param array<string, Element> $properties
