@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace DavServices\CalDav\Schedule;
 
+use DavServices\VObject\Parameter;
+
 /**
  * What came of delivering a scheduling message (RFC 6638 §3.2.9).
  *
@@ -26,14 +28,23 @@ namespace DavServices\CalDav\Schedule;
  * > Section 7.3) to the "ATTENDEE" iCalendar property in the scheduling object
  * > resource being created, and set its value as described in Section 3.2.9.
  *
- * ## Four of the table's codes, because four are the answers this server has
+ * ## Seven of the table's codes, because seven are the answers a transport has
  *
- * §3.2.9 tabulates eleven. The ones here are the ones a local delivery can
- * end in, each with the sentence that picks it:
+ * §3.2.9 tabulates eleven. Six of the ones here are the ones a local delivery
+ * can end in, each with the sentence that picks it, and the seventh belongs to
+ * a transport that carries the message off this server ({@see ITransport}):
  *
  * - **{@see Delivered}** — "The scheduling message has been successfully
  *   delivered." A message written into the calendar user's own scheduling
  *   Inbox collection on this server has been, with nothing left to find out.
+ * - **{@see Sent}** — "The scheduling message has been successfully sent.
+ *   However, the server does not have explicit information about whether the
+ *   scheduling message was successfully delivered to the recipient. This state
+ *   can occur with 'store and forward' style scheduling protocols such as iMIP
+ *   [RFC6047] (iTIP using email)." Nothing this library ships answers it; it is
+ *   here because §1 has the memo be "compatible with servers being able to send
+ *   or receive scheduling messages with 'external' users", and a code no
+ *   deployment can reach is a row of the table kept empty by construction.
  * - **{@see NoSuchCalendarUser}** — "the server did not recognize the calendar
  *   user address as a valid calendar user", which is what
  *   {@see \DavServices\Backend\ICalendarUserBackend::principalFor()} answering
@@ -54,11 +65,13 @@ namespace DavServices\CalDav\Schedule;
  *   this one tells the organizer not to try again, where `5.2` would have them
  *   check the address — and the address was right.
  *
- * **The others are somebody else's to report.** `1.0` and `1.1` belong to a
- * server that hands a message to something slower than itself — §3.2.9.2 names
- * iMIP, "store and forward style scheduling protocols" — and this one either
- * has written the resource or has not. `3.8` is "insufficient privileges",
- * which needs §6's scheduling privileges to be there to consult.
+ * **`1.0` is still somebody else's to report.** It is a message "pending" —
+ * "the server is still in the process of sending the message" — and nothing
+ * here sends in the background: every transport this interface is asked of
+ * answers before the request does. A transport that queued its messages would
+ * need it, and would also need somewhere to write the status again later, which
+ * §3.2.9's own sentence foresees: "The status code value can be expected to
+ * change once the server has completed its sending and delivery attempts."
  *
  * **And the 2.x codes are not this server's to choose.** They are §3.2.9's
  * other kind — "a 'reply' status corresponding to the 'Attendee's' own
@@ -86,7 +99,20 @@ enum DeliveryStatus: string
     case Delivered = '1.2';
 
     /**
+     * §3.2.9.2: "Sent." — "The iTIP message has been sent, though no
+     * information about successful delivery is known."
+     *
+     * **No transport in this library answers it**, and that is the point of
+     * its being here: see the note above, and {@see ITransport}.
+     */
+    case Sent = '1.1';
+
+    /**
      * §3.2.9's `3.7`: no calendar user is reachable at that address.
+     *
+     * **The server's word and not a transport's**, since it is true only once
+     * every transport has been asked and none owned the address — which is
+     * what {@see ITransport} answers null for.
      */
     case NoSuchCalendarUser = '3.7';
 
@@ -145,4 +171,36 @@ enum DeliveryStatus: string
      * came of it ({@see Reply}), the reply being what the sending was for.
      */
     public const NAME = 'SCHEDULE-STATUS';
+
+    /**
+     * The one value §7.3 writes, which is a list where both of its kinds of
+     * status have something to say.
+     *
+     * > schedulestatusparam = "SCHEDULE-STATUS" "="
+     * >                     ( statcode
+     * >                    / DQUOTE statcode *("," statcode) DQUOTE)
+     *
+     * **A list is one value and not several**, so the commas are inside a
+     * quoted string — the reading {@see Reply::reportedIn()} already makes of
+     * the same grammar, and {@see \DavServices\VObject\Serializer} is what
+     * puts the quotes there.
+     *
+     * **What was ignored comes first**, which §7.3 does not decide and this
+     * does: §7.2's 2.3 is about the parameter the client wrote, and the
+     * delivery status is what came of the sending that followed it.
+     *
+     * A null code is the one case where nothing was sent and there is still
+     * something to say — §7.2's 2.3 on its own.
+     */
+    public static function parameterFor(bool $ignored, ?string $code): Parameter
+    {
+        $codes = $ignored ? [ForceSend::IGNORED] : [];
+
+        if ($code !== null) {
+            $codes[] = $code;
+        }
+
+        return new Parameter(self::NAME, [implode(',', $codes)]);
+    }
+
 }

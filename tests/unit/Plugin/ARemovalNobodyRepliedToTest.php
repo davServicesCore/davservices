@@ -19,7 +19,9 @@ use DavServices\CalDav\Calendar;
 use DavServices\CalDav\CalendarObject;
 use DavServices\CalDav\Schedule\Answer;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\SchedulingObject;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\AfterUnbind;
 use DavServices\Dav\Event\BeforeMethod;
@@ -110,6 +112,8 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversClass(Scheduling::class)]
 #[CoversClass(Answer::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class ARemovalNobodyRepliedToTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';

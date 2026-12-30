@@ -17,7 +17,9 @@ use DavServices\Acl\Principal;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Limits;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Outbox;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PropertiesRequested;
@@ -78,6 +80,8 @@ use PHPUnit\Framework\TestCase;
  * finding nothing leaves that answer standing.
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class SchedulingTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';

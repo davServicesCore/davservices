@@ -16,9 +16,12 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\Acl\Principal;
 use DavServices\Acl\Privilege;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Schedule\DeliveryStatus;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
 use DavServices\CalDav\Schedule\Outbox;
 use DavServices\CalDav\Schedule\Privileges;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\CurrentPrincipalRequested;
 use DavServices\Dav\Event\PrivilegeNeeded;
@@ -103,6 +106,9 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Scheduling::class)]
 #[CoversClass(Acl::class)]
 #[CoversClass(PrivilegeNeeded::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
+#[CoversClass(DeliveryStatus::class)]
 final class SchedulingSendPrivilegesTest extends TestCase
 {
     private const BERNARD = '/principals/bernard';

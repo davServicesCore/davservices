@@ -16,7 +16,10 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\Acl\Principal;
 use DavServices\Backend\ICalendarUserBackend;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Schedule\DeliveryStatus;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\BeforeUnbind;
 use DavServices\Dav\Event\PropertiesRequested;
@@ -98,6 +101,9 @@ use PHPUnit\Framework\TestCase;
  * collection", with §4.3.1.1's `CALDAV:default-calendar-needed`.
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
+#[CoversClass(DeliveryStatus::class)]
 final class SchedulingProcessingTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';
@@ -779,9 +785,11 @@ final class SchedulingProcessingTest extends TestCase
             if ($result->wants(self::HOME_SET)) {
                 $homes = ['/calendars/' . $node->name() . '/'];
 
-                // RFC 4791 §6.2.1: "There can be multiple calendar collection
-                // home sets per user." Cyrus has two, so that the order the
-                // property names them in decides something.
+                // RFC 4791 §6.2.1 identifies "the URL of any WebDAV
+                // collections that contain calendar collections owned by the
+                // associated principal resource", and defines the property as
+                // `(DAV:href*)`. Cyrus has two, so that the order the property
+                // names them in decides something.
                 if ($node->name() === 'cyrus') {
                     $homes[] = '/archive/cyrus/';
                 }

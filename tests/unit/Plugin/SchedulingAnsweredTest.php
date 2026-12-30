@@ -16,7 +16,10 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\Acl\Principal;
 use DavServices\Backend\ICalendarUserBackend;
 use DavServices\CalDav\Calendar;
+use DavServices\CalDav\Schedule\DeliveryStatus;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\ICollection;
@@ -86,6 +89,9 @@ use PHPUnit\Framework\TestCase;
  * (RFC 5546 §3.2.3 leaves the uninvited attendee to them as well).
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
+#[CoversClass(DeliveryStatus::class)]
 final class SchedulingAnsweredTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';

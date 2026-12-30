@@ -16,6 +16,8 @@ namespace DavServices\Tests\Unit\Plugin;
 use DavServices\Acl\Principal;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\Method\PropPatch;
@@ -98,6 +100,8 @@ use PHPUnit\Framework\TestCase;
  * promise a client something that can never take effect.
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class SchedulingDefaultCalendarTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';
@@ -188,10 +192,10 @@ final class SchedulingDefaultCalendarTest extends TestCase
     }
 
     /**
-     * **A second home of theirs counts**, because RFC 4791 §6.2.1 says there
-     * can be more than one: "There can be multiple calendar collection home
-     * sets per user." A rule that read only the first would refuse a calendar
-     * the deployment itself calls theirs.
+     * **A second home of theirs counts**, because RFC 4791 §6.2.1 allows more
+     * than one: the property identifies "Identifies the URL of any WebDAV collections that contain calendar collections owned by the associated principal resource", and its definition is
+     * `<!ELEMENT calendar-home-set (DAV:href*)>`. A rule that read only the
+     * first would refuse a calendar the deployment itself calls theirs.
      */
     public function testADefaultInASecondHomeOfTheirsIsWritten(): void
     {

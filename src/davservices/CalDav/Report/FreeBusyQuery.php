@@ -481,7 +481,7 @@ final class FreeBusyQuery
      * the resource", so an href naming anything else has named no owner — and
      * an address read off something that is not a principal would publish busy
      * time under a name nobody holds. The same reading
-     * {@see \DavServices\Plugin\Scheduling::principalAt()} makes.
+     * {@see \DavServices\CalDav\Schedule\Whereabouts::principalAt()} makes.
      *
      * @return array{string, Principal}|null
      */
@@ -511,7 +511,7 @@ final class FreeBusyQuery
      * answered is another plugin or a store: an element of some other name is
      * not an href, and one that arrives pretty-printed carries its own
      * indentation. The same reading
-     * {@see \DavServices\Plugin\Scheduling::hrefsIn()} makes of the three it
+     * {@see \DavServices\CalDav\Schedule\Whereabouts::hrefsIn()} makes of the three it
      * reads there.
      *
      * **The first, and not the list**, because one href is the whole of what

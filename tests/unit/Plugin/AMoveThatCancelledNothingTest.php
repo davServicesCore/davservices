@@ -17,6 +17,8 @@ use DavServices\Acl\Principal;
 use DavServices\Backend\ICalendarUserBackend;
 use DavServices\CalDav\Calendar;
 use DavServices\CalDav\Schedule\Inbox;
+use DavServices\CalDav\Schedule\LocalTransport;
+use DavServices\CalDav\Schedule\Whereabouts;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Dav\Event\PropertiesRequested;
 use DavServices\Dav\ICollection;
@@ -134,6 +136,8 @@ use PHPUnit\Framework\TestCase;
  * answered here by RFC 4791 §4.1's `UID` rule with a `403`.
  */
 #[CoversClass(Scheduling::class)]
+#[CoversClass(Whereabouts::class)]
+#[CoversClass(LocalTransport::class)]
 final class AMoveThatCancelledNothingTest extends TestCase
 {
     private const NS = 'urn:ietf:params:xml:ns:caldav';
