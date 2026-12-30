@@ -366,11 +366,21 @@ final class MkColTest extends TestCase
     }
 
     /**
-     * A backend that refuses answers with its own status. It knows why it will
-     * not have the collection, and inventing a property-by-property report for
-     * a refusal it never broke down that way would be making an answer up.
+     * A backend that refuses is answered with the same report as a collection
+     * that cannot make the kind for want of the means.
+     *
+     * 📌 **This case said the opposite until 30.12.2026**, and said why: that
+     * a backend "knows why it will not have the collection, and inventing a
+     * property-by-property report for a refusal it never broke down that way
+     * would be making an answer up". RFC 5689 §3 decides against that reading
+     * — see {@see ARefusalTheStoreSwallowedTest}, where the whole argument is
+     * written out. In short: the kind is one of "the properties specified in
+     * the request body", so a store that will not make it is a server that
+     * failed to set a property, which is what §3 conditions its MUST on; and
+     * §3.3 defines the condition for this exact question. A store with
+     * something else to say names its own condition and is believed.
      */
-    public function testABackendThatRefusesIsAnsweredWithItsOwnStatus(): void
+    public function testABackendThatRefusesIsAnsweredWithTheSameReport(): void
     {
         $root = $this->tree();
         $root->add((new MemoryExtendedCollection('calendars'))->refuseCreation());
@@ -378,7 +388,7 @@ final class MkColTest extends TestCase
         $response = $this->mkCol($root, '/calendars/work', $this->calendarBody());
 
         self::assertSame(403, $response->status());
-        self::assertNull($response->body());
+        self::assertStringContainsString('valid-resourcetype', (string) $response->body());
     }
 
     /**
