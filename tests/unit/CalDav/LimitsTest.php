@@ -427,9 +427,10 @@ final class LimitsTest extends TestCase
      * case's subject. The difference is that this rule is silent because
      * §3.3.10 says so, where the other was silent only by arithmetic.
      *
-     * **And it is what R-QS-32 asks of a case that costs this much.** The
-     * ceiling is spent on two things, one per period and one per candidate
-     * looked at, so ten thousand of them are five thousand periods — and the
+     * **And it is what the fifteen-minute CI bound asks of a case that costs
+     * this much.** The ceiling is spent on two things, one per period and one
+     * per candidate looked at, so ten thousand of them are five thousand
+     * periods — and the
      * cost is not in the turns but in what a turn hands over. Measured with
      * path coverage on 01.12.2026: an endless `FREQ=DAILY` yields 4998
      * instances and this case took **106.4 s** of the file's 114.6 s; the rule
@@ -484,7 +485,7 @@ final class LimitsTest extends TestCase
      * way: only the number handed in differs, so only the number handed in
      * can be the reason.
      *
-     * **This is what takes the file off R-QS-32's list.** Three call sites
+     * **This is what takes the file off the slow list.** Three call sites
      * passed the ceiling as a constant where six other classes take it as a
      * parameter, so a case about the ceiling had to spend ten thousand of
      * them. Measured on 02.12.2026 with path coverage, this file cost 12.9 s

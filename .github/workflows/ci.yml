@@ -64,6 +64,9 @@ jobs:
       - name: The published compatibility matrix
         run: php bin/check-compatibility-matrix.php
 
+      - name: Requirement identifiers that resolve
+        run: php bin/check-requirement-ids.php
+
       - name: composer.json is valid
         run: composer validate --strict --no-check-lock
 

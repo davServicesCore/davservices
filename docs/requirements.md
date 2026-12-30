@@ -14,6 +14,19 @@ Anforderungen an die Protokollbibliothek für WebDAV, CalDAV und CardDAV. Eigens
 
 **Besonderheit:** davServices ist eine eigenständige, öffentliche Protokollbibliothek. Die Anforderungen an Wartbarkeit, Dokumentation und Testabdeckung sind entsprechend streng.
 
+## Kennungen außerhalb dieser Fassung
+
+Diese Fassung hat den Stand vom 25.08.2026. Das Verzeichnis der Anforderungskennungen (Fassung 1.5, 12.11.2026) führt Kennungen, die hier noch nicht stehen, und der Quelltext verweist auf einige davon. Wer einen solchen Verweis auflösen will, findet die Anforderung dort und nicht hier:
+
+| Kennung | Wo sie geführt wird |
+|---|---|
+| `R-CAL-42`, `R-CAL-43`, `R-CAL-45` | CalDAV-Planung, nach dieser Fassung vergeben |
+| `R-PROD-01`, `R-PROD-07`, `R-PROD-12` | in den **Grundlagen** definiert, nicht in diesem Dokument |
+
+**`R-QS-32` ist keine Anforderung.** Die Kennung stand bis zum 30.12.2026 an neun Stellen im Quelltext und bezeichnete eine Vorgabe für dieses Projekt — ein ganzer CI-Lauf bleibt unter fünfzehn Minuten —, die nie als Anforderung vergeben wurde: die `R-QS`-Liste hier endet eine Nummer davor, und das Kennungsverzeichnis zählt für `R-QS` fünfzehn Anforderungen, also genau die hier geführten. Die Vorgabe selbst gilt weiter und steht jetzt bei `TestShards::MILLISECONDS_PER_RUN`, wo sie nachzulesen ist. Ebenso war `R-ACL-09` an zwei Stellen neben der Quelle zitiert, die beide Sätze trägt (RFC 3744 §8.1); die Kennung ist dort entfallen.
+
+`bin/check-requirement-ids.php` hält diese Liste bei jedem Commit gegen den Quelltext: Eine Kennung, die irgendwo im Baum zitiert wird und weder oben als Zeile noch hier steht, bricht den Build.
+
 ---
 
 ## 2. Rahmenbedingungen

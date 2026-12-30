@@ -651,10 +651,11 @@ final class CompFilterTest extends TestCase
      * this decisive: the range covers the hour the master itself occupies, and
      * an expansion that gave up without falling back would answer no.
      *
-     * ✔ **And the twenty turns are R-QS-32's**, not the proposition's. Until
-     * 04.12.2026 this filter spent R-CAL-08's whole allowance because no
-     * caller could name a smaller one, which R-CAL-08 requires of it; the
-     * ceiling is a parameter now and this case names twenty. **Nothing about
+     * ✔ **And the twenty turns are the CI bound's**, not the
+     * proposition's. Until 04.12.2026 this filter spent R-CAL-08's whole
+     * allowance because no caller could name a smaller one, which R-CAL-08
+     * requires of it; the ceiling is a parameter now and this case names
+     * twenty. **Nothing about
      * the subject moved** — the same rule, the same range over the master's
      * own hour, the same `catch` as the only arm that can answer yes — and
      * with path coverage the case fell from **9.810 s to 0.046 s**, its file

@@ -196,7 +196,8 @@ final class Limits
      *                        this library already take it as one, and because
      *                        a case about the limit would otherwise have to
      *                        spend ten thousand iterations to reach it
-     *                        (R-QS-32, 02.12.2026).
+     *                        (the fifteen-minute CI bound, 02.12.2026;
+     *                        {@see \TestShards::MILLISECONDS_PER_RUN}).
      *
      * @throws ParseError If a date limit is no iCalendar DATE-TIME. A
      *                    misconfigured server says so when it is put together

@@ -16,7 +16,7 @@ namespace DavServices\Acl;
 use DavServices\Exception\IHttpFailure;
 
 /**
- * Where an `ACL` request ends up (RFC 3744 §8.1, R-ACL-09).
+ * Where an `ACL` request ends up (RFC 3744 §8.1).
  *
  * **The other direction of {@see IPrivilegeResolver}**, and a seam of its own
  * rather than two more methods on that one. A deployment may perfectly well

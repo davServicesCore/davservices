@@ -968,9 +968,9 @@ final class TestShardsTest extends TestCase
     }
 
     /**
-     * **And one millisecond under it is still a measurement.** R-QS-32 holds a
-     * run to *under* fifteen minutes, so that is where the refusal starts and
-     * not a millisecond earlier.
+     * **And one millisecond under it is still a measurement.** The bound
+     * holds a run to *under* fifteen minutes, so that is where the refusal
+     * starts and not a millisecond earlier.
      */
     public function testAMeasurementJustUnderAWholeRunIsTaken(): void
     {

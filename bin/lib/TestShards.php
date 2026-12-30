@@ -106,7 +106,22 @@ final class TestShards
     public const MILLISECONDS_PER_KILOBYTE = 81;
 
     /**
-     * How many milliseconds a whole CI run may take, as R-QS-32 holds it.
+     * How many milliseconds a whole CI run may take.
+     *
+     * **Fifteen minutes, and this constant is where that comes from.** It is
+     * a standing instruction for this repository, given on 19.11.2026 after a
+     * run had grown to 1 h 16 m: a whole run stays under fifteen minutes, as
+     * a ceiling rather than a target, and for the run as a whole rather than
+     * the average of its jobs.
+     *
+     * It is **not** a numbered requirement, and was written as "R-QS-32" in
+     * nine places until 30.12.2026. `docs/requirements.md` carries "Status:
+     * normativ" and its R-QS list ends at R-QS-31; the identifier register of
+     * 12.11.2026 counts fifteen `R-QS` requirements, which is what that
+     * document holds. An identifier a reader cannot resolve in the document
+     * they were shipped is worse than no identifier: it reads as a citation
+     * and answers nothing. So the bound is cited from here, where it can be
+     * read.
      *
      * **A single test file recorded at this or more was not measured, it was
      * mis-timed.** On 08.12.2026 `hrtime()` on a Windows machine put
@@ -121,12 +136,12 @@ final class TestShards
      * where the count is capped. The number of jobs is not the kind of thing
      * that may go wrong quietly.
      *
-     * **The bound is R-QS-32's own rather than a guess at a slow file.** That
-     * requirement holds a whole run to *under* fifteen minutes, so this much
-     * for one test file is refused whichever way it came about: a broken clock
-     * is not a measurement, and a test file that honestly cost this much would
-     * break the requirement on its own and has to be read about rather than
-     * packed around.
+     * **The bound is the whole run's own rather than a guess at a slow file.**
+     * A run stays *under* fifteen minutes, so this much for one test file is
+     * refused whichever way it came about: a broken clock is not a
+     * measurement, and a test file that honestly cost this much would break
+     * the bound on its own and has to be read about rather than packed
+     * around.
      *
      * It is checked where the table is read rather than where it is written,
      * because the committed table is pasted in by hand from a run's artefact,

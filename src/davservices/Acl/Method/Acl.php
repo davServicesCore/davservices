@@ -30,7 +30,7 @@ use DavServices\Xml\Element;
 
 /**
  * Answers `ACL`: the access control list of one resource becomes exactly what
- * the body names (RFC 3744 §8.1, R-ACL-09).
+ * the body names (RFC 3744 §8.1).
  *
  * > An ACL method invocation modifies all non-inherited and non-protected
  * > ACEs in a resource's access control list to exactly match the ACEs
