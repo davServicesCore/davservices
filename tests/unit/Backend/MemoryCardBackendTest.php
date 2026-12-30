@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\ICardBackend;
+use DavServices\Contract\Backend\CardBackendContract;
 use DavServices\Dav\Cards\AddressBookInfo;
 use DavServices\Dav\Cards\CardInfo;
 use PHPUnit\Framework\Attributes\CoversClass;

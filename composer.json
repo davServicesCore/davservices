@@ -42,7 +42,8 @@
     },
     "autoload": {
         "psr-4": {
-            "DavServices\\": "src/davservices/"
+            "DavServices\\": "src/davservices/",
+            "DavServices\\Contract\\": "contract/"
         }
     },
     "autoload-dev": {
@@ -79,6 +80,7 @@
         "check:docblocks": "php bin/check-docblocks.php",
         "check:rfc": "php bin/check-rfc-matrix.php",
         "check:metadata": "composer validate --strict --no-check-lock",
+        "check:contract": "php bin/check-contract-suite.php",
         "check:autoload": "php tests/integration/standalone-autoloader.php",
         "check:coverage": "php bin/check-coverage.php build/logs/clover.xml 100",
         "test:costs": "php bin/test-costs.php build/coverage build/logs/coverage-cost.json",
@@ -95,6 +97,7 @@
             "@check:docblocks",
             "@check:rfc",
             "@check:metadata",
+            "@check:contract",
             "@style",
             "@analyse",
             "@php bin/say-what-only-ci-can-try.php commit"
@@ -107,6 +110,7 @@
             "@check:docblocks",
             "@check:rfc",
             "@check:metadata",
+            "@check:contract",
             "@style",
             "@analyse",
             "@test",
@@ -122,6 +126,7 @@
             "@check:docblocks",
             "@check:rfc",
             "@check:metadata",
+            "@check:contract",
             "@style",
             "@analyse",
             "@check:fuzz",
@@ -163,6 +168,7 @@
         "check:docblocks": "Fails if a shipped class-like or public method has no DocBlock with prose.",
         "check:rfc": "Fails if the conformance matrix has stopped describing the memos it covers: a section with no row, a row naming a section that does not exist, or one section with two rows.",
         "check:metadata": "Fails if composer.json is not strictly valid.",
+        "check:contract": "Fails if the reusable contract test suite would not reach a consumer: excluded from the archive by export-ignore, or mapped only under autoload-dev, which Composer applies to the root package alone.",
         "check:autoload": "Loads every class through the bundled autoloader, without Composer.",
         "check:coverage": "Enforces the coverage floor against an existing Clover report.",
         "test:costs": "Folds what each test file cost the shards to measure into one table, and prints it. The figures are what the packing of the next run wants, and they have to come from the machine that pays for them.",

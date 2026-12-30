@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\ILockBackend;
+use DavServices\Contract\Backend\LockBackendContract;
 use DavServices\Dav\Locks\LockInfo;
 use PHPUnit\Framework\Attributes\CoversClass;
 

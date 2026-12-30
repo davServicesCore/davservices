@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\ICalendarBackend;
+use DavServices\Contract\Backend\CalendarBackendContract;
 use DavServices\Dav\Calendars\CalendarInfo;
 use DavServices\Dav\Calendars\CalendarObjectInfo;
 use PHPUnit\Framework\Attributes\CoversClass;

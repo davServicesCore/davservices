@@ -15,7 +15,7 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\PrincipalBackend;
 use DavServices\Backend\IPrincipalBackend;
-use DavServices\Tests\Unit\Backend\PrincipalBackendContract;
+use DavServices\Contract\Backend\PrincipalBackendContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 use RuntimeException;
 

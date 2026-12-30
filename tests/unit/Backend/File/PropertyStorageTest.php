@@ -15,7 +15,7 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\PropertyStorage;
 use DavServices\Backend\IPropertyStorageBackend;
-use DavServices\Tests\Unit\Backend\PropertyStorageContract;
+use DavServices\Contract\Backend\PropertyStorageContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 use RuntimeException;
 

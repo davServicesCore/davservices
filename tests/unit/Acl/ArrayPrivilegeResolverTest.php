@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Acl;
 
 use DavServices\Acl\IPrivilegeResolver;
+use DavServices\Contract\Acl\PrivilegeResolverContract;
 
 /**
  * The contract, run against the resolver the tests keep their rules in.

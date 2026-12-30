@@ -50,7 +50,7 @@ use DateTimeImmutable;
  *   no longer answer from, and §3.2's `DAV:valid-sync-token` is what it says
  *   about them.
  *
- * `tests/unit/Sync/JournalBackendContract.php` is the executable form of that
+ * `contract/Sync/JournalBackendContract.php` is the executable form of that
  * (R-BE-04).
  *
  * **The reference implementations are not for production** (R-BE-05).

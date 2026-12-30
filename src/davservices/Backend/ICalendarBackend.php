@@ -103,7 +103,7 @@ use DavServices\Exception\NotFound;
  *   `work` is the ordinary case rather than the exotic one — and a store keyed
  *   on the name alone would serve one of them the other's appointments.
  *
- * `tests/unit/Backend/CalendarBackendContract.php` is the executable form of
+ * `contract/Backend/CalendarBackendContract.php` is the executable form of
  * all of that (R-BE-04), and every implementation that ships here runs it.
  *
  * **The reference implementations are not for production** (R-BE-05).

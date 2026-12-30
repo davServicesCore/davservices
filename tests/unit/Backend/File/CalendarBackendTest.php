@@ -15,9 +15,9 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\CalendarBackend;
 use DavServices\Backend\ICalendarBackend;
+use DavServices\Contract\Backend\CalendarBackendContract;
 use DavServices\Dav\Calendars\CalendarObjectInfo;
 use DavServices\Exception\NotFound;
-use DavServices\Tests\Unit\Backend\CalendarBackendContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;

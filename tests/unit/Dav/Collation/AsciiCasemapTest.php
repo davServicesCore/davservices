@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Tests\Unit\Dav\Collation;
 
+use DavServices\Contract\Dav\Collation\CollationContract;
 use DavServices\Dav\Collation\AsciiCasemap;
 use DavServices\Dav\Collation\Collation;
 use PHPUnit\Framework\Attributes\CoversClass;

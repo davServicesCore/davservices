@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\IPropertyStorageBackend;
+use DavServices\Contract\Backend\PropertyStorageContract;
 
 /**
  * The contract, run against the storage that lives in an array.

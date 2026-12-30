@@ -15,6 +15,7 @@ namespace DavServices\Tests\Unit\Acl;
 
 use DavServices\Acl\IPrivilegeResolver;
 use DavServices\Acl\MemoizingPrivilegeResolver;
+use DavServices\Contract\Acl\PrivilegeResolverContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 /**

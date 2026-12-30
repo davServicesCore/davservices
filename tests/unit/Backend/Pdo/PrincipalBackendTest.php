@@ -15,8 +15,8 @@ namespace DavServices\Tests\Unit\Backend\Pdo;
 
 use DavServices\Backend\IPrincipalBackend;
 use DavServices\Backend\Pdo\PrincipalBackend;
+use DavServices\Contract\Backend\PrincipalBackendContract;
 use DavServices\Dav\Acl\PrincipalInfo;
-use DavServices\Tests\Unit\Backend\PrincipalBackendContract;
 use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\Attributes\CoversClass;

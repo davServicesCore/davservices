@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace DavServices\Tests\Unit\Sync;
 
+use DavServices\Contract\Sync\JournalBackendContract;
 use DavServices\Sync\Change;
 use DavServices\Sync\IJournalBackend;
 

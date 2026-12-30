@@ -135,7 +135,7 @@ set of privileges on a path.
 **`forPaths()` is part of the contract, not a convenience.** A `PROPFIND` with
 `Depth: 1` over two hundred members asks about two hundred paths; a resolver
 answering them one at a time turns one request into two hundred queries while
-satisfying every other rule. `tests/unit/Acl/PrivilegeResolverContract.php`
+satisfying every other rule. `contract/Acl/PrivilegeResolverContract.php`
 counts, so that such an implementation is caught rather than merely
 disapproved of (R-PRIV-01).
 

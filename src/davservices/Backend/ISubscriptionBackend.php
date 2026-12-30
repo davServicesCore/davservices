@@ -79,7 +79,7 @@ use DavServices\Exception\NotFound;
  *   the ordinary case rather than the exotic one, and a store keyed on the name
  *   alone would serve one of them the other's feed.
  *
- * `tests/unit/Backend/SubscriptionBackendContract.php` is the executable form
+ * `contract/Backend/SubscriptionBackendContract.php` is the executable form
  * of all of that (R-BE-04), and every implementation that ships here runs it.
  *
  * **The reference implementations are not for production** (R-BE-05).

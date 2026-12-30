@@ -152,14 +152,24 @@ function claimsIn(string $block): array
 /**
  * Every test class this repository holds, by its name.
  *
+ * Two trees, because a case the matrix may name is not only one that runs
+ * here. `contract/` holds the reusable contract suite (R-PROD-12), which is
+ * shipped and run against each implementation, and five rows of this matrix
+ * cite one — `§6.4` rests on `LockBackendContract` and `§8.8` on what the
+ * calendar and card stores promise about entity tags. Those are the cases
+ * that answer for the most implementations of all, so leaving the tree out
+ * would make the matrix unable to name its strongest evidence.
+ *
  * @return list<string>
  */
 function theCases(): array
 {
     $names = [];
 
-    foreach (Scanner::phpFiles(__DIR__ . '/../tests') as $file) {
-        $names[] = basename($file, '.php');
+    foreach (['/../tests', '/../contract'] as $tree) {
+        foreach (Scanner::phpFiles(__DIR__ . $tree) as $file) {
+            $names[] = basename($file, '.php');
+        }
     }
 
     return $names;

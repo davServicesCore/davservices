@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace DavServices\Tests\Unit\Backend;
+namespace DavServices\Contract\Backend;
 
 use DateTimeImmutable;
 use DavServices\Backend\ILockBackend;
