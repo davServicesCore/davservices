@@ -691,9 +691,21 @@ final class GatesTest extends TestCase
      * suite does not reach a consumer, which is exactly what
      * `bin/check-contract-suite.php` exists to refuse.
      *
-     * Asked of `ci.yml` rather than of `composer check` because that is what
-     * the sentence says. The two agree today; if they ever stop agreeing,
-     * the requirement's own word decides.
+     * **The list asked after is `composer check`, and `ci.yml` is measured
+     * against it too.** The first sentence of the requirement is absolute —
+     * "sämtliche" means all of them, not all of them that one workflow
+     * happens to call — and the manifest names that list itself: `check` is
+     * described as "Runs every gate the CI pipeline enforces". Taking
+     * `ci.yml` for the list instead missed the fuzz sweep in the first
+     * draft, because `ci.yml` calls it as `composer check:fuzz` rather than
+     * by path: six missing checks were reported where there were seven.
+     *
+     * **`quality.yml` is deliberately not asked.** It leaves out
+     * `bin/test-costs.php`, and that stands: R-REL-08 binds a version tag,
+     * R-QS-30 binds the checks "die den Build brechen", and the weekly run
+     * breaks no build. No line carries a duty for it, and the fold refuses
+     * nothing there that `bin/merge-coverage.php` and
+     * `bin/check-coverage.php` do not refuse already.
      */
     public function testAVersionTagRunsEveryCheckThePipelineRuns(): void
     {
