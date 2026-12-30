@@ -69,6 +69,12 @@ jobs:
       - name: The RFC conformance matrix
         run: php bin/check-rfc-matrix.php
 
+      - name: The shipped contract suite
+        run: php bin/check-contract-suite.php
+
+      - name: The published compatibility matrix
+        run: php bin/check-compatibility-matrix.php
+
       - name: composer.json is valid
         run: composer validate --strict --no-check-lock
 

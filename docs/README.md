@@ -8,6 +8,7 @@
 | [Plugins](plugins.md) | You are extending or replacing behaviour |
 | [Server configuration](server-configuration.md) | Clients fail to connect |
 | [RFC compliance](rfc-compliance.md) | You need to know exactly what is implemented |
+| [Compatibility](compatibility.md) | You need to know what this is run against: PHP versions, database dialects, extensions |
 | [Upgrading](upgrading.md) | You are moving between major versions |
 | [Anforderungen](requirements.md) | You need the normative requirement a behaviour derives from (German) |
 
