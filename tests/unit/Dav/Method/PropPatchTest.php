@@ -176,7 +176,7 @@ final class PropPatchTest extends TestCase
      * **And the condition a listener names reaches the body**, inside the
      * `propstat` of the property it is about. RFC 4918 §16: "In a 207
      * Multi-Status response, the XML element MUST appear inside an 'error'
-     * element in the appropriate 'propstat' or 'response' element depending
+     * element in the appropriate 'propstat or 'response' element depending
      * on whether the condition applies to one or more properties or to the
      * resource as a whole."
      */

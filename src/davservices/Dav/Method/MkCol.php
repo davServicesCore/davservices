@@ -17,6 +17,7 @@ use DavServices\Dav\Event\AfterBind;
 use DavServices\Dav\Event\AfterCreateCollection;
 use DavServices\Dav\Event\BeforeBind;
 use DavServices\Dav\Event\BeforeCreateCollection;
+use DavServices\Dav\Event\CollectionPropertiesChanging;
 use DavServices\Dav\Event\PrivilegeNeeded;
 use DavServices\Dav\ICollection;
 use DavServices\Dav\IExtendedCollection;
@@ -181,7 +182,7 @@ final class MkCol
         // RFC 5689 §3 wants "all executed instructions MUST be undone" on any
         // failure, and the only undo a server can promise without one is to
         // have begun nothing.
-        $refusalOfAValue = $this->refusalOfAValueNoDefinitionAllows($path, $asked);
+        $refusalOfAValue = $this->refusalOfAValueNoDefinitionAllows($path, $asked, $resourceTypes);
 
         if ($refusalOfAValue !== null) {
             return $refusalOfAValue;
@@ -339,13 +340,26 @@ final class MkCol
      * RFC 5689 §3.3 adds `DAV:valid-resourcetype`, and not one of the eight
      * is about a value a definition forbids.
      *
+     * **And a definition this layer never heard of is asked for too.** RFC
+     * 5689 §4 makes this method stand in for another memo's `MKxxx` — "the
+     * server MUST support use of the extended MKCOL method to achieve the
+     * same result as the MKxxx method of the other extension" — and the same
+     * result includes the refusals that method owes. A method of `Dav` knows
+     * nothing of calendars, so {@see CollectionPropertiesChanging} is where a
+     * plugin that does is asked, and it answers into the same result. That is
+     * how a `CALDAV:calendar-timezone` which is no iCalendar object is refused
+     * here as `MKCALENDAR` refuses it; measured on 30.12.2026, it was taken
+     * with a `201` and handed to the store.
+     *
      * @param array<string, Element> $asked
+     * @param list<string> $resourceTypes
      */
-    private function refusalOfAValueNoDefinitionAllows(string $path, array $asked): ?Response
+    private function refusalOfAValueNoDefinitionAllows(string $path, array $asked, array $resourceTypes): ?Response
     {
         $result = new PropPatchResult($path, $asked);
 
         LivePropertyValues::refuseWhatDoesNotComplyIn($result);
+        $this->server->events()->emit(new CollectionPropertiesChanging($result, $resourceTypes));
 
         if (!$result->hasFailure()) {
             return null;
@@ -353,9 +367,7 @@ final class MkCol
 
         $report = new MkColResponse();
 
-        foreach ($result->byStatus() as $status => $names) {
-            $report->add($status, array_keys($names));
-        }
+        $report->addProperties($result->byStatus(), $result->errors());
 
         return $this->answer($report);
     }

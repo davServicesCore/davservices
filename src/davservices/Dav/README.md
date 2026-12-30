@@ -22,6 +22,7 @@ may ask of a node; the `Tree` is the only thing that turns a path into one.
 | `Event\AfterUnbind` | Raised for every node that really went, for a plugin to clear up after |
 | `Method\MkCol` | Answers `MKCOL`: a collection, plain or of the kind RFC 5689 asks for |
 | `Event\BeforeCreateCollection` | Raised before one is made, carrying the kind; a listener refuses by throwing |
+| `Event\CollectionPropertiesChanging` | Raised before one is made, carrying what the body sets; a listener refuses a value with the condition its memo names, which is where RFC 5689 §4's "same result as the MKxxx method" is kept |
 | `Event\AfterCreateCollection` | Raised once one has been made |
 | `Method\PropFind` | Answers `PROPFIND`: what a client is told about the resources under a path |
 | `PropFindResult`, `PropFindForm` | What has been answered for one resource, and how it was asked for |

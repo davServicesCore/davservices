@@ -127,7 +127,8 @@ final class MultiStatusTest extends TestCase
     /**
      * **A property that names a condition gets a `propstat` of its own.**
      * RFC 4918 §16 puts the condition "inside an 'error' element in the
-     * appropriate 'propstat'", and §14.22 gives a `propstat` one `error?` —
+     * appropriate 'propstat", the memo's own missing apostrophe and all, and
+     * §14.22 gives a `propstat` one `error?` —
      * so two reasons are two blocks. A `propstat` holds the properties that
      * fared identically, and a different reason is a different fate even at
      * the same status.

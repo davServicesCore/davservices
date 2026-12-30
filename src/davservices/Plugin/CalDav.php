@@ -29,6 +29,7 @@ use DavServices\Dav\Event\BeforeCreateCollection;
 use DavServices\Dav\Event\BeforeCreateFile;
 use DavServices\Dav\Event\BeforeMove;
 use DavServices\Dav\Event\BeforeWriteContent;
+use DavServices\Dav\Event\CollectionPropertiesChanging;
 use DavServices\Dav\Event\OptionsRequested;
 use DavServices\Dav\Event\PropertiesChanging;
 use DavServices\Dav\Event\PropertiesRequested;
@@ -340,6 +341,7 @@ final class CalDav
         $events->on(PropertiesRequested::class, $this->describe(...));
         $events->on(PropertiesChanging::class, $this->guardChangingProperties(...));
         $events->on(BeforeCreateCollection::class, $this->refuseNesting(...));
+        $events->on(CollectionPropertiesChanging::class, $this->guardMakingACalendar(...));
         $events->on(BeforeCopy::class, $this->refuseABadDestination(...));
         $events->on(BeforeMove::class, $this->refuseABadDestination(...));
         $events->on(BeforeCreateFile::class, $this->validateTheObject(...));
@@ -521,6 +523,56 @@ final class CalDav
             if (TimeZone::in($value instanceof Element ? $value->text() : $value) === null) {
                 $result->set($name, 409, self::VALID_CALENDAR_DATA);
             }
+        }
+    }
+
+    /**
+     * §5.3.1's time zone precondition, for a calendar made by an extended
+     * `MKCOL` instead of by `MKCALENDAR`.
+
+     * **RFC 5689 §4 is why this exists at all**: "If a server supports this
+     * extension and the other extension listed, then the server MUST support
+     * use of the extended MKCOL method to achieve the same result as the MKxxx
+     * method of the other extension", and §4.1 names this memo's `MKCALENDAR`
+     * as the one other extension it lists. Measured on 30.12.2026: a
+     * `CALDAV:calendar-timezone` of `Europe/Berlin` was refused `403` with
+     * `CALDAV:valid-calendar-data` by `MKCALENDAR` and **taken with a `201` by
+     * the extended `MKCOL`**, which then handed it to the store. That is not
+     * the same result.
+     *
+     * **The rule itself is nowhere near here.** What counts as a time zone is
+     * {@see TimeZone}'s answer, and all three ways in ask it: `MKCALENDAR`
+     * through its own precondition, a `PROPPATCH` through
+     * {@see self::guardChangingProperties()}, and this. What differs is only
+     * the shape each memo wants the answer in — RFC 4791 §5.3.1.1's `207` for
+     * one, RFC 5689 §3.5's `DAV:mkcol-response` for the other.
+     *
+     * **Only on a calendar**, because §5.2.2 says what the property is for:
+     * "Specifies a time zone on a calendar collection." On anything else the
+     * name is a dead property, and RFC 4918 §15 has the server "merely record
+     * the value of the property verbatim" — judging it there would be this
+     * plugin deciding what a name means outside the collections it speaks for.
+     *
+     * **And removing it is not setting it to nonsense**: §5.2.2 has it that
+     * "in the absence of this property, the server MAY rely on the time zone
+     * of their choice", so a request that carries none asks for nothing this
+     * can refuse.
+     */
+    public function guardMakingACalendar(CollectionPropertiesChanging $event): void
+    {
+        if (!in_array(Calendar::CALENDAR, $event->resourceTypes(), true)) {
+            return;
+        }
+
+        $result = $event->result();
+        $zone = $result->mutations()[self::TIMEZONE] ?? null;
+
+        if ($zone === null) {
+            return;
+        }
+
+        if (TimeZone::in($zone instanceof Element ? $zone->text() : $zone) === null) {
+            $result->set(self::TIMEZONE, 409, self::VALID_CALENDAR_DATA);
         }
     }
 
