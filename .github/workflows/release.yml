@@ -32,20 +32,31 @@ jobs:
 
       - uses: ramsey/composer-install@v4
 
-      # A tag must never ship something the pipeline would have rejected.
+      # R-REL-08: "Bei jedem Versions-Tag MUSS die Pipeline sämtliche
+      # Prüfungen erneut ausführen […] Ein Tag DARF NICHT etwas
+      # veröffentlichen, das die Pipeline zurückgewiesen hätte."
+      #
+      # So this calls the list rather than copying it. It used to copy it, and
+      # fell seven checks behind: the DocBlock check, the RFC matrix, the
+      # shipped contract suite, the compatibility matrix, the fuzz sweep, the
+      # cost fold and the Composer-free autoloader were all absent under a
+      # step named "Re-run every gate". A tag could therefore have published a
+      # package whose contract suite does not reach a consumer — which is
+      # precisely what bin/check-contract-suite.php exists to refuse, and
+      # precisely the kind of fault that only shows up in the download.
+      #
+      # `composer check` runs the coverage one shard after another rather than
+      # beside each other, which is what a single job wants anyway; see
+      # bin/lib/TestShards.php. **Do not move it to `check` with lanes**: a
+      # run on several lanes writes no cost table on purpose — a clock under
+      # load is not a clock — and `@test:costs`, which `check` runs after the
+      # merge, then fails with "no shard wrote what it measured". Measured
+      # here on 30.12.2026: after a lanes run `composer test:costs` exits 1,
+      # after a single shard it folds that shard's ten figures and exits 0.
+      #
+      # GatesTest holds this step to the list.
       - name: Re-run every gate
-        run: |
-          php bin/check-no-runtime-deps.php
-          php bin/check-namespace.php
-          php bin/check-forbidden-terms.php
-          php bin/check-layers.php
-          composer validate --strict --no-check-lock
-          composer analyse
-          composer style
-          # In shards, for the reason given in ci.yml; one after the other here.
-          php bin/coverage-shard.php all
-          php bin/merge-coverage.php build/coverage build/logs/clover.xml
-          php bin/check-coverage.php build/logs/clover.xml 100
+        run: composer check
 
       - name: Tag matches composer branch-alias
         run: |
