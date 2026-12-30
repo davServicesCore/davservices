@@ -425,9 +425,10 @@ final class RescheduleTest extends TestCase
      * it standing where an instance was in fact added would break a MUST. The
      * change to the rule is known to have happened; only its effect is not.
      *
-     * ✔ **And the twenty turns are R-QS-32's**, not the proposition's. This
-     * case used to spend R-CAL-08's whole allowance on each of the two
-     * revisions, because no caller could name a smaller one; since 04.12.2026
+     * ✔ **And the twenty turns are the CI bound's**, not the
+     * proposition's. This case used to spend R-CAL-08's whole allowance on
+     * each of the two revisions, because no caller could name a smaller one;
+     * since 04.12.2026
      * {@see Reschedule::appliedTo()} takes the ceiling as the requirement asks
      * it to. **Nothing about the subject moved** — the rule still names the
      * 30th of February, the expansion still yields nothing whatever before it

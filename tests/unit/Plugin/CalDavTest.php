@@ -992,8 +992,8 @@ final class CalDavTest extends TestCase
         // instances through the whole expansion and cost **97.6 s of the
         // 146.5 s** this file takes under path coverage — one case of 97,
         // which made shard 1 the longest job of the run at 266 s and the run
-        // itself 333 s. R-QS-32, and the same shape as the eleven turns of
-        // #152.
+        // itself 333 s. The fifteen-minute CI bound, and the same shape
+        // as the eleven turns of #152.
         yield 'max-instances' => [
             'max-instances',
             403,
