@@ -38,6 +38,23 @@ use DavServices\Http\Request;
 final class Copy extends Transfer
 {
     /**
+     * **RFC 3744's normative Appendix B, the `COPY (target exists)` row**:
+     * "`<D:read>`, `<D:write-content>` and `<D:write-properties>` on target
+     * resource". The `read` is asked on the source, where
+     * {@see \DavServices\Plugin\Acl} asks it; these two are the ones about
+     * the resource being written over.
+     *
+     * **Measured on 29.12.2026**: a client holding `DAV:bind` and
+     * `DAV:unbind` on the collection, `DAV:read` on the source and nothing
+     * at all on the resource it landed on copied over that resource and was
+     * answered `204`, where the appendix says "the privileges listed, if
+     * denied, MUST cause access to be denied".
+     *
+     * @var list<string>
+     */
+    protected const ALSO_AT_A_DESTINATION_THAT_EXISTS = ['{DAV:}write-content', '{DAV:}write-properties'];
+
+    /**
      * RFC 4918 §9.8.3: `0` and `infinity`, and nothing else.
      *
      * @throws BadRequest If it asked for anything else

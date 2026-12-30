@@ -207,11 +207,25 @@ final class AuthorisationBeforeWhatIsInTheWayTest extends TestCase
         self::assertSame(403, $response->status());
     }
 
+    /**
+     * 📌 **The grant gained two privileges on 29.12.2026.** RFC 3744's
+     * normative Appendix B asks `DAV:write-content` and
+     * `DAV:write-properties` on a destination a `COPY` lands on where
+     * something is already there, and this server asked for neither until
+     * then ({@see ACopyNoPrivilegeStoppedTest}). So the `412` this case is
+     * about was reached past a refusal that should have come first — which
+     * is the very order §10.6 sets, read here for the `412` and there for
+     * the `403`.
+     */
     public function testWhoeverMayCopyIsStillToldTheDestinationIsTaken(): void
     {
         $response = $this
             ->server(
-                granted: [self::ALICE => ['work.ics' => ['{DAV:}read'], '' => ['{DAV:}bind']]],
+                granted: [self::ALICE => [
+                    'work.ics' => ['{DAV:}read'],
+                    '' => ['{DAV:}bind'],
+                    'archive.ics' => ['{DAV:}write-content', '{DAV:}write-properties'],
+                ]],
                 signedIn: true,
             )
             ->handle($this->carry('COPY', '/work.ics', '/archive.ics'));
