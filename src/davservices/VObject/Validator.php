@@ -570,7 +570,23 @@ final class Validator
      * §6.7.7's and `placesPid` is §5.5's**, and 4.0's both for the same
      * reason — RFC 2426 has neither `CLIENTPIDMAP` nor `PID`.
      *
-     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool, mapsPidSources: bool, placesPid: bool}>
+     * **`profileIsVcard` is RFC 2426 §2.1.3's one sentence**, and it is the
+     * only entry here that is **3.0's** alone: "If the PROFILE type is
+     * present, then its value MUST be "VCARD"." RFC 6350 defines no `PROFILE`
+     * at all. A.1 says what became of the property — "[RFC2425] and [RFC2426]
+     * have been merged" — and what came out of that merge names its
+     * properties in §6 and takes new ones from the registry, A.1 again: "New
+     * vCard elements can be registered from IANA".
+     *
+     * 📌 **A.2 does not say so**, and that is the reading this rejects. Its
+     * list of what 4.0 dropped — "The NAME, MAILER, LABEL, and CLASS
+     * properties are no more" — leaves `PROFILE` out, which read alone would
+     * carry §2.1.3's duty into 4.0. The merge in A.1 is what answers for it: a
+     * property that neither §6 nor the registry defines is an extension on a
+     * 4.0 card, and RFC 6350 hands this library no sentence to judge an
+     * extension's value by.
+     *
+     * @var array<string, array{required: list<string>, versionIsPinned: bool, countedBy: array<string, string>, kindGovernsMember: bool, mapsPidSources: bool, placesPid: bool, profileIsVcard: bool}>
      */
     private const CARDS = [
         '3.0' => [
@@ -580,6 +596,7 @@ final class Validator
             'kindGovernsMember' => false,
             'mapsPidSources' => false,
             'placesPid' => false,
+            'profileIsVcard' => true,
         ],
         '4.0' => [
             'required' => [],
@@ -588,6 +605,7 @@ final class Validator
             'kindGovernsMember' => true,
             'mapsPidSources' => true,
             'placesPid' => true,
+            'profileIsVcard' => false,
         ],
     ];
 
@@ -703,6 +721,7 @@ final class Validator
         'kindGovernsMember' => false,
         'mapsPidSources' => false,
         'placesPid' => false,
+        'profileIsVcard' => false,
     ];
 
     /**
@@ -2441,11 +2460,77 @@ final class Validator
             $findings = [...$findings, ...self::pidSourcesAreMapped($card)];
         }
 
+        if ($rules['profileIsVcard']) {
+            $findings = [...$findings, ...self::profileSaysVcard($card)];
+        }
+
         foreach ($card->components() as $component) {
             $findings[] = new Finding(
                 Severity::Error,
                 $card->name() . '/' . $component->name(),
                 'A vCard holds content lines and no components (RFC 6350 §3.3).',
+            );
+        }
+
+        return $findings;
+    }
+
+    /**
+     * RFC 2426 §2.1.3: "If the PROFILE type is present, then its value MUST be
+     * "VCARD"."
+     *
+     * **Matched whatever its spelling**, which three places say and none of
+     * them contradicts. §4's grammar says it outright under `;For
+     * name="PROFILE"` — "; Value MUST be the case insensitive value "VCARD" —
+     * quoted here with the memo's own missing closing quote and all, because
+     * that is where the line stops. RFC 2425 §6.3 says what kind of value it
+     * is, "Type valuetype: A profile name", and §5.4 says how one of those is
+     * matched: "Profile names are case insensitive (i.e., the profile name
+     * "vCard" is the same as "VCARD" and "vcard" and "vcArD")." And §6.3's own
+     * example prints one of those four: `PROFILE:vCard`.
+     *
+     * 📌 **Whitespace is not spelling.** §5.4 writes a profile name as
+     * `x-name / iana-token` and neither production admits a `WSP`, while §4's
+     * `value = *VALUE-CHAR` with `VALUE-CHAR = WSP / VCHAR / NON-ASCII` makes
+     * the space part of the value rather than something to drop. So ` VCARD`
+     * is a value with room in it and not a spelling of this one.
+     *
+     * **The literal is the one {@see self::CARD} already holds**, and the memo
+     * is why rather than the coincidence of two strings: RFC 2425 gives
+     * `PROFILE` (§6.3), `BEGIN` (§6.4) and `END` (§6.5) the same kind of value,
+     * a profile name, and `BEGIN:VCARD` carries this very one.
+     *
+     * **The property is found whatever its name is spelled like**, which
+     * {@see Component::properties()} answers for with `strcasecmp`; the path a
+     * finding carries spells the property as this rule names it, because the
+     * rule is what the reader has to look up, and spells the card as the file
+     * did.
+     *
+     * 📌 **Each line is judged on its own**, the sentence being about a value
+     * rather than about the card: where two of them name something else, two
+     * lines have to change, and each finding names the value it found. How
+     * many there may be is not asked, RFC 2426 writing no cardinality
+     * notation anywhere.
+     *
+     * @return list<Finding>
+     */
+    private static function profileSaysVcard(Component $card): array
+    {
+        $findings = [];
+
+        foreach ($card->properties('PROFILE') as $profile) {
+            if (strcasecmp($profile->value(), self::CARD) === 0) {
+                continue;
+            }
+
+            $findings[] = new Finding(
+                Severity::Error,
+                $card->name() . '/PROFILE',
+                sprintf(
+                    'A PROFILE on a vCard names "%s" (RFC 2426 §2.1.3), and this one names "%s".',
+                    self::CARD,
+                    $profile->value(),
+                ),
             );
         }
 
