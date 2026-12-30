@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\ISubscriptionBackend;
+use DavServices\Contract\Backend\SubscriptionBackendContract;
 use DavServices\Dav\Calendars\SubscriptionInfo;
 use PHPUnit\Framework\Attributes\CoversClass;
 

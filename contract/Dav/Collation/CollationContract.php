@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace DavServices\Tests\Unit\Dav\Collation;
+namespace DavServices\Contract\Dav\Collation;
 
 use DavServices\Dav\Collation\Collation;
 use PHPUnit\Framework\TestCase;

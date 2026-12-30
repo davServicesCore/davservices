@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace DavServices\Tests\Unit\Sync;
+namespace DavServices\Contract\Sync;
 
 use DateTimeImmutable;
 use DavServices\Sync\Change;

@@ -11,7 +11,7 @@
 
 declare(strict_types=1);
 
-namespace DavServices\Tests\Unit\Acl;
+namespace DavServices\Contract\Acl;
 
 use DavServices\Acl\IPrivilegeResolver;
 use DavServices\Acl\PrivilegeSet;

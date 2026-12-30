@@ -70,7 +70,7 @@ use DavServices\Exception\NotFound;
  *   and a store keyed on the name alone would serve one of them the other's
  *   cards.
  *
- * `tests/unit/Backend/CardBackendContract.php` is the executable form of all
+ * `contract/Backend/CardBackendContract.php` is the executable form of all
  * of that (R-BE-04), and every implementation that ships here runs it.
  */
 interface ICardBackend

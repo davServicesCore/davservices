@@ -34,6 +34,15 @@
 #
 # The RFC references alone are roughly 1 MB, which every `composer require`
 # would otherwise download.
+#
+# `/contract` is deliberately absent from this list. R-PROD-12 makes the
+# reusable contract test suite the seam between davServices and davCore, and
+# a seam that is not in the download is not a seam: a backend implementor
+# proves conformance by extending those classes, which first requires having
+# them. It lived under `/tests` once and was excluded by the line below
+# without anybody noticing, because nothing inside a repository can tell a
+# shipped file from an excluded one. `bin/check-contract-suite.php` now asks
+# git itself, on every commit.
 # ---------------------------------------------------------------------------
 /.github                export-ignore
 /.githooks              export-ignore

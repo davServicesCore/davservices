@@ -15,7 +15,7 @@ namespace DavServices\Tests\Unit\Backend\Pdo;
 
 use DavServices\Backend\IAuthBackend;
 use DavServices\Backend\Pdo\AuthBackend;
-use DavServices\Tests\Unit\Backend\AuthBackendContract;
+use DavServices\Contract\Backend\AuthBackendContract;
 use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\Attributes\CoversClass;

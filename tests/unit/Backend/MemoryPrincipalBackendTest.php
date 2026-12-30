@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace DavServices\Tests\Unit\Backend;
 
 use DavServices\Backend\IPrincipalBackend;
+use DavServices\Contract\Backend\PrincipalBackendContract;
 use DavServices\Dav\Acl\PrincipalInfo;
 use DavServices\Exception\Forbidden;
 use PHPUnit\Framework\Attributes\CoversClass;

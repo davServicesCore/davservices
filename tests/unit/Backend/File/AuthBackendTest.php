@@ -15,7 +15,7 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\AuthBackend;
 use DavServices\Backend\IAuthBackend;
-use DavServices\Tests\Unit\Backend\AuthBackendContract;
+use DavServices\Contract\Backend\AuthBackendContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 use RuntimeException;
 

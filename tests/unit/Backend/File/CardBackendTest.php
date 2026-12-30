@@ -15,10 +15,10 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\CardBackend;
 use DavServices\Backend\ICardBackend;
+use DavServices\Contract\Backend\CardBackendContract;
 use DavServices\Dav\Cards\AddressBookInfo;
 use DavServices\Dav\Cards\CardInfo;
 use DavServices\Exception\NotFound;
-use DavServices\Tests\Unit\Backend\CardBackendContract;
 use PHPUnit\Framework\Attributes\CoversClass;
 use RuntimeException;
 

@@ -94,13 +94,19 @@ final class Scanner
     }
 
     /**
-     * Every PHP file the repository owns: the four trees it writes, and the
+     * Every PHP file the repository owns: the five trees it writes, and the
      * two files at its root.
      *
      * Wider than productionFiles() on purpose. "This needs documenting" is a
      * rule about what ships, so it is asked of the package; "this DocBlock
      * describes nothing" is true of any PHP file, and the accident that
      * strands one happens most often in a test.
+     *
+     * `contract/` is one of the five although it ships, because it is the
+     * one tree that is both: {@see ContractSuite} explains why the contract
+     * test suite is delivered and why the runtime rules still do not reach
+     * it. Leaving it out here would have taken 3,261 lines out of every
+     * DocBlock check the day they moved.
      *
      * @return list<string>
      */
@@ -109,7 +115,7 @@ final class Scanner
         $root = __DIR__ . '/../..';
         $files = [];
 
-        foreach (['src', 'tests', 'bin', 'examples'] as $tree) {
+        foreach (['src', 'contract', 'tests', 'bin', 'examples'] as $tree) {
             $files = array_merge($files, self::phpFiles($root . '/' . $tree));
         }
 

@@ -15,9 +15,9 @@ namespace DavServices\Tests\Unit\Backend\File;
 
 use DavServices\Backend\File\LockBackend;
 use DavServices\Backend\ILockBackend;
+use DavServices\Contract\Backend\LockBackendContract;
 use DavServices\Dav\Locks\LockInfo;
 use DavServices\Dav\Locks\LockScope;
-use DavServices\Tests\Unit\Backend\LockBackendContract;
 use DavServices\Xml\Element;
 use PHPUnit\Framework\Attributes\CoversClass;
 use RuntimeException;

@@ -115,7 +115,7 @@ with a column for the `UID` answers `CARDDAV:no-uid-conflict` (R-CARD-07) for
 a whole address book at once; this one makes the server read.
 
 **Every implementation is held to one contract** (R-BE-04).
-`tests/unit/Backend/CardBackendContract.php` is written once and run against
+`contract/Backend/CardBackendContract.php` is written once and run against
 both the file store and the in-memory one, because a backend that is
 exchangeable is only exchangeable if they all behave the same. Two
 implementations are the minimum that makes such a suite mean anything — with
@@ -186,10 +186,33 @@ goes missing lets a write through that somebody was told could not happen.
 ## Writing another
 
 Implement the interface and run the contract tests against it:
-`tests/unit/Backend/PropertyStorageContract.php` and
-`tests/unit/Backend/LockBackendContract.php` are each written once and
+`contract/Backend/PropertyStorageContract.php` and
+`contract/Backend/LockBackendContract.php` are each written once and
 inherited by every implementation, because a backend that is exchangeable is
 only exchangeable if they all behave the same.
+
+**Those files are in the package you installed** (R-PROD-12), under the
+`DavServices\Contract\` namespace, which your autoloader already knows. Extend
+one, hand it your implementation, and your suite runs the same cases this
+repository holds its own stores to:
+
+```php
+use DavServices\Backend\ILockBackend;
+use DavServices\Contract\Backend\LockBackendContract;
+
+final class MyLockBackendTest extends LockBackendContract
+{
+    protected function backend(): ILockBackend
+    {
+        return new MyLockBackend(/* … */);
+    }
+}
+```
+
+They used to live under `tests/`, which `.gitattributes` keeps out of the
+archive, so for a long while this page pointed at files no reader of it had.
+`bin/check-contract-suite.php` now asks git whether they are in the download,
+on every commit.
 
 Two rules in that contract are easy to get wrong. A value comes back **exactly**
 as it went in, foreign namespaces and all — a storage that flattens XML to text

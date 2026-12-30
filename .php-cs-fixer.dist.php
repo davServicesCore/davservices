@@ -21,6 +21,7 @@ TXT;
 $finder = PhpCsFixer\Finder::create()
     ->in([
         __DIR__ . '/src',
+        __DIR__ . '/contract',
         __DIR__ . '/tests',
         __DIR__ . '/bin',
     ])
