@@ -697,6 +697,20 @@ final class SchedulingDeliveryTest extends TestCase
      * properties corresponding to calendar users who were sent a scheduling
      * message" — properties, plural. The message itself is the whole resource,
      * so there is one of it.
+     *
+     * **And the two stamps must read the same**, which is a MUST of its own and
+     * the one §3.2.9 closes with. It registers `1.0`, `1.1` and `1.2` as new
+     * `REQUEST-STATUS` codes and then narrows where they may stand:
+     *
+     * > This specification modifies item (2) of Section 3.6 of [RFC5546] by
+     * > adding the following restriction:
+     * >
+     * > For a 1.xx code, all components MUST have exactly the same code.
+     *
+     * Which is why the assertion counts rather than searching: two components,
+     * two stamps, and `1.2` on both. A server that delivered per component
+     * could answer `1.2` on the master and `5.1` on the override and break that
+     * sentence while keeping §7.3's.
      */
     public function testAnAttendeeNamedTwiceIsToldOnceAndStampedTwice(): void
     {
