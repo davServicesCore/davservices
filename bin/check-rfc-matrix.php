@@ -52,6 +52,7 @@ const COVERED = [
     '6350' => 'vCard Format Specification',
     '6764' => 'Locating Services for Calendaring Extensions to WebDAV (CalDAV) and vCard Extensions to WebDAV (CardDAV)',
     '2426' => 'vCard MIME Directory Profile',
+    '5689' => 'Extended MKCOL for Web Distributed Authoring and Versioning (WebDAV)',
 ];
 
 const MATRIX = __DIR__ . '/../docs/rfc-compliance.md';
