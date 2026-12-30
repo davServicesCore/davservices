@@ -43,6 +43,7 @@ require __DIR__ . '/lib/Announced.php';
 const COVERED = [
     '4918' => 'HTTP Extensions for Web Distributed Authoring and Versioning',
     '6638' => 'CalDAV Scheduling',
+    '5546' => 'iCalendar Transport-Independent Interoperability Protocol (iTIP)',
     '3744' => 'WebDAV Access Control Protocol',
     '5397' => 'WebDAV Current Principal Extension',
     '4791' => 'Calendaring Extensions to WebDAV (CalDAV)',
