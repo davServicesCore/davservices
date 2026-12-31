@@ -144,7 +144,7 @@ jobs:
 
       - uses: ramsey/composer-install@v4
 
-      - name: Unit tests
+      - name: Unit tests and the gate counter-tests
         run: |
           mkdir -p build
           set -o pipefail
@@ -364,7 +364,7 @@ jobs:
               exit(1);
           }'
 
-      - name: Unit tests
+      - name: Unit tests and the gate counter-tests
         run: vendor/bin/phpunit --configuration=tests/.config/phpunit.xml.dist --no-coverage
 
   composer-free:

@@ -132,7 +132,7 @@ jobs:
 
       - uses: ramsey/composer-install@v4
 
-      - name: Unit tests
+      - name: Unit tests and the gate counter-tests
         run: vendor/bin/phpunit --configuration=tests/.config/phpunit.xml.dist --no-coverage
 
   # ---------------------------------------------------------------------
@@ -372,7 +372,7 @@ jobs:
               exit(1);
           }'
 
-      - name: Unit tests
+      - name: Unit tests and the gate counter-tests
         run: vendor/bin/phpunit --configuration=tests/.config/phpunit.xml.dist --no-coverage
 
   # ---------------------------------------------------------------------
