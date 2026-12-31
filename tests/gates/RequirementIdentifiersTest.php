@@ -163,7 +163,9 @@ final class RequirementIdentifiersTest extends GateTestCase
      * git grep answers 1 when it found nothing and 0 when it found
      * something. Anything above that is git refusing to look, and a gate
      * that read a refusal as "all clear" would be green exactly where it
-     * matters least.
+     * matters least. Run over a tree that is no repository, which assumes
+     * the temporary directory is not inside one; where it were, this case
+     * would fail saying the gate did not refuse.
      */
     public function testATreeGitWillNotLookAtIsRefused(): void
     {

@@ -172,7 +172,11 @@ final class ContractSuiteTest extends GateTestCase
      * A repository without git on the path is not one this question can be
      * answered in, and answering it wrongly would be worse than saying so.
      * Run over a tree that is no repository, which is the same answer from
-     * git's side.
+     * git's side — and rests on the one thing about the machine these cases
+     * assume: that the temporary directory is not itself inside a
+     * repository. Where it were, git would answer about that one and this
+     * case would fail saying the gate did not refuse, which is the right
+     * thing for it to say.
      */
     public function testATreeGitCannotAnswerAboutIsRefused(): void
     {
