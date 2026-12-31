@@ -20,6 +20,17 @@
         <testsuite name="unit">
             <directory>../../tests/unit</directory>
         </testsuite>
+
+        <!--
+            The counter-tests R-QS-31 asks for: each one builds a tree with a
+            violation in it and runs a gate script over it. A suite of their
+            own because they start processes, and because the coverage shards
+            are packed from tests/unit alone — these measure nothing of src/
+            and have nothing to contribute to the floor.
+        -->
+        <testsuite name="gates">
+            <directory>../../tests/gates</directory>
+        </testsuite>
     </testsuites>
 
     <source>
