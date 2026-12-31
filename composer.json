@@ -51,6 +51,7 @@
             "DavServices\\Tests\\Unit\\": "tests/unit/",
             "DavServices\\Tests\\Integration\\": "tests/integration/",
             "DavServices\\Tests\\Fuzz\\": "tests/fuzz/",
+            "DavServices\\Tests\\Gates\\": "tests/gates/",
             "DavServices\\Tests\\": "tests/"
         },
         "classmap": [

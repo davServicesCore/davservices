@@ -21,6 +21,28 @@
 
 declare(strict_types=1);
 
+/**
+ * How far below the floor a figure may land and still be the floor.
+ *
+ * **Float noise and nothing more.** A run in which every statement was
+ * reached divides a number by itself and gives exactly 100.0. The margin is
+ * for the other floors this is called with: 45 of 50 against 90 % lands about
+ * 1e-14 away from 90.0 in binary, and a gate that refused that would be
+ * refusing arithmetic. Every caller in this repository passes 100, so the
+ * fractional floor is a case rather than a run.
+ *
+ * A margin wider than noise is a floor below the one it prints. At 0.001 this
+ * accepted 99 999 of 100 000 statements against a floor of 100 %, because a
+ * shortfall of a thousandth of a percent was exactly the margin — and
+ * R-CODE-10 asks the CI to fail "bei Unterschreitung eines konfigurierten
+ * Schwellwerts", which 99.999 % against 100 is.
+ *
+ * A counter-test showed it with that very report, and nothing here could
+ * have: this repository holds 11 766 statements, where one uncovered
+ * statement is 99.9915 % and was refused either way.
+ */
+const MARGIN = 1.0e-9;
+
 $file = $argv[1] ?? 'build/logs/clover.xml';
 $floor = (float) ($argv[2] ?? 100);
 
@@ -84,8 +106,8 @@ if ($branches > 0) {
     fwrite(STDOUT, "  branches      n/a (report contains no branch data — floor not applied)\n");
 }
 
-$failed = $linePct + 0.001 < $floor
-    || ($branchPct !== null && $branchPct + 0.001 < $floor);
+$failed = $linePct + MARGIN < $floor
+    || ($branchPct !== null && $branchPct + MARGIN < $floor);
 
 if ($failed) {
     fwrite(STDERR, sprintf("  FAIL coverage — floor is %.2f%%\n", $floor));
